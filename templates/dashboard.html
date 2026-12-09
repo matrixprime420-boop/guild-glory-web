@@ -874,6 +874,44 @@ div[hidden]{display:none!important}
 /* Match the restored crown accent from the original MATRIX PRO badge. */
 .tb-pill.pro-badge .pro-mark{color:#63e6a8!important;text-shadow:0 0 10px rgba(99,230,168,.48)!important}
 </style>
+
+<style id="desktop-performance-polish">
+@media (min-width: 769px){
+  html,body{scrollbar-gutter:stable}
+  .topbar,.nav{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  .shell{
+    width:min(calc(100% - 64px),1480px)!important;
+    max-width:1480px!important;
+    margin-inline:auto!important;
+    padding:26px 0 126px!important;
+  }
+  #page-home.tab-page.active{
+    display:grid;
+    grid-template-columns:minmax(360px,.78fr) minmax(0,1.22fr);
+    gap:20px;
+    align-items:start;
+  }
+  #page-home>.buy-banner,
+  #page-home>#buy-credits-panel{grid-column:1/-1}
+  #page-home>.launch-panel-card{grid-column:1;min-width:0}
+  #page-home>.guilds-panel-card{grid-column:2;min-width:0}
+  .guild-card,.card,.clan-hero,.clan-map-wrap,.glory-chart-card{
+    contain:layout style;
+    box-shadow:0 9px 24px rgba(0,0,0,.30)!important;
+  }
+  .guild-card{content-visibility:auto;contain-intrinsic-size:260px}
+  .gc-cards-grid{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+  .clan-hero,.clan-map-wrap,.glory-chart-card{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+}
+@media (min-width: 1500px){
+  .shell{width:min(calc(100% - 96px),1560px)!important;max-width:1560px!important}
+}
+@media (prefers-reduced-motion: reduce){
+  .map-dash-path,.gc-running .d,.tb-pill .dot{animation:none!important}
+  *{scroll-behavior:auto!important}
+}
+</style>
+
 </head>
 <body>
 
@@ -951,7 +989,7 @@ div[hidden]{display:none!important}
             </div>
         </div>
 
-        <div class="card">
+        <div class="card launch-panel-card">
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-bolt"></i></div><div class="card-title">Launch New Guild</div></div>
             <div class="launch-steps" aria-label="Guild launch steps"><div class="launch-step current"><span>01</span><b>Guild details</b></div><i class="step-line"></i><div class="launch-step"><span>02</span><b>Bot setup</b></div><i class="step-line"></i><div class="launch-step"><span>03</span><b>Launch</b></div></div>
             <div class="launch-caption"><i class="fa-solid fa-sparkles"></i><span>Choose your region, enter the clan ID, then set your bot count.</span></div>
@@ -975,7 +1013,7 @@ div[hidden]{display:none!important}
             </button>
         </div>
 
-        <div class="card">
+        <div class="card guilds-panel-card">
             <div class="groups-head">
                 <div class="gh-l"><div class="card-ic"><i class="fa-solid fa-folder-open"></i></div>
                     <div class="card-title">My Guilds</div>
@@ -1402,11 +1440,47 @@ async function loadBots(){
     }
 }
 
+function _morphLiveChildren(currentParent, nextParent){
+    let current = currentParent.firstChild;
+    let next = nextParent.firstChild;
+    while(next){
+        if(!current){
+            currentParent.appendChild(next.cloneNode(true));
+            next = next.nextSibling;
+            continue;
+        }
+        const followingCurrent = current.nextSibling;
+        const sameType = current.nodeType === next.nodeType &&
+            (current.nodeType !== 1 || current.tagName === next.tagName);
+        if(!sameType){
+            currentParent.replaceChild(next.cloneNode(true), current);
+        }else if(current.nodeType === 3 || current.nodeType === 8){
+            if(current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+        }else if(current.nodeType === 1){
+            const wanted = new Map(Array.from(next.attributes).map(a => [a.name, a.value]));
+            Array.from(current.attributes).forEach(a => {
+                if(!wanted.has(a.name)) current.removeAttribute(a.name);
+            });
+            wanted.forEach((value, name) => {
+                if(current.getAttribute(name) !== value) current.setAttribute(name, value);
+            });
+            _morphLiveChildren(current, next);
+        }
+        current = followingCurrent;
+        next = next.nextSibling;
+    }
+    while(current){
+        const following = current.nextSibling;
+        currentParent.removeChild(current);
+        current = following;
+    }
+}
 function _patchSlot(el, nextHtml){
-    if(!el) return;
-    if(el._lastHtml === nextHtml) return;
+    if(!el || el._lastHtml === nextHtml) return;
     el._lastHtml = nextHtml;
-    el.innerHTML = nextHtml;
+    const template = document.createElement("template");
+    template.innerHTML = nextHtml;
+    _morphLiveChildren(el, template.content);
 }
 
 function animateGloryNumbers(scopeEl){
@@ -1689,7 +1763,7 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
     const svgPaths = grpNodes.map((g, i) => {
         const endY = ((i + 0.5) / grpNodes.length) * svgH;
         const d = `M 0 ${startY.toFixed(1)} C 34 ${startY.toFixed(1)}, 34 ${endY.toFixed(1)}, 68 ${endY.toFixed(1)}`;
-        return `<path class="map-dash-path" d="${d}"/><circle r="3" fill="#34d399"><animateMotion dur="2.8s" repeatCount="indefinite" path="${d}"/></circle>`;
+        return `<path class="map-dash-path" d="${d}"/><circle cx="68" cy="${endY.toFixed(1)}" r="3" fill="#34d399"/>`;
     }).join("");
 
     const mapNodesHtml = grpNodes.map(g => {
@@ -3008,25 +3082,27 @@ setInterval(()=>{
 }, 1000);
 
 let _touchScrollUntil = 0;
-window.addEventListener("touchmove", () => { _touchScrollUntil = Date.now() + 900; }, {passive: true});
-window.addEventListener("scroll", () => { if(window.innerWidth <= 768) _touchScrollUntil = Date.now() + 700; }, {passive: true});
+window.addEventListener("touchmove", () => { _touchScrollUntil = Date.now() + 550; }, {passive: true});
+window.addEventListener("scroll", () => { _touchScrollUntil = Date.now() + 300; }, {passive: true});
 
+const _dashboardBotPollMs = window.innerWidth >= 1024 ? 5000 : 4000;
+const _dashboardAccountPollMs = window.innerWidth >= 1024 ? 7000 : 5500;
 setInterval(()=>{
     if(document.visibilityState !== "visible") return;
     if(Date.now() < _touchScrollUntil) return;
-    if(window.innerWidth <= 768 && document.querySelector(".modal-bg.active,.jxe-pop-bg.active,.notice-modal-bg.active")) return;
+    if(document.querySelector(".modal-bg.active,.jxe-pop-bg.active,.notice-modal-bg.active")) return;
     const home = document.getElementById("page-home");
     if(home && !home.classList.contains("active")) return;
     loadBots();
-}, 3000);
+}, _dashboardBotPollMs);
 setInterval(()=>{
-    if(document.visibilityState !== "visible") return;
+    if(document.visibilityState !== "visible" || Date.now() < _touchScrollUntil) return;
     loadMe();
     // Reflect admin-side approvals/replies without reloading the page.
     if(document.getElementById("page-transactions")?.classList.contains("active")) loadTransactions();
     if(document.getElementById("page-support")?.classList.contains("active")) loadUserSupportTickets();
     if(document.getElementById("page-coupons")?.classList.contains("active")) loadUserCouponHistory();
-}, 3500);
+}, _dashboardAccountPollMs);
 document.addEventListener("visibilitychange", ()=>{
     if(document.visibilityState === "visible") loadBots();
 });
