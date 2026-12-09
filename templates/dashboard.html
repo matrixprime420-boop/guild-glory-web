@@ -2,6 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="theme-color" content="#030303">
+<link rel="manifest" href="/assets/site.webmanifest">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>MATRIX GLORY — Panel</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -832,6 +838,24 @@ div[hidden]{display:none!important}
 .avatar-menu button{min-height:54px;padding:8px 9px!important;gap:10px;border:1px solid transparent!important;border-radius:12px!important;background:transparent!important;color:#f4f0e5!important}.avatar-menu button:hover{background:rgba(216,207,188,.1)!important;border-color:rgba(216,207,188,.13)!important;color:#fff!important}.avatar-menu button>span:nth-child(2){display:flex;flex-direction:column;gap:3px;flex:1}.avatar-menu button b{font-size:11px}.avatar-menu button small{font-size:9px;color:#999587;font-weight:500}.avatar-menu-ic{width:34px;height:34px;border-radius:10px;background:rgba(216,207,188,.1);display:grid;place-items:center;color:#d8cfbc}.avatar-menu-arrow{font-size:9px;color:#77796c}.avatar-menu button.danger{color:#f0b1a8!important}.avatar-menu button.danger .avatar-menu-ic{color:#ed9b8f;background:rgba(188,93,76,.12)}
 .tb-avatar{width:38px;height:38px;border:1px solid rgba(255,251,244,.45)!important;box-shadow:0 0 0 3px rgba(216,207,188,.08),0 8px 24px rgba(0,0,0,.28)!important}
 </style>
+
+<style id="premium-black-dashboard-overrides">
+:root{--bg:#030303;--card:#090909;--line:#242424;--line2:#353535;--gold:#d8c27c;--gold2:#9f8747;--green:#58d69a;--green2:#25a96e;--text:#f5f2e9;--dim:#b9b4a6;--muted:#77736a}
+html,body{background-color:#030303!important;background-image:radial-gradient(ellipse 72% 42% at 50% -12%,rgba(191,158,83,.095),transparent 62%),radial-gradient(ellipse 50% 36% at 100% 32%,rgba(37,169,110,.045),transparent 66%),linear-gradient(180deg,#050505 0%,#020202 56%,#050505 100%)!important;background-attachment:fixed!important;color:var(--text)!important}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;background:linear-gradient(90deg,rgba(255,255,255,.012) 1px,transparent 1px),linear-gradient(rgba(255,255,255,.009) 1px,transparent 1px);background-size:42px 42px;mask-image:linear-gradient(to bottom,rgba(0,0,0,.55),transparent 78%)}
+.topbar{background:rgba(3,3,3,.96)!important;border-bottom:1px solid rgba(216,194,124,.18)!important;box-shadow:0 8px 32px rgba(0,0,0,.52)!important;backdrop-filter:blur(16px)}
+.tb-logo,.tb-avatar{background:linear-gradient(145deg,#17140d,#725f32 70%,#b39a5b)!important;color:#fff6d8!important;border:1px solid rgba(216,194,124,.32)!important;box-shadow:0 0 20px rgba(177,146,73,.13)!important}
+.tb-brand span{color:#d8c27c!important}.tb-pill{background:#0c0c0c!important;border-color:#383326!important}.tb-pill i{color:#d8c27c!important}
+.shell{position:relative}.card,.guild-card,.buy-banner,.modal,.notice-modal,.tx-row,.squad-bot{background:linear-gradient(145deg,rgba(17,17,17,.98),rgba(6,6,6,.99))!important;border:1px solid rgba(216,194,124,.16)!important;box-shadow:0 18px 42px rgba(0,0,0,.5),inset 0 1px rgba(255,255,255,.035)!important;backdrop-filter:blur(12px)}
+.card:hover,.guild-card:hover{border-color:rgba(216,194,124,.29)!important}.card-title,.bb-title,.gc-name{color:#f4efdf!important}.card-ic,.bb-ic{background:rgba(216,194,124,.1)!important;color:#d8c27c!important}
+.buy-banner{background:linear-gradient(120deg,#14110a,#070707)!important;border-color:rgba(216,194,124,.23)!important}.buy-banner:hover{border-color:#bca35f!important}
+.field input,.field select,.cost-line,.gh-r .ref,.avatar-menu{background:#050505!important;border-color:#32302a!important;color:#f5f2e9!important}.field input:focus,.field select:focus{border-color:#bba25f!important;box-shadow:0 0 0 3px rgba(187,162,95,.12)!important}.field label{color:#aaa493!important}
+.guild-card{background:linear-gradient(145deg,#11110e,#060606)!important}.gc-stats{border-color:rgba(216,194,124,.17)!important}.gc-running{box-shadow:inset 0 0 14px rgba(0,0,0,.18)}
+.nav{background:rgba(3,3,3,.98)!important;border-top:1px solid rgba(216,194,124,.17)!important;box-shadow:0 -12px 42px rgba(0,0,0,.72)!important}.nav-btn.active{color:#e2cb85!important;background:rgba(216,194,124,.09)!important}
+.notice{background:rgba(37,31,17,.48)!important;border-color:rgba(216,194,124,.2)!important}.modal-bg,.inbox-bg{background:rgba(0,0,0,.84)!important}.inbox-modal{background:linear-gradient(155deg,#111,#050505)!important;border-color:rgba(216,194,124,.22)!important}
+.btn-restart{background:linear-gradient(135deg,#67552a,#a78b47)!important;color:#fff7de!important}.btn-details{background:#d8d5cd!important;color:#111!important}.btn-squad{background:#080b09!important;border-color:rgba(64,176,119,.35)!important;color:#76d9a7!important}
+@media(max-width:520px){.card,.guild-card{backdrop-filter:none!important}.topbar{backdrop-filter:blur(10px)}}
+</style>
 </head>
 <body>
 
@@ -972,7 +996,7 @@ div[hidden]{display:none!important}
                 <div class="card-title">Redeem a Coupon</div></div>
             <div class="purchase-muted">Enter a coupon code to receive credits in your balance.</div>
             <div class="field" style="margin-bottom:12px"><label>Coupon Code</label>
-                <input id="coupon-input" type="text" placeholder="JXE-XXXXXXXX" style="text-transform:uppercase"></div>
+                <input id="coupon-input" type="text" placeholder="MTX-XXXXXXXX" style="text-transform:uppercase"></div>
             <button class="launch-btn" onclick="redeemCoupon()" style="background:linear-gradient(100deg,#d8bd70,#c69b3e);color:#17140c">
                 <i class="fa-solid fa-check"></i> Redeem</button>
             <div id="redeem-msg" class="msg"></div>
@@ -1061,7 +1085,7 @@ div[hidden]{display:none!important}
             <div class="field" style="margin-bottom:12px"><label>Old Password</label>
                 <input id="pw-old" type="password" placeholder="Current password"></div>
             <div class="field" style="margin-bottom:12px"><label>New Password</label>
-                <input id="pw-new" type="password" placeholder="New password (≥4)"></div>
+                <input id="pw-new" type="password" placeholder="New password (10–256 characters)"></div>
             <div class="field" style="margin-bottom:14px"><label>Confirm New Password</label>
                 <input id="pw-confirm" type="password" placeholder="Repeat new password"></div>
             <button class="launch-btn" onclick="changePassword()" style="background:linear-gradient(90deg,#0f5132,#15803d)">
@@ -2854,7 +2878,8 @@ async function refreshPushPreference(){
     if(!text || !enable || !disable) return;
     enable.hidden = false; disable.hidden = true; enable.disabled = false;
     if(!window.isSecureContext || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)){
-        text.innerText = "This browser or connection does not support Web Push. Open the site using HTTPS in a supported browser.";
+        const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        text.innerText = isAppleMobile ? "On iPhone/iPad, add this site to the Home Screen and open it from its icon. Web Push requires iOS/iPadOS 16.4 or later and HTTPS." : "This browser or connection does not support Web Push. Use HTTPS in a browser with Notification and Push API support.";
         enable.disabled = true; return;
     }
     if(Notification.permission === "denied"){
@@ -2888,7 +2913,7 @@ async function enablePushNotifications(){
         const permissionPromise = Notification.requestPermission();
         const permission = await permissionPromise;
         if(permission !== "granted"){
-            text.innerText = permission === "denied" ? "Permission denied. Change this site’s notification permission in Chrome settings." : "Notification permission was not granted.";
+            text.innerText = permission === "denied" ? "Permission denied. Change this site's notification permission in the browser's site settings." : "Notification permission was not granted.";
             toast("Notification permission not granted", "error"); return;
         }
         const registration = await navigator.serviceWorker.register("/sw.js", {scope:"/"});

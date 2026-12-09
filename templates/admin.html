@@ -2,6 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="theme-color" content="#030303">
+<link rel="manifest" href="/assets/site.webmanifest">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MATRIX GLORY — Admin Panel</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
@@ -450,6 +456,10 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 .admin-ip-row small{display:block;color:#c4c0b3;font-size:10px;margin-top:4px}
 @media(max-width:760px){.admin-security-grid{grid-template-columns:1fr}.login-card{max-width:430px!important;padding:28px 20px!important}}
 </style>
+
+<style id="live-push-subscriber-roster-style">
+.push-roster-wrap{margin:14px 0 18px;padding:14px;border:1px solid rgba(216,194,124,.17);border-radius:13px;background:linear-gradient(145deg,rgba(16,16,15,.96),rgba(6,6,6,.98))}.push-roster-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}.push-roster-head b{font-size:11px;color:#f4efdf}.push-roster-head b i{color:#70d7a1;margin-right:6px}.push-roster-head span,.push-roster-note{font-size:9px;color:#929083}.push-subscriber-roster{display:grid;gap:8px;max-height:310px;overflow:auto}.push-subscriber-row{display:grid;grid-template-columns:minmax(100px,1fr) auto;gap:8px;padding:10px;border:1px solid rgba(255,255,255,.07);border-radius:10px;background:rgba(255,255,255,.025)}.push-subscriber-user{font-size:11px;font-weight:850;color:#f3eddb;overflow-wrap:anywhere}.push-subscriber-count{font:800 10px JetBrains Mono,monospace;color:#75d6a3;white-space:nowrap}.push-device-line{grid-column:1/-1;display:flex;justify-content:space-between;gap:10px;padding-top:6px;border-top:1px solid rgba(255,255,255,.055);font-size:9px;color:#aaa697}.push-device-line span:last-child{text-align:right;color:#7e7b70}.push-roster-empty{padding:16px;text-align:center;border:1px dashed rgba(255,255,255,.1);border-radius:10px;color:#8f8b7e;font-size:10px}
+</style>
 </head>
 <body>
 
@@ -594,6 +604,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                     <div class="field"><label>Match Idle Timeout (sec)</label><input id="eng-idle" type="number" min="8" max="300" value="22"></div>
                     <div class="field"><label>Search Timeout (sec)</label><input id="eng-search" type="number" min="15" max="180" value="45"></div>
                     <div class="field"><label>Token Cache TTL (sec)</label><input id="eng-ttl" type="number" min="300" max="43200" value="21600"></div>
+                    <div class="field"><label>Guest ID Name Prefix (2–10 letters/numbers)</label><input id="eng-prefix" type="text" maxlength="10" minlength="2" pattern="[A-Za-z0-9]{2,10}" value="MTX" autocomplete="off" spellcheck="false"><small style="display:block;color:#aaa697;margin-top:5px">Save to apply instantly to the next guest-ID generation batch.</small></div>
                 </div>
                 <button class="btn btn-gold" style="width:100%;justify-content:center" onclick="saveEngineSettings()"><i class="fa-solid fa-check"></i> Apply Settings Live</button>
                 <div id="eng-msg" class="msg"></div>
@@ -667,6 +678,11 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                 <div class="push-stat"><small>Server Status</small><b id="push-server-status">Checking…</b></div>
             </div>
             <div class="info"><i class="fa-solid fa-circle-info"></i><div>Send a push notification to every registered user or one selected user. A matching Inbox message is also saved in their dashboard. Devices must have enabled browser notifications. If Server Status says NOT INSTALLED, redeploy after installing the updated requirements.txt.</div></div>
+            <div class="push-roster-wrap">
+                <div class="push-roster-head"><b><i class="fa-solid fa-tower-broadcast"></i> Live Subscriber Devices</b><span>Refreshes every 2.5 seconds</span></div>
+                <div id="push-subscriber-roster" class="push-subscriber-roster" aria-live="polite"><div class="empty">Loading subscribed devices…</div></div>
+                <small class="push-roster-note">Shows saved browser subscriptions by customer and device. This is subscription status, not a live online-presence signal.</small>
+            </div>
             <div class="field"><label>Notification Title</label><input id="push-title" type="text" maxlength="60" value="MATRIX GLORY" placeholder="Notification title"></div>
             <div class="field"><label>Message</label><textarea id="push-message" maxlength="240" placeholder="Write your announcement…" style="min-height:90px"></textarea></div>
             <div class="push-target-stack">
@@ -1257,9 +1273,35 @@ async function loadAdminPushCenter(){
         const server = document.getElementById("push-server-status");
         server.innerText = d.available ? "READY" : "NOT INSTALLED";
         server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
-        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||""),Number(u.devices||0)]));
+        const pushUsers=(d.users||[]).filter(u=>Number(u.devices||0)>0);
+        const deviceMap=new Map(pushUsers.map(u=>[String(u.username||""),Number(u.devices||0)]));
         _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||""))||0}));
         filterPushUsers();
+        const roster=document.getElementById("push-subscriber-roster");
+        if(roster){
+            if(!pushUsers.length){roster.innerHTML='<div class="push-roster-empty">No customer devices are currently subscribed.</div>';}
+            else{
+                roster.innerHTML=pushUsers.map(user=>{
+                    const username=esc(user.username||"Unknown user");
+                    const devices=Array.isArray(user.devices_info)?user.devices_info:[];
+                    const lines=devices.map(device=>{
+                        const ua=String(device.user_agent||"");
+                        let browser="Browser not identified";
+                        if(/SamsungBrowser/i.test(ua))browser="Samsung Internet";
+                        else if(/Edg\//i.test(ua))browser="Microsoft Edge";
+                        else if(/OPR\//i.test(ua))browser="Opera";
+                        else if(/FxiOS|Firefox/i.test(ua))browser="Firefox";
+                        else if(/CriOS|Chrome/i.test(ua))browser="Chrome";
+                        else if(/Safari/i.test(ua))browser="Safari";
+                        if(/iPhone|iPad|iPod/i.test(ua))browser+=" · iOS/iPadOS";
+                        else if(/Android/i.test(ua))browser+=" · Android";
+                        const date=device.created?new Date(Number(device.created)*1000).toLocaleString():"Date unavailable";
+                        return `<div class="push-device-line"><span>${esc(browser)}</span><span>${esc(date)}</span></div>`;
+                    }).join("");
+                    return `<div class="push-subscriber-row"><div class="push-subscriber-user">@${username}</div><div class="push-subscriber-count">${Number(user.devices||0)} device(s)</div>${lines}</div>`;
+                }).join("");
+            }
+        }
         const box = document.getElementById("push-history-box");
         const rows = d.history || [];
         if(!rows.length){box.innerHTML='<div class="empty"><i class="fa-solid fa-bell"></i>No push notification history yet</div>';return;}
@@ -1371,6 +1413,7 @@ async function loadEngineSettings(){
         setIfIdle("eng-idle", d.match_idle_timeout);
         setIfIdle("eng-search", d.match_search_timeout);
         setIfIdle("eng-ttl", d.token_cache_ttl);
+        setIfIdle("eng-prefix", d.guest_prefix || "MTX");
     }catch(e){}
 }
 
@@ -1380,6 +1423,7 @@ async function saveEngineSettings(){
         match_idle_timeout: parseFloat(document.getElementById("eng-idle").value || "22"),
         match_search_timeout: parseFloat(document.getElementById("eng-search").value || "45"),
         token_cache_ttl: parseInt(document.getElementById("eng-ttl").value || "21600", 10),
+        guest_prefix: document.getElementById("eng-prefix").value.trim().toUpperCase(),
     };
     const msg = document.getElementById("eng-msg");
     try{
