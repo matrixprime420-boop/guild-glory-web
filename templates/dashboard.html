@@ -855,11 +855,24 @@ div[hidden]{display:none!important}
   .tb-logo{width:30px;height:30px;flex:0 0 30px}
   .tb-brand{font-size:11px;letter-spacing:.1px;max-width:104px}
   .tb-right{gap:5px!important}
-  .tb-pill.pro-badge{display:none!important}
+  /* Keep the PRO mark visible on compact screens, like the original header. */
+  .tb-pill.pro-badge{display:inline-flex!important;flex:0 0 auto;white-space:nowrap}
   .tb-pill:not(.pro-badge){gap:4px;padding:6px 6px;font-size:9px}
   .tb-avatar{width:32px;height:32px;flex-basis:32px}
 }
 @media(max-width:350px){.tb-brand{max-width:76px}.tb-pill:not(.pro-badge){font-size:8px;padding:5px}.tb-right{gap:4px!important}}
+/* Center the inbox glyph precisely inside its round mobile control. */
+@media(max-width:600px){
+  .inbox-trigger{width:38px!important;height:38px!important;min-width:38px!important;flex:0 0 38px!important;padding:0!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;border-radius:50%!important}
+  .inbox-trigger>i{display:block;flex:0 0 auto;line-height:1;text-align:center}
+  .inbox-trigger-label{display:none!important}
+  .inbox-unread{top:-5px!important;right:-5px!important}
+}
+@media(max-width:350px){
+  .inbox-trigger{width:35px!important;height:35px!important;min-width:35px!important;flex-basis:35px!important}
+}
+/* Match the restored crown accent from the original MATRIX PRO badge. */
+.tb-pill.pro-badge .pro-mark{color:#63e6a8!important;text-shadow:0 0 10px rgba(99,230,168,.48)!important}
 </style>
 </head>
 <body>
