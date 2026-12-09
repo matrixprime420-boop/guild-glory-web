@@ -203,6 +203,23 @@ body:before{background-image:linear-gradient(rgba(255,251,244,.035) 1px,transpar
 /* Smoky-black admin cards */
 .topbar,.stat-box,.card,.login-card{background:linear-gradient(145deg,#24241e 0%,#171811 52%,#11120d 100%)!important;border-color:rgba(216,207,188,.25);box-shadow:0 20px 48px rgba(0,0,0,.4),inset 0 1px rgba(255,251,244,.08)}
 .card-head{background:rgba(17,18,13,.5)}.card-body{background:transparent}.row{background:linear-gradient(110deg,rgba(36,36,30,.88),rgba(17,18,13,.94))}
+/* Refined premium navigation: clear current page, stronger group hierarchy and compact mobile rail. */
+.admin-nav-brand{position:sticky;top:0;z-index:2;background:linear-gradient(165deg,rgba(36,37,29,.98),rgba(13,14,11,.99));}
+.admin-nav-label{user-select:none;border-left:1px solid rgba(216,207,188,.18);margin-left:7px;}
+.admin-nav a:focus-visible{outline:2px solid rgba(232,223,200,.85);outline-offset:2px;}
+.admin-page-heading{position:relative;}
+.admin-page-heading:before{content:"";width:3px;height:28px;border-radius:5px;background:linear-gradient(180deg,#fffbf4,#a0a58a);margin-right:2px;}
+.admin-page-heading>div:first-child{flex:1;}
+.admin-page-heading .page-refresh{box-shadow:0 8px 20px rgba(0,0,0,.22),inset 0 1px rgba(255,255,255,.08)!important;}
+@media(max-width:760px){
+ .admin-nav{padding:7px!important;border-radius:15px!important;background:rgba(20,21,16,.97)!important;box-shadow:0 12px 30px rgba(0,0,0,.34)!important;}
+ .admin-nav a{min-height:43px!important;padding:8px 12px!important;border:1px solid rgba(216,207,188,.11)!important;background:rgba(255,255,255,.025)!important;}
+ .admin-nav a.active{background:linear-gradient(120deg,rgba(216,207,188,.22),rgba(160,165,138,.12))!important;border-color:rgba(216,207,188,.28)!important;box-shadow:0 5px 16px rgba(0,0,0,.2)!important;}
+ .admin-page-heading{padding:7px 2px 12px;}
+ .admin-page-heading h2{font-size:17px;}
+ .admin-page-heading .page-refresh{min-width:95px;min-height:38px!important;}
+}
+
 /* Mobile admin layout */
 @media(max-width:760px){
   .shell{width:100%;padding:12px 12px calc(34px + env(safe-area-inset-bottom))}
@@ -404,6 +421,16 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 @media(min-width:761px){.shell{display:grid!important;grid-template-columns:205px minmax(0,1fr)!important;column-gap:20px!important;align-items:start}.topbar,.admin-intro{grid-column:1/-1}.admin-nav{grid-column:1;grid-row:3;position:sticky;top:20px;display:flex;flex-direction:column;overflow:visible;max-height:calc(100vh - 40px);overflow-y:auto}.admin-pages{grid-column:2;grid-row:3}.stat-strip{grid-column:auto;grid-row:auto}.section-card{grid-column:auto}.admin-nav a{white-space:normal}}
 </style>
 
+
+<style id="matrix-admin-premium-navigation-auth">
+.admin-top-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end}.admin-push-status{font-size:9px;color:#aaa695;max-width:170px;line-height:1.35}.admin-push-on{background:linear-gradient(135deg,#d5e7ba,#9dbb84)!important;color:#111!important;border-color:#e8f4d3!important}
+.admin-nav{padding:12px!important;border-radius:20px!important;background:linear-gradient(165deg,rgba(36,37,29,.98),rgba(13,14,11,.99))!important;border:1px solid rgba(216,207,188,.22)!important;box-shadow:0 22px 58px rgba(0,0,0,.42),inset 0 1px rgba(255,251,244,.07)!important;gap:5px!important}
+.admin-nav-brand{display:flex;align-items:center;gap:10px;padding:10px 9px 14px;margin:0 0 7px;border-bottom:1px solid rgba(216,207,188,.14)}.admin-nav-logo{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;box-shadow:0 8px 22px rgba(216,207,188,.12)}.admin-nav-brand>span:last-child{display:flex;flex-direction:column;gap:3px}.admin-nav-brand b{font:900 10px Orbitron,sans-serif;letter-spacing:1px;color:#f8f2e4}.admin-nav-brand small{font-size:7px;letter-spacing:1.5px;font-weight:900;color:#979586}.admin-nav-label{padding:12px 9px 5px;color:#858474;font-size:8px;font-weight:950;letter-spacing:1.6px}
+.admin-nav a{width:100%;min-height:44px!important;padding:10px 11px!important;border:1px solid transparent!important;border-radius:12px!important;color:#c7c3b6!important;font-size:10px!important;font-weight:800!important;gap:10px!important;transition:background .2s,border-color .2s,transform .2s,box-shadow .2s!important}.admin-nav a i{width:28px!important;height:28px!important;flex:0 0 28px;display:grid;place-items:center;border-radius:9px;background:rgba(216,207,188,.08);color:#bdb59b!important}.admin-nav a:hover{background:rgba(216,207,188,.09)!important;border-color:rgba(216,207,188,.12)!important;transform:translateX(2px)}.admin-nav a.active{background:linear-gradient(110deg,rgba(216,207,188,.22),rgba(160,165,138,.12))!important;border-color:rgba(216,207,188,.2)!important;box-shadow:inset 3px 0 #e8dfc8,0 7px 20px rgba(0,0,0,.18)!important;color:#fffaf0!important}.admin-nav a.active i{background:linear-gradient(135deg,#565449,#a0a58a)!important;color:#10110d!important}
+#login-screen{background:radial-gradient(ellipse at 50% 35%,rgba(160,165,138,.15),transparent 42%),rgba(5,6,4,.97)!important}.login-card{max-width:430px!important;padding:38px 34px 32px!important;border-radius:26px!important;background:linear-gradient(145deg,rgba(47,47,37,.98),rgba(15,16,12,.99))!important;border:1px solid rgba(216,207,188,.27)!important;box-shadow:0 36px 110px #000b,0 0 50px rgba(216,207,188,.055),inset 0 1px rgba(255,251,244,.1)!important}.login-card:before{height:2px!important;background:linear-gradient(90deg,transparent,#a0a58a,#fffbf4,#d8cfbc,transparent)!important}.lg-ic{width:60px!important;height:60px!important;border-radius:18px!important;background:linear-gradient(145deg,#565449,#d8cfbc)!important;color:#11120d!important;box-shadow:0 12px 30px rgba(216,207,188,.2)!important}.lg-title{font:900 19px Orbitron,sans-serif!important;letter-spacing:1.8px!important}.lg-sub{color:#c4c0b3!important}.lg-field input{height:52px!important;border-radius:13px!important;border:1px solid rgba(216,207,188,.23)!important;background:rgba(8,9,7,.76)!important;color:#fffbf4!important;font-family:Inter,sans-serif!important;letter-spacing:.2px!important}.lg-field input:focus{border-color:#d8cfbc!important;box-shadow:0 0 0 3px rgba(216,207,188,.12)!important}.lg-btn{height:52px!important;border-radius:13px!important;background:linear-gradient(135deg,#fffbf4,#d8cfbc,#a0a58a)!important;color:#14150f!important;box-shadow:0 12px 28px rgba(216,207,188,.18)!important;font-weight:950!important}.login-note{justify-content:center;color:#aaa695!important}
+@media(min-width:761px){.admin-nav{max-height:calc(100vh - 40px)!important;overflow-y:auto!important;scrollbar-width:thin;scrollbar-color:#565449 transparent}.shell{grid-template-columns:218px minmax(0,1fr)!important;column-gap:22px!important}}
+@media(max-width:760px){.admin-nav{display:flex!important;flex-direction:row!important;align-items:center!important;gap:5px!important;overflow-x:auto!important;overscroll-behavior-x:contain!important;scroll-snap-type:x proximity}.admin-nav-brand,.admin-nav-label{display:none!important}.admin-nav a{width:auto!important;flex:0 0 auto!important;white-space:nowrap!important;scroll-snap-align:start}.admin-nav a i{width:25px!important;height:25px!important;flex-basis:25px!important}.admin-top-actions{gap:5px}.admin-top-actions .btn{padding:8px 9px;font-size:9px}.admin-push-status{display:none}}
+</style>
 </head>
 <body>
 
@@ -411,9 +438,12 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
     <div class="login-screen-inner"><div class="login-card">
         <div class="lg-head">
             <div class="lg-ic"><img src="../assets/guild-emblem.png?v=2" alt=""></div>
-            <div><div class="lg-title">ADMIN PANEL</div><div class="lg-sub">Master Access</div></div>
+            <div><div class="lg-title">ADMIN PANEL</div><div class="lg-sub">Restricted Owner Access</div></div>
         </div>
         <form onsubmit="submitPw(event)">
+            <div class="lg-field"><i class="fa-solid fa-envelope"></i>
+                <input id="admin-email" type="email" placeholder="AUTHORIZED GMAIL ADDRESS" value="matrixprime420@gmail.com" autocomplete="username" required aria-label="Authorized Gmail address">
+            </div>
             <div class="lg-field"><i class="fa-solid fa-lock"></i>
                 <input id="pw" type="password" placeholder="ADMIN PASSWORD" autocomplete="current-password" required aria-label="Admin password">
                 <button class="password-toggle" id="pw-toggle" type="button" aria-label="Show password" aria-pressed="false"><i class="fa-solid fa-eye"></i></button>
@@ -421,7 +451,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div id="lg-err" class="lg-err" role="alert" aria-live="polite"></div>
             <button class="lg-btn" id="admin-login-btn" type="submit"><i class="fa-solid fa-unlock"></i> Unlock Admin</button>
         </form>
-        <div class="login-note"><i class="fa-solid fa-lock"></i><span>Protected admin access · Secure session</span></div>
+        <div class="login-note"><i class="fa-solid fa-shield-halved"></i><span>Authorized Gmail + password required · Secure session</span></div>
     </div></div>
 </div>
 
@@ -432,19 +462,23 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="tb-ic"><img src="../assets/guild-emblem.png?v=2" alt=""></div>
             <div><div class="tb-name">ADMIN PANEL</div><div class="tb-sub">MATRIX GLORY • Master Control</div></div>
         </div>
-        <button class="btn btn-danger" onclick="logout()"><i class="fa-solid fa-right-from-bracket"></i> Exit</button>
+        <div class="admin-top-actions"><button class="btn btn-gold" id="admin-push-toggle" type="button" onclick="toggleAdminPaymentAlerts()"><i class="fa-solid fa-bell"></i> Enable Payment Alerts</button><span id="admin-push-status" class="admin-push-status">This device only</span><button class="btn btn-danger" onclick="logout()"><i class="fa-solid fa-right-from-bracket"></i> Exit</button></div>
     </div>
 
     <div class="admin-intro"><div><div class="intro-kicker">MATRIX GLORY · ADMINISTRATION</div><div class="intro-title">Welcome to your control room</div><div class="intro-copy">Manage users, credits, notices, and launches from one place.</div></div><div class="admin-tools"><input id="admin-search" class="admin-search" type="search" placeholder="Search users, coupons, history…" aria-label="Search admin records"><button class="btn btn-gold" id="refresh-admin" type="button" onclick="manualRefreshAdmin()"><i class="fa-solid fa-rotate"></i> Refresh data</button></div></div>
 
     <nav class="admin-nav" aria-label="Admin sections">
+      <div class="admin-nav-brand"><span class="admin-nav-logo"><i class="fa-solid fa-crown"></i></span><span><b>CONTROL CENTER</b><small>MASTER NAVIGATION</small></span></div>
+      <div class="admin-nav-label">WORKSPACE</div>
       <a class="active" href="#page-overview" data-admin-page="overview"><i class="fa-solid fa-chart-pie"></i>Overview</a>
       <a href="#page-users" data-admin-page="users"><i class="fa-solid fa-users"></i>All Users</a>
+      <div class="admin-nav-label">OPERATIONS</div>
       <a href="#page-payments" data-admin-page="payments"><i class="fa-solid fa-money-bill-transfer"></i>Payments & Revenue</a>
       <a href="#page-squads" data-admin-page="squads"><i class="fa-solid fa-server"></i>Live Squads</a>
       <a href="#page-support" data-admin-page="support"><i class="fa-solid fa-headset"></i>Support Inbox</a>
       <a href="#page-push" data-admin-page="push"><i class="fa-solid fa-bell"></i>Push Center</a>
       <a href="#page-coupons" data-admin-page="coupons"><i class="fa-solid fa-ticket"></i>Coupons</a>
+      <div class="admin-nav-label">PLATFORM</div>
       <a href="#page-notices" data-admin-page="notices"><i class="fa-solid fa-bullhorn"></i>Notices</a>
       <a href="#page-site-control" data-admin-page="site-control"><i class="fa-solid fa-toggle-on"></i>Maintenance & Updates</a>
       <a href="#page-engine" data-admin-page="engine"><i class="fa-solid fa-sliders"></i>Engine Settings</a>
@@ -509,8 +543,9 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">Create Coupons</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 full squad (4 bots). Generate 1 to 20 codes at once.</div></div>
+                <div class="field"><label>Custom Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="e.g. MATRIX-VIP-500" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Set your own memorable code. Leave blank to auto-generate.</small></div>
                 <div class="eng-grid">
-                    <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000" value="1"></div>
+                    <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000000000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
                 </div>
                 <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="createCoupon()"><i class="fa-solid fa-plus"></i> Generate Coupon(s)</button>
@@ -570,6 +605,17 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <button class="btn btn-gold" type="button" style="width:100%;justify-content:center" onclick="saveSiteSettings()"><i class="fa-solid fa-floppy-disk"></i> Save Payment & Region Settings</button>
             <div id="site-settings-msg" class="msg"></div>
         </div>
+    </div>
+
+    <div class="card section-card" id="contact-links-card">
+      <div class="card-head"><div class="card-ic"><i class="fa-solid fa-headset"></i></div><div class="card-title">Login & Signup Support Links</div></div>
+      <div class="card-body">
+        <div class="info"><i class="fa-solid fa-circle-info"></i><div>These links appear below the Login and Sign Up forms. Leave a field empty to hide that button.</div></div>
+        <div class="field"><label>WhatsApp URL</label><input id="site-whatsapp-url" type="url" maxlength="300" placeholder="https://wa.me/8801XXXXXXXXX"></div>
+        <div class="field"><label>Telegram URL</label><input id="site-telegram-url" type="url" maxlength="300" placeholder="https://t.me/your_support"></div>
+        <button class="btn btn-gold" type="button" style="width:100%;justify-content:center" onclick="saveSiteSettings()"><i class="fa-solid fa-floppy-disk"></i> Save Support Links</button>
+        <div id="contact-links-msg" class="msg"></div>
+      </div>
     </div>
 
     <div class="card section-card" id="payments">
@@ -741,13 +787,14 @@ function toast(msg, type="info"){
 async function submitPw(e){
     e.preventDefault();
     const pw = document.getElementById("pw").value;
+    const email = document.getElementById("admin-email").value.trim().toLowerCase();
     const err = document.getElementById("lg-err");
     const loginButton = document.getElementById("admin-login-btn");
     err.innerText = "";
     loginButton.disabled = true;
     loginButton.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Verifying access';
     try{
-        const r = await fetch("/api/admin/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({password: pw})});
+        const r = await fetch("/api/admin/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({email, password: pw})});
         const d = await r.json();
         if(d.ok){ showAdminContent(); }
         else { err.innerText = d.error || "Wrong password"; }
@@ -770,7 +817,7 @@ const ADMIN_PAGE_INFO = {
   push:{title:"Push Notification Center",sub:"Send browser push notifications to all users or a selected account.",nodes:["push-center"]},
   coupons:{title:"Coupons",sub:"Create, track, filter and remove coupon codes.",nodes:["create-coupon-card","coupons"]},
   notices:{title:"Notices",sub:"Publish site-wide notices and manage active announcements.",nodes:["notices","active-notices-card"]},
-  "site-control":{title:"Maintenance & Updates",sub:"Control public website availability and publish release announcements.",nodes:["regions","site-controls-card"]},
+  "site-control":{title:"Maintenance & Updates",sub:"Control website availability, public support links and release announcements.",nodes:["regions","contact-links-card","site-controls-card"]},
   engine:{title:"Engine Settings",sub:"Tune concurrency, timeouts and token cache behaviour.",nodes:["engine"]},
   logs:{title:"Live Console Logs",sub:"Inspect live activity, errors and operational events.",nodes:["logs"]},
   history:{title:"Launch History",sub:"Review guild and squad launch records across customer accounts.",nodes:["history"]},
@@ -840,11 +887,38 @@ async function runRefreshAction(button,fn){
   finally{button.disabled=false;button.classList.remove("refreshing");button.innerHTML=old;}
 }
 
+function adminBase64KeyToBytes(value){const padding="=".repeat((4-value.length%4)%4);const raw=atob((value+padding).replace(/-/g,"+").replace(/_/g,"/"));const out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);return out;}
+async function refreshAdminPaymentAlerts(){
+    const btn=document.getElementById("admin-push-toggle"),status=document.getElementById("admin-push-status");if(!btn||!status)return;
+    try{const r=await fetch("/api/admin/push/admin-status",{cache:"no-store"});const d=await r.json();if(!d.ok)return;
+        if(d.devices>0){btn.innerHTML='<i class="fa-solid fa-bell"></i> Payment Alerts On';btn.classList.add("admin-push-on");status.textContent=`${d.devices} admin device(s) subscribed`;}
+        else{btn.innerHTML='<i class="fa-regular fa-bell"></i> Enable Payment Alerts';btn.classList.remove("admin-push-on");status.textContent="Notifications go only to this admin account";}
+    }catch(e){status.textContent="Admin push status unavailable";}
+}
+async function toggleAdminPaymentAlerts(){
+    const btn=document.getElementById("admin-push-toggle"),status=document.getElementById("admin-push-status");if(!btn)return;
+    if(!window.isSecureContext||!("Notification" in window)||!("serviceWorker" in navigator)||!("PushManager" in window)){toast("Admin push needs HTTPS and a supported browser","error");return;}
+    btn.disabled=true;const old=btn.innerHTML;
+    try{
+        if(Notification.permission==="denied")throw new Error("Notifications are blocked in browser site settings.");
+        const permission=await Notification.requestPermission();if(permission!=="granted")throw new Error("Notification permission was not granted.");
+        const reg=await navigator.serviceWorker.register("/sw.js",{scope:"/"});await navigator.serviceWorker.ready;
+        const kr=await fetch("/api/push/public-key",{cache:"no-store"});const kd=await kr.json();if(!kd.ok||!kd.enabled||!kd.public_key)throw new Error(kd.error||kd.message||"Push service is not ready.");
+        const expected=adminBase64KeyToBytes(kd.public_key);let sub=await reg.pushManager.getSubscription();
+        if(sub&&sub.options&&sub.options.applicationServerKey){const existing=new Uint8Array(sub.options.applicationServerKey);if(existing.length!==expected.length||!existing.every((v,i)=>v===expected[i])){await sub.unsubscribe();sub=null;}}
+        if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:expected});
+        const sr=await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:sub.toJSON(),user_agent:navigator.userAgent})});const sd=await sr.json();if(!sd.ok)throw new Error(sd.error||"Could not save admin device subscription");
+        toast("Payment alerts enabled on this admin device","success");if(status)status.textContent="This admin device will receive new payment alerts.";await refreshAdminPaymentAlerts();
+    }catch(e){toast(e.message||"Could not enable admin alerts","error");if(status)status.textContent=e.message||"Setup failed";}
+    finally{btn.disabled=false;if(!btn.innerHTML||btn.innerHTML.includes("fa-spinner"))btn.innerHTML=old;}
+}
+
 function showAdminContent(){
     buildAdminPages();
     document.getElementById("login-screen").style.display = "none";
     document.getElementById("admin-content").style.display = "block";
     refreshAll();
+    refreshAdminPaymentAlerts();
     setInterval(()=>{
         if(document.visibilityState !== "visible") return;
         if(Date.now() < _admTouchUntil) return;
@@ -997,6 +1071,8 @@ async function loadSiteSettings(){
         if(!_siteSettingsDirty){
             const pay = document.getElementById("site-payment-id");
             if(pay) pay.value = d.payment_id || "";
+            const wa=document.getElementById("site-whatsapp-url");if(wa)wa.value=d.whatsapp_url||"";
+            const tg=document.getElementById("site-telegram-url");if(tg)tg.value=d.telegram_url||"";
             (d.regions || []).forEach(region=>{
                 const box = document.getElementById("region-" + region.code);
                 if(box) box.checked = Boolean(region.enabled);
@@ -1042,16 +1118,18 @@ async function resetApplicationDatabase(){
 async function saveSiteSettings(){
     const payment_id = document.getElementById("site-payment-id").value.trim();
     const enabled_regions = [...document.querySelectorAll("#site-region-list input[type=checkbox]:checked")].map(x=>x.value);
+    const whatsapp_url = document.getElementById("site-whatsapp-url")?.value.trim() || "";
+    const telegram_url = document.getElementById("site-telegram-url")?.value.trim() || "";
     const msg = document.getElementById("site-settings-msg");
     msg.className = "msg";
     if(!enabled_regions.length){ msg.className="msg err"; msg.innerText="Enable at least one region."; return; }
     try{
-        const r = await fetch("/api/admin/settings", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id,enabled_regions})});
+        const r = await fetch("/api/admin/settings", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id,enabled_regions,whatsapp_url,telegram_url})});
         const d = await r.json();
         if(d.ok){
             _siteSettingsDirty = false;
             msg.className="msg ok";
-            msg.innerText="Binance ID (BUID) and regions saved successfully.";
+            msg.innerText="Payment, regions and support link settings saved successfully.";
             toast("Site settings saved", "success");
             await loadSiteSettings();
         } else { msg.className="msg err"; msg.innerText=d.error || "Could not save settings"; }
@@ -1069,20 +1147,20 @@ async function loadPayments(){
         box.innerHTML = rows.map(p=>{
             const status=String(p.status||"pending").toLowerCase();
             const date=p.created?new Date(p.created*1000).toLocaleString():"—";
-            const buttons=status==="pending"?`<div class="admin-record-actions"><button class="adm-sm gold" type="button" onclick="processPayment('${esc(p.id)}','approve')"><i class="fa-solid fa-check"></i> Approve</button><button class="adm-sm danger" type="button" onclick="processPayment('${esc(p.id)}','cancel')"><i class="fa-solid fa-xmark"></i> Cancel</button></div>`:"";
+            const buttons=status==="pending"?`<div class="admin-record-actions"><button class="adm-sm gold" type="button" onclick="processPayment('${esc(p.id)}','approve')"><i class="fa-solid fa-check"></i> Approve</button><button class="adm-sm danger" type="button" onclick="processPayment('${esc(p.id)}','reject')"><i class="fa-solid fa-xmark"></i> Reject</button></div>`:"";
             return `<div class="admin-record"><div class="admin-record-head"><div><div class="admin-record-title">@${esc(p.username)} · ${Number(p.credits||0)} credits · ${Number(p.amount_usdt||0).toFixed(2)} USDT</div><div class="admin-record-meta">Binance Pay order ID: <b>${esc(p.order_id)}</b><br>Pay ID used: ${esc(p.payment_id||"—")}<br>Request: ${esc(p.id)}<br>${esc(date)}</div></div><span class="admin-tag ${esc(status)}">${esc(status)}</span></div><div class="admin-record-note">${esc(p.note||"")}</div>${buttons}</div>`;
         }).join("");
     }catch(e){}
 }
 
 async function processPayment(paymentId, action){
-    const title=action==="approve"?"Approve payment":"Cancel payment";
-    const message=action==="approve"?"Approve this Binance Pay order and add the requested credits to the user's balance?":"Cancel this request? No credits will be added.";
+    const title=action==="approve"?"Verify payment":"Reject payment";
+    const message=action==="approve"?"Verify this Binance Pay order and add the requested credits to the user's balance?":"Reject this request? The user will receive a notification and no credits will be added.";
     if(!(await adminConfirm(title,message))) return;
     try{
         const r=await fetch("/api/admin/payment/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id:paymentId,action})});
         const d=await r.json();
-        toast(d.ok?(action==="approve"?"Payment approved and credits added":"Payment cancelled"):(d.error||"Action failed"),d.ok?"success":"error");
+        toast(d.ok?(action==="approve"?"Payment verified and user notified":"Payment rejected and user notified"):(d.error||"Action failed"),d.ok?"success":"error");
         loadPayments();loadUsers();loadStats();
     }catch(e){toast("Network error","error");}
 }
@@ -1327,12 +1405,13 @@ async function dismissNotice(id){
 
 async function createCoupon(){
     const credits = parseInt(document.getElementById("cp-credits").value,10);
-    const count = Math.max(1, Math.min(20, parseInt((document.getElementById("cp-count")?.value) || "1", 10)));
+    const customCode = (document.getElementById("cp-custom-code")?.value || "").trim().toUpperCase();
+    const count = customCode ? 1 : Math.max(1, Math.min(20, parseInt((document.getElementById("cp-count")?.value) || "1", 10)));
     const msg = document.getElementById("cp-msg");
     msg.className = "msg";
     if(!credits || credits < 1){ toast("Credits ≥ 1", "error"); return; }
     try{
-        const r = await fetch("/api/admin/coupon/create", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({credits, count})});
+        const r = await fetch("/api/admin/coupon/create", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({credits, count, code:customCode})});
         const d = await r.json();
         if(d.ok){
             const list = d.codes || [d.code];
@@ -1340,7 +1419,8 @@ async function createCoupon(){
             msg.innerHTML = list.length > 1
                 ? `✅ Generated <b>${list.length}</b> codes (${d.credits} cr) <button class="adm-sm gold" type="button" onclick="copyCode('${esc(list.join("\\n"))}')" style="margin-left:8px">Copy All</button>`
                 : "✅ <b>" + esc(d.code) + "</b> (" + d.credits + " credits)";
-            toast(`Created ${list.length} coupon(s)`, "success");
+            if(document.getElementById("cp-custom-code"))document.getElementById("cp-custom-code").value="";
+            toast(customCode ? `Created custom redeem code ${customCode}` : `Created ${list.length} coupon(s)`, "success");
             loadCoupons(); loadStats();
         } else { msg.className = "msg err"; msg.innerText = "❌ " + (d.error||"Failed"); }
     }catch(e){ toast("Network error", "error"); }
@@ -1578,6 +1658,8 @@ async function logout(){
 }
 
 document.getElementById("site-payment-id")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
+document.getElementById("site-whatsapp-url")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
+document.getElementById("site-telegram-url")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.querySelectorAll("#site-region-list input[type=checkbox]").forEach(box=>box.addEventListener("change",()=>{_siteSettingsDirty=true;}));
 ["maintenance-enabled","maintenance-message","update-version","update-title","update-message"].forEach(id=>{const el=document.getElementById(id);el?.addEventListener(el.type==="checkbox"?"change":"input",()=>{_siteControlsDirty=true;});});
 buildAdminPages();

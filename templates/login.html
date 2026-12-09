@@ -124,6 +124,10 @@ body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
   form .btn#submit-btn{min-height:52px;margin-top:10px}
   .foot{margin-top:19px;padding-top:14px;font-size:9px;letter-spacing:1.15px}
 }
+
+.login-support-links{display:flex;gap:9px;margin:16px 0 0}.login-support-links[hidden]{display:none}.login-support-links a[hidden]{display:none!important}.login-support-links a{flex:1;min-height:42px;display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 10px;border:1px solid rgba(216,207,188,.24);border-radius:11px;background:linear-gradient(135deg,rgba(216,207,188,.12),rgba(86,84,73,.22));color:#f5efdf;text-decoration:none;font-size:10px;font-weight:850;transition:.2s}.login-support-links a:hover{transform:translateY(-2px);border-color:rgba(216,207,188,.55);background:linear-gradient(135deg,rgba(216,207,188,.2),rgba(86,84,73,.32))}.login-support-links a:first-child i{color:#75d89b}.login-support-links a:last-child i{color:#7dc5ff}.login-support-links i{font-size:15px}
+@media(max-width:420px){.login-support-links{gap:7px}.login-support-links a{font-size:9px;padding:8px 6px}}
+
 </style>
 </head>
 <body>
@@ -157,6 +161,10 @@ body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
         </button>
     </form>
 
+    <div class="login-support-links" id="login-support-links" hidden>
+        <a id="login-whatsapp" href="#" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-whatsapp"></i><span>WhatsApp Support</span></a>
+        <a id="login-telegram" href="#" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-telegram"></i><span>Telegram Support</span></a>
+    </div>
     <div class="foot">MATRIX BR RANK GLORY SYSTEM</div>
 </div>
 
@@ -211,6 +219,9 @@ async function submitForm(e){
         err.innerText = d.error || "Failed";
     }catch(ex){ err.innerText = "Network error"; }
 }
+</script>
+<script>
+(async()=>{try{const r=await fetch("/api/public/config",{cache:"no-store"});const d=await r.json();if(!d.ok)return;const wrap=document.getElementById("login-support-links");const wa=document.getElementById("login-whatsapp");const tg=document.getElementById("login-telegram");if(d.whatsapp_url){wa.href=d.whatsapp_url;wa.hidden=false;}else wa.hidden=true;if(d.telegram_url){tg.href=d.telegram_url;tg.hidden=false;}else tg.hidden=true;wrap.hidden=!(d.whatsapp_url||d.telegram_url);}catch(e){}})();
 </script>
 </body>
 </html>
