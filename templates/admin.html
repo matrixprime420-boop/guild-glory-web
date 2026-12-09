@@ -466,20 +466,6 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 .adm-sm.sync{background:linear-gradient(135deg,#3b493b,#232b21)!important;border-color:rgba(131,230,180,.25)!important;color:#b8e7c7!important}
 @media(max-width:540px){.adm-bot-monitor{grid-template-columns:1fr}.adm-squad-glory-meta{gap:5px 9px}}
 </style>
-<style id="desktop-admin-performance">
-@media (min-width: 701px){
-  html,body{scrollbar-gutter:stable}
-  .shell{width:min(calc(100% - 64px),1480px);max-width:1480px;padding:28px 28px 72px}
-  .topbar,.stat-box,.card,.login-card{
-    -webkit-backdrop-filter:none!important;
-    backdrop-filter:none!important;
-    box-shadow:0 10px 28px rgba(0,0,0,.28)!important;
-  }
-  .scroll{scrollbar-gutter:stable;overscroll-behavior:contain}
-  .grid{gap:18px}
-}
-</style>
-
 </head>
 <body>
 
@@ -571,6 +557,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="overview-metric"><small>Guild Weekly Glory</small><b id="ov-guild-weekly">0 G</b></div>
             <div class="overview-metric"><small>Squad Bot Glory</small><b id="ov-bot-glory">0 G</b></div>
             <div class="overview-metric"><small>Last Glory Sync</small><b id="ov-glory-sync">Waiting</b></div>
+            <div class="overview-metric"><small>Glory Sync Health</small><b id="ov-glory-sync-health">Waiting</b></div>
         </div>
         <div class="overview-chart-head"><b><i class="fa-solid fa-chart-line"></i> Approved Revenue · Last 7 Days</b><span>Based on approved payment records</span></div>
         <svg id="revenue-chart" viewBox="0 0 720 190" role="img" aria-label="Revenue graph for the last seven days"><text x="360" y="95" text-anchor="middle" fill="#aaa695" font-size="12">Loading revenue data…</text></svg>
@@ -897,8 +884,8 @@ async function submitPw(e){
 let _admTouchUntil = 0;
 let _siteSettingsDirty = false;
 let _siteControlsDirty = false;
-window.addEventListener("touchmove", ()=>{ _admTouchUntil = Date.now() + 550; }, {passive:true});
-window.addEventListener("scroll", ()=>{ _admTouchUntil = Date.now() + 350; }, {passive:true});
+window.addEventListener("touchmove", ()=>{ _admTouchUntil = Date.now() + 900; }, {passive:true});
+window.addEventListener("scroll", ()=>{ if(window.innerWidth <= 768) _admTouchUntil = Date.now() + 700; }, {passive:true});
 
 const ADMIN_PAGE_INFO = {
   overview:{title:"Overview",sub:"Business snapshot, revenue analytics and live system totals.",nodes:["overview","overview-finance"]},
@@ -1013,18 +1000,19 @@ function showAdminContent(){
     refreshAll();
     refreshAdminPaymentAlerts();
     setInterval(()=>{
-        if(document.visibilityState !== "visible" || Date.now() < _admTouchUntil) return;
+        if(document.visibilityState !== "visible") return;
+        if(Date.now() < _admTouchUntil) return;
         refreshAll();
-    }, 30000);
-    // Keep live totals responsive without repeatedly rebuilding every admin section.
+    }, 8000);
+    // Near-live inbox, payment approval and squad glory updates without a page reload.
     setInterval(()=>{
-        if(document.visibilityState !== "visible" || Date.now() < _admTouchUntil) return;
+        if(document.visibilityState !== "visible") return;
         loadStats();
         loadSupportTickets();
         loadPayments();
         loadSquads();
         loadAdminPushCenter();
-    }, window.innerWidth >= 1024 ? 5000 : 4500);
+    }, 2500);
 }
 
 async function refreshAll(){
@@ -1062,15 +1050,15 @@ async function loadStats(){
         set("ov-bot-glory",Number(d.total_bot_glory||0).toLocaleString()+" G");
         const syncAt=Number(d.glory_updated_at||0);
         set("ov-glory-sync",syncAt?new Date(syncAt*1000).toLocaleTimeString():"Waiting");
+        const syncAge = syncAt ? Math.max(0, Math.floor(Date.now()/1000-syncAt)) : null;
+        const syncHealth = syncAge === null ? "Waiting" : (syncAge <= 90 ? `Live · ${syncAge}s` : (syncAge < 900 ? `Delayed · ${Math.floor(syncAge/60)}m` : `Stale · ${Math.floor(syncAge/60)}m`));
+        set("ov-glory-sync-health",syncHealth);
         renderRevenueChart(d.revenue_days||[]);
     }catch(e){}
 }
 function renderRevenueChart(rows){
     const svg=document.getElementById("revenue-chart");if(!svg)return;
     const data=Array.isArray(rows)?rows:[];
-    const signature=JSON.stringify(data);
-    if(svg.dataset.signature===signature) return;
-    svg.dataset.signature=signature;
     if(!data.length){svg.innerHTML='<text x="360" y="95" text-anchor="middle" fill="#aaa695" font-size="12">No approved revenue records yet</text>';return;}
     const values=data.map(x=>Math.max(0,Number(x.revenue||0)));
     const max=Math.max(1,...values);const left=42,right=700,top=18,bottom=145;
@@ -1120,49 +1108,6 @@ async function loadLogs(){
     }catch(e){}
 }
 
-function _adminMorphChildren(currentParent, nextParent){
-    let current = currentParent.firstChild;
-    let next = nextParent.firstChild;
-    while(next){
-        if(!current){
-            currentParent.appendChild(next.cloneNode(true));
-            next = next.nextSibling;
-            continue;
-        }
-        const followingCurrent = current.nextSibling;
-        const sameType = current.nodeType === next.nodeType &&
-            (current.nodeType !== 1 || current.tagName === next.tagName);
-        if(!sameType){
-            currentParent.replaceChild(next.cloneNode(true), current);
-        }else if(current.nodeType === 3 || current.nodeType === 8){
-            if(current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
-        }else if(current.nodeType === 1){
-            const wanted = new Map(Array.from(next.attributes).map(a => [a.name, a.value]));
-            Array.from(current.attributes).forEach(a => {
-                if(!wanted.has(a.name)) current.removeAttribute(a.name);
-            });
-            wanted.forEach((value, name) => {
-                if(current.getAttribute(name) !== value) current.setAttribute(name, value);
-            });
-            _adminMorphChildren(current, next);
-        }
-        current = followingCurrent;
-        next = next.nextSibling;
-    }
-    while(current){
-        const following = current.nextSibling;
-        currentParent.removeChild(current);
-        current = following;
-    }
-}
-function adminPatchHtml(el, html){
-    if(!el || el._lastHtml === html) return;
-    el._lastHtml = html;
-    const template = document.createElement("template");
-    template.innerHTML = html;
-    _adminMorphChildren(el, template.content);
-}
-
 let _loadingAdminSquads = false;
 async function loadSquads(){
     if(_loadingAdminSquads) return;
@@ -1173,8 +1118,8 @@ async function loadSquads(){
         const box = document.getElementById("squads-box");
         const teams = d.ok ? (d.teams || []) : [];
         document.getElementById("adm-sq-cnt").innerText = `${teams.length} squad${teams.length===1?"":"s"}`;
-        if(!teams.length){ adminPatchHtml(box, '<div class="empty"><i class="fa-solid fa-server"></i>No active squads</div>'); return; }
-        adminPatchHtml(box, teams.map(t => {
+        if(!teams.length){ box.innerHTML = '<div class="empty"><i class="fa-solid fa-server"></i>No active squads</div>'; return; }
+        box.innerHTML = teams.map(t => {
             const gid = String(t.group_id || t.clan_id || "");
             const clanId = String(t.clan_id || t.guild_id || "");
             const region = String(t.region || "BD").toUpperCase();
@@ -1213,7 +1158,7 @@ async function loadSquads(){
                     <button class="adm-sm danger" type="button" onclick="admTeamDel('${esc(gid)}')"><i class="fa-solid fa-trash"></i>Delete</button>
                 </div>
             </div>`;
-        }).join(""));
+        }).join("");
     }catch(e){} finally { _loadingAdminSquads = false; }
 }
 
