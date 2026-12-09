@@ -747,36 +747,6 @@ div[hidden]{display:none!important}
   .nav-btn{min-width:0;font-size:8.5px;letter-spacing:0;padding-left:2px;padding-right:2px}
 }
 
-
-/* Premium user-dashboard backdrop: smoky graphite, warm stone and restrained emerald. */
-html,body{
-  background:
-    radial-gradient(ellipse 70% 48% at 10% 0%,rgba(160,165,138,.20),transparent 72%),
-    radial-gradient(ellipse 56% 42% at 96% 18%,rgba(81,151,125,.13),transparent 70%),
-    radial-gradient(ellipse 68% 55% at 48% 100%,rgba(216,207,188,.075),transparent 72%),
-    linear-gradient(145deg,#0b0c09 0%,#171811 42%,#202119 72%,#0d0e0b 100%) !important;
-  background-attachment:fixed !important;
-}
-body{isolation:isolate;background-color:#0d0e0b!important}
-body::before{
-  content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
-  background:
-    radial-gradient(circle at 50% 0%,rgba(255,251,244,.045),transparent 48%),
-    repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0,rgba(255,255,255,.012) 1px,transparent 1px,transparent 4px);
-  opacity:.58;
-}
-.topbar{background:rgba(15,16,12,.88)!important;border-bottom-color:rgba(216,207,188,.2)!important;box-shadow:0 12px 34px rgba(0,0,0,.24)}
-.shell{position:relative;z-index:0}
-.card:not(.guild-card),.guild-card,.clan-hero,.clan-map-wrap,.glory-chart-card,.buy-banner{
-  border-color:rgba(216,207,188,.19)!important;
-  box-shadow:0 18px 48px rgba(0,0,0,.32),inset 0 1px rgba(255,251,244,.055)!important;
-}
-@media(max-width:768px){
-  html,body{background-attachment:scroll!important}
-  body::before{position:absolute;inset:0 0 auto;height:100%;opacity:.36}
-}
-@media(prefers-reduced-motion:reduce){body::before{opacity:.25}}
-
 </style>
 <style>
 
@@ -1002,7 +972,7 @@ body::before{
                 <div class="card-title">Redeem a Coupon</div></div>
             <div class="purchase-muted">Enter a coupon code to receive credits in your balance.</div>
             <div class="field" style="margin-bottom:12px"><label>Coupon Code</label>
-                <input id="coupon-input" type="text" placeholder="MTX-XXXXXXXX" style="text-transform:uppercase"></div>
+                <input id="coupon-input" type="text" placeholder="JXE-XXXXXXXX" style="text-transform:uppercase"></div>
             <button class="launch-btn" onclick="redeemCoupon()" style="background:linear-gradient(100deg,#d8bd70,#c69b3e);color:#17140c">
                 <i class="fa-solid fa-check"></i> Redeem</button>
             <div id="redeem-msg" class="msg"></div>
@@ -1091,7 +1061,7 @@ body::before{
             <div class="field" style="margin-bottom:12px"><label>Old Password</label>
                 <input id="pw-old" type="password" placeholder="Current password"></div>
             <div class="field" style="margin-bottom:12px"><label>New Password</label>
-                <input id="pw-new" type="password" placeholder="New password (12+ characters)"></div>
+                <input id="pw-new" type="password" placeholder="New password (≥4)"></div>
             <div class="field" style="margin-bottom:14px"><label>Confirm New Password</label>
                 <input id="pw-confirm" type="password" placeholder="Repeat new password"></div>
             <button class="launch-btn" onclick="changePassword()" style="background:linear-gradient(90deg,#0f5132,#15803d)">
@@ -2710,9 +2680,7 @@ async function changePassword(){
     msg.className = "msg";
     if(!o || !n || !c){ toast("Fill all fields", "error"); return; }
     if(n !== c){ msg.className = "msg err"; msg.innerText = "❌ Passwords don't match"; return; }
-    if(n.length < 12 || !/[A-Z]/.test(n) || !/[a-z]/.test(n) || !/[0-9]/.test(n) || !/[^A-Za-z0-9]/.test(n)){
-        msg.className = "msg err"; msg.innerText = "❌ Use 12+ characters with uppercase, lowercase, a number and a symbol."; return;
-    }
+    if(n.length < 4){ msg.className = "msg err"; msg.innerText = "❌ New password ≥4 chars"; return; }
     try{
         const r = await fetch("/api/user/change_password", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({old_password:o, new_password:n})});
         const d = await r.json();
