@@ -2,12 +2,6 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="theme-color" content="#030303">
-<link rel="manifest" href="/assets/site.webmanifest">
-<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MATRIX GLORY — Admin Panel</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
@@ -456,10 +450,6 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 .admin-ip-row small{display:block;color:#c4c0b3;font-size:10px;margin-top:4px}
 @media(max-width:760px){.admin-security-grid{grid-template-columns:1fr}.login-card{max-width:430px!important;padding:28px 20px!important}}
 </style>
-
-<style id="live-push-subscriber-roster-style">
-.push-roster-wrap{margin:14px 0 18px;padding:14px;border:1px solid rgba(216,194,124,.17);border-radius:13px;background:linear-gradient(145deg,rgba(16,16,15,.96),rgba(6,6,6,.98))}.push-roster-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}.push-roster-head b{font-size:11px;color:#f4efdf}.push-roster-head b i{color:#70d7a1;margin-right:6px}.push-roster-head span,.push-roster-note{font-size:9px;color:#929083}.push-subscriber-roster{display:grid;gap:8px;max-height:310px;overflow:auto}.push-subscriber-row{display:grid;grid-template-columns:minmax(100px,1fr) auto;gap:8px;padding:10px;border:1px solid rgba(255,255,255,.07);border-radius:10px;background:rgba(255,255,255,.025)}.push-subscriber-user{font-size:11px;font-weight:850;color:#f3eddb;overflow-wrap:anywhere}.push-subscriber-count{font:800 10px JetBrains Mono,monospace;color:#75d6a3;white-space:nowrap}.push-device-line{grid-column:1/-1;display:flex;justify-content:space-between;gap:10px;padding-top:6px;border-top:1px solid rgba(255,255,255,.055);font-size:9px;color:#aaa697}.push-device-line span:last-child{text-align:right;color:#7e7b70}.push-roster-empty{padding:16px;text-align:center;border:1px dashed rgba(255,255,255,.1);border-radius:10px;color:#8f8b7e;font-size:10px}
-</style>
 </head>
 <body>
 
@@ -546,6 +536,12 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="overview-metric"><small>Banned Accounts</small><b id="ov-banned">0</b></div>
             <div class="overview-metric"><small>Approved Orders</small><b id="ov-approved">0</b></div>
         </div>
+        <div class="overview-metric-grid" style="margin-top:10px">
+            <div class="overview-metric"><small>Total Guild Glory</small><b id="ov-guild-total">0 G</b></div>
+            <div class="overview-metric"><small>Guild Weekly Glory</small><b id="ov-guild-weekly">0 G</b></div>
+            <div class="overview-metric"><small>Squad Bot Glory</small><b id="ov-bot-glory">0 G</b></div>
+            <div class="overview-metric"><small>Last Glory Sync</small><b id="ov-glory-sync">Waiting</b></div>
+        </div>
         <div class="overview-chart-head"><b><i class="fa-solid fa-chart-line"></i> Approved Revenue · Last 7 Days</b><span>Based on approved payment records</span></div>
         <svg id="revenue-chart" viewBox="0 0 720 190" role="img" aria-label="Revenue graph for the last seven days"><text x="360" y="95" text-anchor="middle" fill="#aaa695" font-size="12">Loading revenue data…</text></svg>
     </section>
@@ -574,7 +570,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">Create Coupons</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 full squad (4 bots). Generate 1 to 20 codes at once.</div></div>
-                <div class="field"><label>Custom Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="e.g. MATRIX-VIP-500" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Set your own memorable code. Leave blank to auto-generate.</small></div>
+                <div class="field"><label>Custom Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-XXXXXXXX" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Set your own memorable code. Leave blank to auto-generate.</small></div>
                 <div class="eng-grid">
                     <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000000000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
@@ -604,7 +600,6 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                     <div class="field"><label>Match Idle Timeout (sec)</label><input id="eng-idle" type="number" min="8" max="300" value="22"></div>
                     <div class="field"><label>Search Timeout (sec)</label><input id="eng-search" type="number" min="15" max="180" value="45"></div>
                     <div class="field"><label>Token Cache TTL (sec)</label><input id="eng-ttl" type="number" min="300" max="43200" value="21600"></div>
-                    <div class="field"><label>Guest ID Name Prefix (2–10 letters/numbers)</label><input id="eng-prefix" type="text" maxlength="10" minlength="2" pattern="[A-Za-z0-9]{2,10}" value="MTX" autocomplete="off" spellcheck="false"><small style="display:block;color:#aaa697;margin-top:5px">Save to apply instantly to the next guest-ID generation batch.</small></div>
                 </div>
                 <button class="btn btn-gold" style="width:100%;justify-content:center" onclick="saveEngineSettings()"><i class="fa-solid fa-check"></i> Apply Settings Live</button>
                 <div id="eng-msg" class="msg"></div>
@@ -622,6 +617,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
         <div class="card-body">
             <div class="info"><i class="fa-solid fa-circle-info"></i><div>Only selected regions will be shown in the user's Launch New Guild form. Changes are saved permanently.</div></div>
             <div class="field"><label>Binance ID (BUID) · Current Send recipient</label><input class="site-setting-input" id="site-payment-id" type="text" maxlength="100" placeholder="Enter recipient Binance ID (BUID)"><small style="display:block;color:#b8b5a9;line-height:1.55;margin-top:6px">Use a current Binance ID (BUID), email or phone. Legacy Binance Pay ID support ended on 1 January 2025.</small></div>
+            <div class="field"><label>Guest Generator Name Prefix</label><input class="site-setting-input" id="site-guest-prefix" type="text" maxlength="6" minlength="1" pattern="[A-Za-z0-9]{1,6}" autocomplete="off" placeholder="ARIYAN"><small style="display:block;color:#b8b5a9;line-height:1.55;margin-top:6px">New guest nicknames use this prefix immediately after saving, in the styled format Aʀɪʏᴀɴ⁸²⁹⁸²². Use 1–6 letters or numbers.</small></div>
             <div style="font-size:10px;color:#b8b5a9;margin:14px 0 7px;font-weight:850;letter-spacing:.8px">AVAILABLE REGIONS</div>
             <div class="region-choice-grid" id="site-region-list">
                 <label class="region-choice"><input type="checkbox" value="BD" id="region-BD"> BD - Bangladesh</label>
@@ -634,7 +630,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                 <label class="region-choice"><input type="checkbox" value="BR" id="region-BR"> BR - Brazil</label>
                 <label class="region-choice"><input type="checkbox" value="NA" id="region-NA"> NA - North America</label>
             </div>
-            <button class="btn btn-gold" type="button" style="width:100%;justify-content:center" onclick="saveSiteSettings()"><i class="fa-solid fa-floppy-disk"></i> Save Payment & Region Settings</button>
+            <button class="btn btn-gold" type="button" style="width:100%;justify-content:center" onclick="saveSiteSettings()"><i class="fa-solid fa-floppy-disk"></i> Save Site & Guest Prefix Settings</button>
             <div id="site-settings-msg" class="msg"></div>
         </div>
     </div>
@@ -678,11 +674,6 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                 <div class="push-stat"><small>Server Status</small><b id="push-server-status">Checking…</b></div>
             </div>
             <div class="info"><i class="fa-solid fa-circle-info"></i><div>Send a push notification to every registered user or one selected user. A matching Inbox message is also saved in their dashboard. Devices must have enabled browser notifications. If Server Status says NOT INSTALLED, redeploy after installing the updated requirements.txt.</div></div>
-            <div class="push-roster-wrap">
-                <div class="push-roster-head"><b><i class="fa-solid fa-tower-broadcast"></i> Live Subscriber Devices</b><span>Refreshes every 2.5 seconds</span></div>
-                <div id="push-subscriber-roster" class="push-subscriber-roster" aria-live="polite"><div class="empty">Loading subscribed devices…</div></div>
-                <small class="push-roster-note">Shows saved browser subscriptions by customer and device. This is subscription status, not a live online-presence signal.</small>
-            </div>
             <div class="field"><label>Notification Title</label><input id="push-title" type="text" maxlength="60" value="MATRIX GLORY" placeholder="Notification title"></div>
             <div class="field"><label>Message</label><textarea id="push-message" maxlength="240" placeholder="Write your announcement…" style="min-height:90px"></textarea></div>
             <div class="push-target-stack">
@@ -999,6 +990,7 @@ function showAdminContent(){
     // Near-live inbox, payment approval and squad glory updates without a page reload.
     setInterval(()=>{
         if(document.visibilityState !== "visible") return;
+        loadStats();
         loadSupportTickets();
         loadPayments();
         loadSquads();
@@ -1020,7 +1012,7 @@ async function checkSession(){
 
 async function loadStats(){
     try{
-        const r = await fetch("/api/admin/stats");
+        const r = await fetch("/api/admin/stats", {cache:"no-store"});
         const d = await r.json();
         if(!d.ok) return;
         document.getElementById("st-users").innerText = d.total_users;
@@ -1036,6 +1028,11 @@ async function loadStats(){
         set("ov-squads",Number(d.total_squads_launched||0).toLocaleString());
         set("ov-banned",Number(d.banned_users||0).toLocaleString());
         set("ov-approved",Number(d.approved_payments||0).toLocaleString());
+        set("ov-guild-total",Number(d.total_guild_glory||0).toLocaleString()+" G");
+        set("ov-guild-weekly",Number(d.weekly_guild_glory||0).toLocaleString()+" G");
+        set("ov-bot-glory",Number(d.total_bot_glory||0).toLocaleString()+" G");
+        const syncAt=Number(d.glory_updated_at||0);
+        set("ov-glory-sync",syncAt?new Date(syncAt*1000).toLocaleTimeString():"Waiting");
         renderRevenueChart(d.revenue_days||[]);
     }catch(e){}
 }
@@ -1091,9 +1088,12 @@ async function loadLogs(){
     }catch(e){}
 }
 
+let _loadingAdminSquads = false;
 async function loadSquads(){
+    if(_loadingAdminSquads) return;
+    _loadingAdminSquads = true;
     try{
-        const r = await fetch("/api/admin/squads");
+        const r = await fetch("/api/admin/squads", {cache:"no-store"});
         const d = await r.json();
         const box = document.getElementById("squads-box");
         const teams = d.ok ? (d.teams || []) : [];
@@ -1102,10 +1102,12 @@ async function loadSquads(){
         box.innerHTML = teams.map(t => {
             const gid = String(t.group_id || t.clan_id || "");
             const cName = (t.clan_info && t.clan_info.clan_name) || t.clan_name || ("Guild " + (t.clan_id||""));
+            const botBreakdown=(t.bots_live||[]).map((b,i)=>`${esc(b.nickname||("Bot "+(i+1)))}: ${Number(b.clan_glory||0).toLocaleString()} G (+${Number(b.gained_glory||0).toLocaleString()})`).join(" · ") || "Bot glory: 0 G · waiting for guild member sync";
             return `<div class="row" style="flex-wrap:wrap;gap:10px">
                 <div style="flex:1;min-width:180px">
                     <div class="user-name">#${esc(gid)} · ${esc(cName)} <span style="color:#ecd084;font-size:10px">[${esc(t.region||"BD")}]</span></div>
-                    <div class="row-meta">${t.alive_bots||0}/${t.count||4} bots online · <b>${t.active_matches||0}</b> live matches · <b>${t.matches_played||0}</b> total matches · Bot Glory: <b>${Number(t.group_glory||0).toLocaleString()} G</b> · Guild Total: <b>${Number(t.clan_total_glory || (t.clan_info && t.clan_info.total_glory) || 0).toLocaleString()} G</b></div>
+                    <div class="row-meta">${t.alive_bots||0}/${t.count||4} bots online · <b>${t.active_matches||0}</b> live matches · <b>${t.matches_played||0}</b> total matches · Squad Glory: <b>${Number(t.group_glory||0).toLocaleString()} G</b> · Guild Total: <b>${Number(t.clan_total_glory || (t.clan_info && t.clan_info.total_glory) || 0).toLocaleString()} G</b> · Guild Weekly: <b>${Number(t.clan_weekly_glory || (t.clan_info && t.clan_info.weekly_glory) || 0).toLocaleString()} G</b></div>
+                    <div class="row-meta" style="margin-top:5px;line-height:1.6">${botBreakdown}</div>
                 </div>
                 <div class="adm-acts">
                     <button class="adm-sm" type="button" onclick="admTeamAct('${esc(gid)}','toggle_pause')"><i class="fa-solid fa-pause"></i>Pause/Run</button>
@@ -1114,7 +1116,7 @@ async function loadSquads(){
                 </div>
             </div>`;
         }).join("");
-    }catch(e){}
+    }catch(e){} finally { _loadingAdminSquads = false; }
 }
 
 async function admTeamAct(gid, action){
@@ -1143,6 +1145,7 @@ async function loadSiteSettings(){
         if(!_siteSettingsDirty){
             const pay = document.getElementById("site-payment-id");
             if(pay) pay.value = d.payment_id || "";
+            const prefix=document.getElementById("site-guest-prefix");if(prefix)prefix.value=d.guest_prefix||"MTX";
             const wa=document.getElementById("site-whatsapp-url");if(wa)wa.value=d.whatsapp_url||"";
             const tg=document.getElementById("site-telegram-url");if(tg)tg.value=d.telegram_url||"";
             (d.regions || []).forEach(region=>{
@@ -1189,6 +1192,7 @@ async function resetApplicationDatabase(){
 
 async function saveSiteSettings(){
     const payment_id = document.getElementById("site-payment-id").value.trim();
+    const guest_prefix = document.getElementById("site-guest-prefix")?.value.trim().toUpperCase() || "MTX";
     const enabled_regions = [...document.querySelectorAll("#site-region-list input[type=checkbox]:checked")].map(x=>x.value);
     const whatsapp_url = document.getElementById("site-whatsapp-url")?.value.trim() || "";
     const telegram_url = document.getElementById("site-telegram-url")?.value.trim() || "";
@@ -1196,12 +1200,13 @@ async function saveSiteSettings(){
     msg.className = "msg";
     if(!enabled_regions.length){ msg.className="msg err"; msg.innerText="Enable at least one region."; return; }
     try{
-        const r = await fetch("/api/admin/settings", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id,enabled_regions,whatsapp_url,telegram_url})});
+        if(!/^[A-Z0-9]{1,6}$/.test(guest_prefix)){msg.className="msg err";msg.innerText="Guest prefix must contain 1–6 letters or numbers.";return;}
+        const r = await fetch("/api/admin/settings", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id,enabled_regions,whatsapp_url,telegram_url,guest_prefix})});
         const d = await r.json();
         if(d.ok){
             _siteSettingsDirty = false;
             msg.className="msg ok";
-            msg.innerText="Payment, regions and support link settings saved successfully.";
+            msg.innerText="Guest prefix, payment, regions and support link settings saved successfully. New guest generations will use it immediately.";
             toast("Site settings saved", "success");
             await loadSiteSettings();
         } else { msg.className="msg err"; msg.innerText=d.error || "Could not save settings"; }
@@ -1273,35 +1278,9 @@ async function loadAdminPushCenter(){
         const server = document.getElementById("push-server-status");
         server.innerText = d.available ? "READY" : "NOT INSTALLED";
         server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
-        const pushUsers=(d.users||[]).filter(u=>Number(u.devices||0)>0);
-        const deviceMap=new Map(pushUsers.map(u=>[String(u.username||""),Number(u.devices||0)]));
+        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||""),Number(u.devices||0)]));
         _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||""))||0}));
         filterPushUsers();
-        const roster=document.getElementById("push-subscriber-roster");
-        if(roster){
-            if(!pushUsers.length){roster.innerHTML='<div class="push-roster-empty">No customer devices are currently subscribed.</div>';}
-            else{
-                roster.innerHTML=pushUsers.map(user=>{
-                    const username=esc(user.username||"Unknown user");
-                    const devices=Array.isArray(user.devices_info)?user.devices_info:[];
-                    const lines=devices.map(device=>{
-                        const ua=String(device.user_agent||"");
-                        let browser="Browser not identified";
-                        if(/SamsungBrowser/i.test(ua))browser="Samsung Internet";
-                        else if(/Edg\//i.test(ua))browser="Microsoft Edge";
-                        else if(/OPR\//i.test(ua))browser="Opera";
-                        else if(/FxiOS|Firefox/i.test(ua))browser="Firefox";
-                        else if(/CriOS|Chrome/i.test(ua))browser="Chrome";
-                        else if(/Safari/i.test(ua))browser="Safari";
-                        if(/iPhone|iPad|iPod/i.test(ua))browser+=" · iOS/iPadOS";
-                        else if(/Android/i.test(ua))browser+=" · Android";
-                        const date=device.created?new Date(Number(device.created)*1000).toLocaleString():"Date unavailable";
-                        return `<div class="push-device-line"><span>${esc(browser)}</span><span>${esc(date)}</span></div>`;
-                    }).join("");
-                    return `<div class="push-subscriber-row"><div class="push-subscriber-user">@${username}</div><div class="push-subscriber-count">${Number(user.devices||0)} device(s)</div>${lines}</div>`;
-                }).join("");
-            }
-        }
         const box = document.getElementById("push-history-box");
         const rows = d.history || [];
         if(!rows.length){box.innerHTML='<div class="empty"><i class="fa-solid fa-bell"></i>No push notification history yet</div>';return;}
@@ -1413,7 +1392,6 @@ async function loadEngineSettings(){
         setIfIdle("eng-idle", d.match_idle_timeout);
         setIfIdle("eng-search", d.match_search_timeout);
         setIfIdle("eng-ttl", d.token_cache_ttl);
-        setIfIdle("eng-prefix", d.guest_prefix || "MTX");
     }catch(e){}
 }
 
@@ -1423,7 +1401,6 @@ async function saveEngineSettings(){
         match_idle_timeout: parseFloat(document.getElementById("eng-idle").value || "22"),
         match_search_timeout: parseFloat(document.getElementById("eng-search").value || "45"),
         token_cache_ttl: parseInt(document.getElementById("eng-ttl").value || "21600", 10),
-        guest_prefix: document.getElementById("eng-prefix").value.trim().toUpperCase(),
     };
     const msg = document.getElementById("eng-msg");
     try{
@@ -1801,6 +1778,7 @@ async function logout(){
 document.getElementById("site-payment-id")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.getElementById("site-whatsapp-url")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.getElementById("site-telegram-url")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
+document.getElementById("site-guest-prefix")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.querySelectorAll("#site-region-list input[type=checkbox]").forEach(box=>box.addEventListener("change",()=>{_siteSettingsDirty=true;}));
 ["maintenance-enabled","maintenance-message","update-version","update-title","update-message"].forEach(id=>{const el=document.getElementById(id);el?.addEventListener(el.type==="checkbox"?"change":"input",()=>{_siteControlsDirty=true;});});
 buildAdminPages();
