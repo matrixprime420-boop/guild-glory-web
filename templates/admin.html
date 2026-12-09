@@ -20,7 +20,7 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;bac
 .lg-title{font-family:Orbitron,sans-serif;font-size:18px;font-weight:900;letter-spacing:2px;color:#fff}
 .lg-sub{font-size:10px;color:#888;letter-spacing:2px;text-transform:uppercase;font-weight:700;margin-top:3px}
 .lg-field{position:relative;margin-bottom:12px}
-.lg-field i{position:absolute;left:16px;top:50%;transform:translateY(-50%);color:#555;font-size:14px}
+.lg-field>.field-icon{position:absolute;left:16px;top:50%;transform:translateY(-50%);color:#555;font-size:14px}
 .lg-field input{width:100%;padding:14px 16px 14px 42px;border-radius:11px;border:1px solid #2a1a24;background:#0a0a0a;color:#fff;font-size:14px;outline:none;font-family:'JetBrains Mono',monospace;letter-spacing:2px}
 .lg-field input:focus{border-color:#ff2d95;box-shadow:0 0 0 3px rgba(255,45,149,.12)}
 .lg-btn{width:100%;padding:15px;border:0;border-radius:11px;cursor:pointer;font-size:13px;font-weight:900;letter-spacing:2px;text-transform:uppercase;color:#fff;background:linear-gradient(90deg,#ff2d95,#a855f7);box-shadow:0 10px 30px rgba(255,45,149,.3)}
@@ -430,6 +430,25 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 #login-screen{background:radial-gradient(ellipse at 50% 35%,rgba(160,165,138,.15),transparent 42%),rgba(5,6,4,.97)!important}.login-card{max-width:430px!important;padding:38px 34px 32px!important;border-radius:26px!important;background:linear-gradient(145deg,rgba(47,47,37,.98),rgba(15,16,12,.99))!important;border:1px solid rgba(216,207,188,.27)!important;box-shadow:0 36px 110px #000b,0 0 50px rgba(216,207,188,.055),inset 0 1px rgba(255,251,244,.1)!important}.login-card:before{height:2px!important;background:linear-gradient(90deg,transparent,#a0a58a,#fffbf4,#d8cfbc,transparent)!important}.lg-ic{width:60px!important;height:60px!important;border-radius:18px!important;background:linear-gradient(145deg,#565449,#d8cfbc)!important;color:#11120d!important;box-shadow:0 12px 30px rgba(216,207,188,.2)!important}.lg-title{font:900 19px Orbitron,sans-serif!important;letter-spacing:1.8px!important}.lg-sub{color:#c4c0b3!important}.lg-field input{height:52px!important;border-radius:13px!important;border:1px solid rgba(216,207,188,.23)!important;background:rgba(8,9,7,.76)!important;color:#fffbf4!important;font-family:Inter,sans-serif!important;letter-spacing:.2px!important}.lg-field input:focus{border-color:#d8cfbc!important;box-shadow:0 0 0 3px rgba(216,207,188,.12)!important}.lg-btn{height:52px!important;border-radius:13px!important;background:linear-gradient(135deg,#fffbf4,#d8cfbc,#a0a58a)!important;color:#14150f!important;box-shadow:0 12px 28px rgba(216,207,188,.18)!important;font-weight:950!important}.login-note{justify-content:center;color:#aaa695!important}
 @media(min-width:761px){.admin-nav{max-height:calc(100vh - 40px)!important;overflow-y:auto!important;scrollbar-width:thin;scrollbar-color:#565449 transparent}.shell{grid-template-columns:218px minmax(0,1fr)!important;column-gap:22px!important}}
 @media(max-width:760px){.admin-nav{display:flex!important;flex-direction:row!important;align-items:center!important;gap:5px!important;overflow-x:auto!important;overscroll-behavior-x:contain!important;scroll-snap-type:x proximity}.admin-nav-brand,.admin-nav-label{display:none!important}.admin-nav a{width:auto!important;flex:0 0 auto!important;white-space:nowrap!important;scroll-snap-align:start}.admin-nav a i{width:25px!important;height:25px!important;flex-basis:25px!important}.admin-top-actions{gap:5px}.admin-top-actions .btn{padding:8px 9px;font-size:9px}.admin-push-status{display:none}}
+
+/* Owner login field and eye-toggle containment fix */
+.lg-field.password-field{position:relative!important;width:100%;min-width:0;overflow:visible}
+.lg-field.password-field>input{display:block;width:100%;max-width:100%;padding-right:58px!important}
+.lg-field.password-field>.password-toggle{position:absolute!important;right:8px!important;top:50%!important;left:auto!important;z-index:3;width:38px!important;height:38px!important;min-width:38px!important;min-height:38px!important;margin:0!important;padding:0!important;display:grid!important;place-items:center!important;transform:translateY(-50%)!important;border:1px solid rgba(216,207,188,.18)!important;border-radius:10px!important;background:rgba(216,207,188,.08)!important;box-shadow:none!important;backdrop-filter:none!important;color:#fffbf4!important}
+.lg-field.password-field>.password-toggle>i{position:static!important;inset:auto!important;display:block!important;transform:none!important;margin:0!important;font-size:14px!important;line-height:1!important;color:inherit!important}
+.lg-field.password-field>.password-toggle:hover{transform:translateY(-50%)!important;background:rgba(216,207,188,.18)!important;border-color:rgba(255,251,244,.36)!important}
+.lg-field.otp-field>input{text-align:center;letter-spacing:7px;font-family:'JetBrains Mono',monospace!important}
+.admin-security-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.admin-security-panel{padding:16px;border:1px solid rgba(216,207,188,.16);border-radius:14px;background:rgba(14,15,11,.48);min-width:0}
+.admin-security-panel h3{font-size:12px;letter-spacing:.5px;margin-bottom:8px;color:#fffbf4}
+.admin-security-panel p{font-size:10px;line-height:1.6;color:#c4c0b3;margin-bottom:12px}
+.admin-security-form{display:grid;gap:9px}
+.admin-security-form input{width:100%;min-width:0;min-height:42px;padding:10px 12px;border-radius:10px;border:1px solid rgba(216,207,188,.2);background:rgba(8,9,7,.76);color:#fffbf4;outline:none}
+.admin-security-form input:focus{border-color:#d8cfbc;box-shadow:0 0 0 3px rgba(216,207,188,.1)}
+.admin-ip-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px;border:1px solid rgba(216,207,188,.14);border-radius:10px;background:rgba(8,9,7,.52);margin-bottom:8px;flex-wrap:wrap}
+.admin-ip-row code{font-family:'JetBrains Mono',monospace;color:#fffbf4;font-size:12px}
+.admin-ip-row small{display:block;color:#c4c0b3;font-size:10px;margin-top:4px}
+@media(max-width:760px){.admin-security-grid{grid-template-columns:1fr}.login-card{max-width:430px!important;padding:28px 20px!important}}
 </style>
 </head>
 <body>
@@ -441,17 +460,17 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div><div class="lg-title">ADMIN PANEL</div><div class="lg-sub">Restricted Owner Access</div></div>
         </div>
         <form onsubmit="submitPw(event)">
-            <div class="lg-field"><i class="fa-solid fa-envelope"></i>
-                <input id="admin-email" type="email" placeholder="AUTHORIZED GMAIL ADDRESS" value="matrixprime420@gmail.com" autocomplete="username" required aria-label="Authorized Gmail address">
-            </div>
-            <div class="lg-field"><i class="fa-solid fa-lock"></i>
-                <input id="pw" type="password" placeholder="ADMIN PASSWORD" autocomplete="current-password" required aria-label="Admin password">
+            <div class="lg-field password-field"><i class="fa-solid fa-lock field-icon"></i>
+                <input id="pw" type="password" placeholder="ADMIN ACCESS KEY" autocomplete="current-password" required aria-label="Admin access key">
                 <button class="password-toggle" id="pw-toggle" type="button" aria-label="Show password" aria-pressed="false"><i class="fa-solid fa-eye"></i></button>
+            </div>
+            <div class="lg-field otp-field"><i class="fa-solid fa-shield-halved field-icon"></i>
+                <input id="admin-otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-DIGIT AUTHENTICATOR CODE" required aria-label="Owner authenticator code">
             </div>
             <div id="lg-err" class="lg-err" role="alert" aria-live="polite"></div>
             <button class="lg-btn" id="admin-login-btn" type="submit"><i class="fa-solid fa-unlock"></i> Unlock Admin</button>
         </form>
-        <div class="login-note"><i class="fa-solid fa-shield-halved"></i><span>Authorized Gmail + password required · Secure session</span></div>
+        <div class="login-note"><i class="fa-solid fa-shield-halved"></i><span>Password + owner-only Authenticator · 3 failed attempts permanently block the IP</span></div>
     </div></div>
 </div>
 
@@ -485,6 +504,8 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
       <a href="#page-logs" data-admin-page="logs"><i class="fa-solid fa-terminal"></i>Live Logs</a>
       <a href="#page-history" data-admin-page="history"><i class="fa-solid fa-clock-rotate-left"></i>Launch History</a>
       <a href="#page-database" data-admin-page="database"><i class="fa-solid fa-database"></i>Database</a>
+      <div class="admin-nav-label">OWNER SECURITY</div>
+      <a href="#page-security" data-admin-page="security"><i class="fa-solid fa-shield-halved"></i>Security</a>
     </nav>
     <main id="admin-pages" class="admin-pages" aria-live="polite"></main>
 
@@ -734,6 +755,40 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
       </div>
     </div>
 
+    <div class="card section-card" id="admin-security-card">
+      <div class="card-head"><div class="card-ic"><i class="fa-solid fa-shield-halved"></i></div><div class="card-title">Owner Security & Password</div></div>
+      <div class="card-body">
+        <div class="info"><i class="fa-solid fa-lock"></i><div>Admin access requires your password and the owner-only 6-digit Authenticator code. Password hashes use PBKDF2-SHA256. Password rotation revokes all other admin sessions immediately. Admin sessions expire after 6 hours.</div></div>
+        <div class="admin-security-grid">
+          <section class="admin-security-panel">
+            <h3><i class="fa-solid fa-key"></i> Change Admin Password</h3>
+            <p>Use a new password with at least 12 characters, uppercase and lowercase letters, a number and a symbol. Your old password stops working immediately after the change. Enter a fresh Authenticator code here; if you just used the current code to sign in, wait for the next 30-second code.</p>
+            <form class="admin-security-form" onsubmit="changeAdminPassword(event)">
+              <input id="sec-current-password" type="password" autocomplete="current-password" placeholder="Current admin password" required>
+              <input id="sec-new-password" type="password" autocomplete="new-password" placeholder="New strong password" minlength="12" required>
+              <input id="sec-confirm-password" type="password" autocomplete="new-password" placeholder="Confirm new password" minlength="12" required>
+              <input id="sec-otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit Authenticator code" required>
+              <button class="btn btn-gold" type="submit" id="sec-change-password-btn"><i class="fa-solid fa-floppy-disk"></i> Update Admin Password</button>
+            </form>
+            <div id="sec-password-result" class="msg" aria-live="polite"></div>
+          </section>
+          <section class="admin-security-panel">
+            <h3><i class="fa-solid fa-user-shield"></i> Login Protection</h3>
+            <p>Three incorrect admin password or Authenticator attempts permanently block the source IP on all website routes. Use a different trusted network to manage or release a false-positive block.</p>
+            <div id="sec-security-summary" class="info"><i class="fa-solid fa-spinner fa-spin"></i><div>Loading security status…</div></div>
+            <button class="btn" type="button" onclick="loadSecurityStatus()"><i class="fa-solid fa-rotate"></i> Refresh Security Status</button>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <div class="card section-card" id="admin-ip-bans-card">
+      <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ban"></i></div><div class="card-title">Permanent IP Blocks</div></div>
+      <div class="card-body"><div class="info"><i class="fa-solid fa-triangle-exclamation"></i><div>Blocked IPs cannot open the website or admin panel. Release a block only if you recognize the address; the blocked owner must reconnect from another network before doing so.</div></div>
+        <div id="admin-ip-bans-list" class="scroll"><div class="empty">Loading blocked IPs…</div></div>
+      </div>
+    </div>
+
     <div class="card section-card" id="database-card">
       <div class="card-head"><div class="card-ic"><i class="fa-solid fa-database"></i></div><div class="card-title">Database & System Reset</div></div>
       <div class="card-body">
@@ -787,19 +842,19 @@ function toast(msg, type="info"){
 async function submitPw(e){
     e.preventDefault();
     const pw = document.getElementById("pw").value;
-    const email = document.getElementById("admin-email").value.trim().toLowerCase();
+    const otp = document.getElementById("admin-otp").value.trim();
     const err = document.getElementById("lg-err");
     const loginButton = document.getElementById("admin-login-btn");
     err.innerText = "";
     loginButton.disabled = true;
-    loginButton.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Verifying access';
+    loginButton.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Verifying owner access';
     try{
-        const r = await fetch("/api/admin/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({email, password: pw})});
+        const r = await fetch("/api/admin/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({password: pw, otp})});
         const d = await r.json();
         if(d.ok){ showAdminContent(); }
-        else { err.innerText = d.error || "Wrong password"; }
+        else { err.innerText = d.error || "Authentication failed"; if(d.banned){document.querySelectorAll("#login-screen input,#admin-login-btn").forEach(el=>el.disabled=true);} }
     }catch(ex){ err.innerText = "Network error"; }
-    finally{loginButton.disabled = false;loginButton.innerHTML = '<i class="fa-solid fa-unlock"></i> Unlock Admin';}
+    finally{loginButton.disabled = document.querySelectorAll("#login-screen input").length>0 && document.getElementById("pw").disabled; if(!loginButton.disabled)loginButton.innerHTML = '<i class="fa-solid fa-unlock"></i> Unlock Admin';}
 }
 
 let _admTouchUntil = 0;
@@ -821,7 +876,8 @@ const ADMIN_PAGE_INFO = {
   engine:{title:"Engine Settings",sub:"Tune concurrency, timeouts and token cache behaviour.",nodes:["engine"]},
   logs:{title:"Live Console Logs",sub:"Inspect live activity, errors and operational events.",nodes:["logs"]},
   history:{title:"Launch History",sub:"Review guild and squad launch records across customer accounts.",nodes:["history"]},
-  database:{title:"Database & System Reset",sub:"Create a safety backup and reset application records when starting fresh.",nodes:["database-card"]}
+  database:{title:"Database & System Reset",sub:"Create a safety backup and reset application records when starting fresh.",nodes:["database-card"]},
+  security:{title:"Owner Security",sub:"Change the admin password, review the permanent IP protection list and secure owner sessions.",nodes:["admin-security-card","admin-ip-bans-card"]}
 };
 let _adminPagesBuilt = false;
 let _currentAdminPage = "overview";
@@ -871,7 +927,7 @@ async function refreshAdminPage(key,button){
   const tasks={
     overview:[loadStats,loadUsers],users:[loadUsers,loadStats],payments:[loadPayments,loadStats],squads:[loadSquads,loadStats],
     support:[loadSupportTickets],push:[loadAdminPushCenter],coupons:[loadCoupons,loadStats],notices:[loadNotices],
-    "site-control":[loadSiteSettings,loadSiteControls],engine:[loadEngineSettings],logs:[loadLogs],history:[loadHistory],database:[loadStats]
+    "site-control":[loadSiteSettings,loadSiteControls],engine:[loadEngineSettings],logs:[loadLogs],history:[loadHistory],database:[loadStats],security:[loadSecurityStatus]
   }[key]||[];
   if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-rotate"></i> Refreshing';}
   try{const results=await Promise.allSettled(tasks.map(fn=>fn()));const failed=results.some(x=>x.status==="rejected");toast(failed?"Some data could not be refreshed":((ADMIN_PAGE_INFO[key]?.title||"Page")+" refreshed"),failed?"error":"success");}
@@ -935,7 +991,7 @@ function showAdminContent(){
 }
 
 async function refreshAll(){
-    await Promise.allSettled([loadStats(),loadSquads(),loadLogs(),loadEngineSettings(),loadCoupons(),loadUsers(),loadNotices(),loadHistory(),loadSiteSettings(),loadPayments(),loadSupportTickets(),loadAdminPushCenter(),loadSiteControls()]);
+    await Promise.allSettled([loadStats(),loadSquads(),loadLogs(),loadEngineSettings(),loadCoupons(),loadUsers(),loadNotices(),loadHistory(),loadSiteSettings(),loadPayments(),loadSupportTickets(),loadAdminPushCenter(),loadSiteControls(),loadSecurityStatus()]);
 }
 
 async function checkSession(){
@@ -1643,6 +1699,47 @@ document.getElementById("admin-search").addEventListener("input", e=>{
         row.hidden=query!==""&&!row.textContent.toLowerCase().includes(query);
     });
 });
+async function changeAdminPassword(event){
+    event.preventDefault();
+    const current_password=document.getElementById("sec-current-password").value;
+    const new_password=document.getElementById("sec-new-password").value;
+    const confirm_password=document.getElementById("sec-confirm-password").value;
+    const otp=document.getElementById("sec-otp").value.trim();
+    const button=document.getElementById("sec-change-password-btn");
+    const result=document.getElementById("sec-password-result");
+    if(new_password!==confirm_password){toast("New passwords do not match","error");return;}
+    if(new_password.length<12){toast("Use at least 12 characters","error");return;}
+    button.disabled=true;const old=button.innerHTML;button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Updating password';
+    try{
+        const r=await fetch("/api/admin/security/password",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({current_password,new_password,confirm_password,otp})});
+        const d=await r.json();
+        if(!d.ok){result.className="msg err";result.innerText=d.error||"Password update failed";toast(result.innerText,"error");return;}
+        result.className="msg ok";result.innerText="Password updated. Previous password is invalid; this owner session has been renewed.";
+        document.getElementById("sec-current-password").value="";document.getElementById("sec-new-password").value="";document.getElementById("sec-confirm-password").value="";document.getElementById("sec-otp").value="";
+        toast("Admin password changed successfully","success");await loadSecurityStatus();
+    }catch(e){result.className="msg err";result.innerText="Network error while changing password";}
+    finally{button.disabled=false;button.innerHTML=old;}
+}
+async function loadSecurityStatus(){
+    const summary=document.getElementById("sec-security-summary"),list=document.getElementById("admin-ip-bans-list");
+    try{
+        const r=await fetch("/api/admin/security/status",{cache:"no-store"});const d=await r.json();
+        if(!d.ok)throw new Error(d.error||"Could not load security status");
+        const changed=d.password_changed_at?new Date(d.password_changed_at*1000).toLocaleString():"Not available";
+        if(summary)summary.innerHTML=`<i class="fa-solid fa-shield-halved"></i><div><b>Owner Authenticator:</b> ${d.two_factor?"Enabled":"Not configured"}<br><b>Password last changed:</b> ${esc(changed)}<br><b>Permanent IP blocks:</b> ${Number((d.permanent_ip_bans||[]).length)} shown</div>`;
+        const bans=Array.isArray(d.permanent_ip_bans)?d.permanent_ip_bans:[];
+        if(list){
+            if(!bans.length){list.innerHTML='<div class="empty"><i class="fa-solid fa-shield-check"></i>No permanently blocked IP addresses.</div>';}
+            else list.innerHTML=bans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.reason||"Admin login protection")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"} · ${Number(item.attempts||3)} failed attempts</small></div><button class="adm-sm gold" type="button" onclick="releaseAdminIp('${esc(item.ip)}')"><i class="fa-solid fa-unlock"></i> Release IP</button></div>`).join("");
+        }
+    }catch(e){if(summary)summary.innerHTML=`<i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.message||"Security status unavailable")}</div>`;}
+}
+async function releaseAdminIp(ip){
+    if(!(await adminConfirm("Release Permanent IP Block",`Allow ${ip} to access the website again?`)))return;
+    try{const r=await fetch("/api/admin/security/unban-ip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip})});const d=await r.json();toast(d.ok?(d.removed?"IP block released":"IP was not blocked"):d.error||"Could not release IP",d.ok?"success":"error");if(d.ok)await loadSecurityStatus();}
+    catch(e){toast("Network error","error");}
+}
+
 const refreshButton=document.getElementById("refresh-admin");
 async function manualRefreshAdmin(){
     refreshButton.disabled=true;refreshButton.classList.add("refreshing");
