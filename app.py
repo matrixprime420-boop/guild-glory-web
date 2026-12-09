@@ -1011,7 +1011,7 @@ def _extract_member_glory(raw_bytes: bytes) -> Dict[str, int]:
                 for m in pb.members:
                     muid = str(getattr(m.basicInfo, "uid", 0) or 0)
                     if muid and muid != "0":
-                        res[muid] = int(getattr(m, "weeklyActivity", 0) or getattr(m, "contribution", 0) or getattr(m, "totalActivity", 0) or 0)
+                        res[muid] = int(getattr(m, "totalActivity", 0) or getattr(m, "contribution", 0) or getattr(m, "weeklyActivity", 0) or 0)
                 if res:
                     return res
         except Exception:
@@ -2855,6 +2855,20 @@ async def api_user_create_coupon(request):
     return aiohttp.web.json_response({"ok": True, "code": code, "credits": credits, "new_balance": user["credits"]})
 
 
+async def api_user_coupon_history(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    username = s["username"]
+    rows = [
+        {"code": code, **item}
+        for code, item in load_coupons().items()
+        if str(item.get("created_by") or "") == username
+    ]
+    rows.sort(key=lambda item: item.get("created", 0), reverse=True)
+    return aiohttp.web.json_response({"ok": True, "coupons": rows[:50]})
+
+
 async def api_user_payment_create(request):
     s = _current_user(request)
     if not s:
@@ -2871,7 +2885,7 @@ async def api_user_payment_create(request):
         return aiohttp.web.json_response({"ok": False, "error": "Enter a valid Binance Pay order ID"})
     settings = load_site_settings()
     if not settings["payment_id"]:
-        return aiohttp.web.json_response({"ok": False, "error": "Binance Pay ID is not configured yet. Contact support."})
+        return aiohttp.web.json_response({"ok": False, "error": "Binance ID (BUID), email or phone is not configured yet. Contact support."})
     payments = load_payments()
     if any(str(item.get("order_id", "")).strip().lower() == order_id.lower() for item in payments):
         return aiohttp.web.json_response({"ok": False, "error": "This Binance order ID has already been submitted"})
@@ -3075,10 +3089,23 @@ async def api_teams(request):
             am = int(live.get("active_matches", 0) or 0)
             mp = int(live.get("matches_played", live.get("matches", 0)) or 0)
             gx = int(live.get("gained_exp", 0) or 0)
-            in_guild = (gid in member_glory_map) or (auid in member_glory_map)
-            mg = int(member_glory_map.get(gid) or member_glory_map.get(auid) or 0)
-            img = int(init_member_glory_map.get(gid) or init_member_glory_map.get(auid) or 0)
-            mg_gain = max(0, mg - img) if img > 0 else mg
+            # Free Fire clan member contribution is keyed by the actual player UID.
+            # Match every UID/account identifier we have, rather than assuming the
+            # account_id and authentication UID are always identical.
+            member_keys = [
+                str(v) for v in (
+                    gid, auid, a.get("uid"), a.get("account_id"),
+                    live.get("uid"), live.get("auth_uid"), live.get("account_id")
+                ) if v not in (None, "", 0, "0")
+            ]
+            matched_key = next((key for key in member_keys if key in member_glory_map), None)
+            in_guild = matched_key is not None
+            mg = int(member_glory_map.get(matched_key, 0) or 0) if matched_key else 0
+            init_key = next((key for key in member_keys if key in init_member_glory_map), None)
+            img = int(init_member_glory_map.get(init_key, 0) or 0) if init_key else 0
+            # A first successful sync establishes the baseline; do not count
+            # the account's lifetime glory as newly gained in this session.
+            mg_gain = max(0, mg - img) if img > 0 else 0
             group_member_glory += mg
             group_member_gained += mg_gain
             if not paused and any(k in st for k in ("ONLINE", "IN_MATCH", "SEARCHING", "IN_TEAM", "JOINING", "CONNECTING")):
@@ -3138,9 +3165,15 @@ async def api_teams(request):
         t_copy["group_id"] = squad_gid
         t_copy["clan_name"] = c_summary["clan_name"]
         t_copy["clan_info"] = c_summary
+        # Squad total is the sum of the four bot member contributions from the
+        # latest successful clan-member sync. Guild total is kept separately.
         t_copy["group_glory"] = group_member_glory
         t_copy["group_glory_gained"] = group_member_gained
         t_copy["guild_members_matched"] = matched_cnt
+        t_copy["clan_total_glory"] = int(c_summary.get("total_glory", 0) or 0)
+        t_copy["clan_weekly_glory"] = int(c_summary.get("weekly_glory", 0) or 0)
+        t_copy["clan_sync_ok"] = bool(c_summary.get("sync_ok", False))
+        t_copy["clan_updated_at"] = int(c_summary.get("updated_at", 0) or 0)
         t_copy["bots_live"] = bots_live
         t_copy["alive_bots"] = alive
         t_copy["active_matches"] = active_matches
@@ -3553,7 +3586,7 @@ def _extract_guild_main_info(raw_bytes: bytes, cid: str, default_region: str) ->
                 for m in getattr(resp_pb, "members", []) or []:
                     muid = str(getattr(m.basicInfo, "uid", 0) or 0)
                     if muid and muid != "0":
-                        m_map[muid] = int(getattr(m, "weeklyActivity", 0) or getattr(m, "contribution", 0) or getattr(m, "totalActivity", 0) or 0)
+                        m_map[muid] = int(getattr(m, "totalActivity", 0) or getattr(m, "contribution", 0) or getattr(m, "weeklyActivity", 0) or 0)
                 return info, m_map
         except Exception:
             pass
@@ -3916,11 +3949,23 @@ async def api_admin_ticket_action(request):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     body = await request.json()
     ticket_id = str(body.get("ticket_id", "")).strip()
+    action = str(body.get("action", "")).strip().lower()
     status = str(body.get("status", "")).strip().lower()
     reply = str(body.get("admin_reply", "")).strip()[:2000]
+    tickets = load_support_tickets()
+    if action == "clear_all":
+        removed = len(tickets)
+        save_support_tickets([])
+        return aiohttp.web.json_response({"ok": True, "removed": removed})
+    if action == "delete":
+        before = len(tickets)
+        tickets = [item for item in tickets if str(item.get("id")) != ticket_id]
+        if len(tickets) == before:
+            return aiohttp.web.json_response({"ok": False, "error": "Ticket not found"})
+        save_support_tickets(tickets)
+        return aiohttp.web.json_response({"ok": True, "deleted": ticket_id})
     if status not in ("open", "in_review", "resolved"):
         return aiohttp.web.json_response({"ok": False, "error": "Invalid ticket status"})
-    tickets = load_support_tickets()
     ticket = next((item for item in tickets if item.get("id") == ticket_id), None)
     if not ticket:
         return aiohttp.web.json_response({"ok": False, "error": "Ticket not found"})
@@ -4178,6 +4223,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/public/config", api_public_config)
     app.router.add_post("/api/user/redeem", api_redeem)
     app.router.add_post("/api/user/coupon/create", api_user_create_coupon)
+    app.router.add_get("/api/user/coupons", api_user_coupon_history)
     app.router.add_post("/api/user/payment/create", api_user_payment_create)
     app.router.add_get("/api/user/transactions", api_user_transactions)
     app.router.add_post("/api/user/support", api_user_support_create)
