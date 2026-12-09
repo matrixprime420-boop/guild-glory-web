@@ -15,6 +15,8 @@ import os
 import random
 import re
 import secrets
+import shutil
+import zipfile
 import socket
 import ssl
 import string
@@ -92,6 +94,8 @@ SUPPORT_TICKETS_FILE = os.path.join(CURRENT_DIR, "support_tickets.json")
 PUSH_SUBSCRIPTIONS_FILE = os.path.join(CURRENT_DIR, "push_subscriptions.json")
 USER_NOTIFICATIONS_FILE = os.path.join(CURRENT_DIR, "user_notifications.json")
 PUSH_HISTORY_FILE = os.path.join(CURRENT_DIR, "push_history.json")
+SITE_CONTROLS_FILE = os.path.join(CURRENT_DIR, "site_controls.json")
+BACKUPS_DIR = os.path.join(CURRENT_DIR, "backups")
 VAPID_PRIVATE_KEY_FILE = os.path.join(CURRENT_DIR, "vapid_private.pem")
 REGION_OPTIONS = {
     "BD": "BD - Bangladesh",
@@ -552,6 +556,49 @@ def save_site_settings(data: dict) -> None:
         "updated_at": time.time(),
     }
     _save_json_file(SITE_SETTINGS_FILE, normalized)
+
+def load_site_controls() -> dict:
+    data = _load_json_file(SITE_CONTROLS_FILE, {})
+    return {
+        "maintenance_enabled": bool(data.get("maintenance_enabled", False)),
+        "maintenance_message": str(data.get("maintenance_message") or "We are upgrading MATRIX GLORY. Please check back shortly.")[:500],
+        "update_version": str(data.get("update_version") or "")[:40],
+        "update_title": str(data.get("update_title") or "")[:100],
+        "update_message": str(data.get("update_message") or "")[:1000],
+        "updated_at": float(data.get("updated_at") or 0),
+    }
+
+def save_site_controls(data: dict) -> dict:
+    current = load_site_controls()
+    current.update({
+        "maintenance_enabled": bool(data.get("maintenance_enabled", current["maintenance_enabled"])),
+        "maintenance_message": str(data.get("maintenance_message", current["maintenance_message"]) or "")[:500],
+        "update_version": str(data.get("update_version", current["update_version"]) or "")[:40],
+        "update_title": str(data.get("update_title", current["update_title"]) or "")[:100],
+        "update_message": str(data.get("update_message", current["update_message"]) or "")[:1000],
+        "updated_at": time.time(),
+    })
+    _save_json_file(SITE_CONTROLS_FILE, current)
+    return current
+
+def _maintenance_response() -> aiohttp.web.Response:
+    controls = load_site_controls()
+    message = (controls.get("maintenance_message") or "We are upgrading MATRIX GLORY.").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    html = f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>MATRIX GLORY · Maintenance</title><style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 20% 10%,#34352c,#11120d 55%,#090a08);color:#f7f1e4;font-family:Inter,Arial,sans-serif}}main{{width:min(560px,100%);padding:36px;border-radius:24px;border:1px solid #77735c66;background:#1c1d16e8;box-shadow:0 28px 90px #0009;text-align:center}}.ic{{width:68px;height:68px;margin:0 auto 20px;border-radius:20px;display:grid;place-items:center;background:linear-gradient(135deg,#a0a58a,#d8cfbc);color:#15160f;font-size:30px}}h1{{margin:0 0 12px;font-size:25px}}p{{margin:0;color:#c8c2b2;line-height:1.7;font-size:14px}}small{{display:block;margin-top:24px;color:#858475;letter-spacing:2px;font-weight:800}}</style></head><body><main><div class='ic'>⚙</div><h1>MATRIX GLORY is under maintenance</h1><p>{message}</p><small>WE WILL BE BACK SOON</small></main></body></html>"""
+    return aiohttp.web.Response(text=html, content_type="text/html", status=503)
+
+_SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;margin:12px auto;max-width:1100px;padding:14px 16px;border:1px solid rgba(216,207,188,.28);border-radius:14px;background:linear-gradient(120deg,rgba(64,62,49,.96),rgba(29,31,24,.97));color:#f7f1e4;font:13px/1.5 Inter,Arial,sans-serif;box-shadow:0 12px 32px #0005}#matrix-site-update b{display:block;margin-bottom:3px;color:#e6d8a9}#matrix-site-update button{float:right;margin-left:12px;border:1px solid #bdb39166;border-radius:8px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-update-dismissed-'+(d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const box=document.createElement('aside');box.id='matrix-site-update';box.innerHTML='<button type="button" aria-label="Dismiss">×</button><b></b><span></span>';box.querySelector('b').textContent=(d.update_title||'New update available')+(d.update_version?' · '+d.update_version:'');box.querySelector('span').textContent=d.update_message;box.querySelector('button').addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
+
+def _serve_user_template(path: str) -> aiohttp.web.Response:
+    controls = load_site_controls()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            html = f.read()
+        if controls.get("update_message"):
+            html = html.replace("</body>", _SITE_UPDATE_SCRIPT + "</body>")
+        return aiohttp.web.Response(text=html, content_type="text/html")
+    except OSError:
+        return aiohttp.web.Response(text="<h1>Page not found</h1>", status=404, content_type="text/html")
 
 
 def load_payments() -> list:
@@ -2427,27 +2474,24 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
 
 # ==================== WEB HANDLERS & ROUTING ====================
 async def serve_index(request):
-    path = os.path.join(TEMPLATES_DIR, "index.html")
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>JXE CONTROL CENTER</h1><p>index.html not found</p>", content_type="text/html")
+    session = _current_user(request)
+    if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
+        return _maintenance_response()
+    return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"))
 
 
 async def serve_dashboard(request):
-    path = os.path.join(TEMPLATES_DIR, "dashboard.html")
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>JXE GLORY DASHBOARD</h1><p>dashboard.html not found</p>", content_type="text/html")
+    session = _current_user(request)
+    if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
+        return _maintenance_response()
+    return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"))
 
 
 async def serve_login(request):
-    path = os.path.join(TEMPLATES_DIR, "login.html")
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return aiohttp.web.Response(text=f.read(), content_type="text/html")
-    return aiohttp.web.Response(text="<h1>JXE GLORY LOGIN</h1><p>login.html not found</p>", content_type="text/html")
+    session = _current_user(request)
+    if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
+        return _maintenance_response()
+    return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"))
 
 
 async def serve_admin(request):
@@ -3201,6 +3245,13 @@ async def api_login(request):
     user_rec = users.get(u)
     if not user_rec or user_rec.get("password") != _hash_password(p):
         return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
+    ban = user_rec.get("ban") or {}
+    if ban:
+        if ban.get("type") == "permanent" or float(ban.get("until") or 0) > time.time():
+            until = "permanently" if ban.get("type") == "permanent" else datetime.fromtimestamp(float(ban.get("until") or 0)).strftime("%Y-%m-%d %H:%M")
+            return aiohttp.web.json_response({"ok": False, "error": f"This account is suspended {until}. Reason: {str(ban.get('reason') or 'No reason provided')[:200]}"}, status=403)
+        user_rec.pop("ban", None)
+        save_users(users)
     tok = _make_session_token()
     _sessions[tok] = {"username": u, "is_admin": user_rec.get("is_admin", False)}
     resp = aiohttp.web.json_response({"ok": True, "is_admin": user_rec.get("is_admin", False)})
@@ -3223,6 +3274,12 @@ async def api_me(request):
         return aiohttp.web.json_response({"ok": False, "error": "Not authenticated"})
     users = load_users()
     user_rec = users.get(s["username"], {})
+    ban = user_rec.get("ban") or {}
+    if ban and (ban.get("type") == "permanent" or float(ban.get("until") or 0) > time.time()):
+        for token, session_data in list(_sessions.items()):
+            if session_data.get("username") == s.get("username"):
+                _sessions.pop(token, None)
+        return aiohttp.web.json_response({"ok": False, "error": "Account suspended"}, status=403)
     return aiohttp.web.json_response({
         "ok": True,
         "username": s["username"],
@@ -4255,7 +4312,7 @@ async def api_admin_users(request):
     if not s or not s.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     out = [
-        {"username": k, "credits": v.get("credits", 0), "guilds": v.get("guilds", []), "created": v.get("created", 0)}
+        {"username": k, "credits": v.get("credits", 0), "guilds": v.get("guilds", []), "created": v.get("created", 0), "is_admin": bool(v.get("is_admin")), "ban": v.get("ban") or None}
         for k, v in load_users().items()
     ]
     out.sort(key=lambda x: x.get("created", 0), reverse=True)
@@ -4268,11 +4325,21 @@ async def api_admin_add_credits(request):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     body = await request.json()
     username = str(body.get("username", "")).strip().lower()
-    amount = int(body.get("amount", 0))
+    try:
+        amount = int(body.get("amount", 0))
+    except (TypeError, ValueError):
+        return aiohttp.web.json_response({"ok": False, "error": "Credit amount must be a whole number"}, status=400)
+    # Keep credit values inside JavaScript's exact integer range while allowing
+    # very large custom grants/deductions from the admin panel.
+    max_safe_credit = 9_007_199_254_740_991
+    if abs(amount) > max_safe_credit:
+        return aiohttp.web.json_response({"ok": False, "error": "Credit amount is above the safe integer limit"}, status=400)
     users = load_users()
     if username not in users:
         return aiohttp.web.json_response({"ok": False, "error": "User not found"})
-    users[username]["credits"] = users[username].get("credits", 0) + amount
+    if users[username].get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Admin account credits cannot be adjusted here"}, status=400)
+    users[username]["credits"] = min(max_safe_credit, max(0, int(users[username].get("credits", 0) or 0) + amount))
     save_users(users)
     return aiohttp.web.json_response({"ok": True, "new_balance": users[username]["credits"]})
 
@@ -4405,6 +4472,20 @@ async def api_admin_stats(request):
     users = load_users()
     coupons = load_coupons()
     total_spent = sum(sum(int(g.get("credit_cost", g.get("count", 0)) or 0) for g in u.get("guilds", [])) for u in users.values())
+    payments = load_payments()
+    approved_payments = [p for p in payments if str(p.get("status") or "").lower() == "approved"]
+    total_revenue_usdt = round(sum(float(p.get("amount_usdt", 0) or 0) for p in approved_payments), 8)
+    pending_payments = sum(1 for p in payments if str(p.get("status") or "").lower() == "pending")
+    now_ts = time.time()
+    customer_users = {k: v for k, v in users.items() if not v.get("is_admin")}
+    active_bans = sum(1 for v in customer_users.values() if v.get("ban") and (v["ban"].get("type") == "permanent" or float(v["ban"].get("until") or 0) > now_ts))
+    total_squads_launched = sum(len(u.get("guilds", [])) for u in customer_users.values())
+    revenue_days = []
+    for day_offset in range(6, -1, -1):
+        day_start = (int(now_ts // 86400) - day_offset) * 86400
+        day_key = datetime.fromtimestamp(day_start).strftime("%Y-%m-%d")
+        day_total = sum(float(p.get("amount_usdt", 0) or 0) for p in approved_payments if datetime.fromtimestamp(float(p.get("approved_at") or p.get("created") or 0)).strftime("%Y-%m-%d") == day_key)
+        revenue_days.append({"date": day_key, "label": datetime.fromtimestamp(day_start).strftime("%a"), "revenue": round(day_total, 4)})
     accs = list(bot_state.accounts.values())
     online_bots = sum(
         1 for a in accs
@@ -4416,9 +4497,16 @@ async def api_admin_stats(request):
     live_weekly_glory = sum(int((ch.get("last_info") or {}).get("weekly_glory", 0) or 0) for ch in clan_hist.values())
     return aiohttp.web.json_response({
         "ok": True,
-        "total_users": len(users),
-        "total_credits": sum(int(u.get("credits", 0)) for u in users.values()),
+        "total_users": len(customer_users),
+        "total_credits": sum(int(u.get("credits", 0)) for u in customer_users.values()),
         "total_spent": total_spent,
+        "total_revenue_usdt": total_revenue_usdt,
+        "approved_payments": len(approved_payments),
+        "pending_payments": pending_payments,
+        "active_users": len(customer_users),
+        "banned_users": active_bans,
+        "total_squads_launched": total_squads_launched,
+        "revenue_days": revenue_days,
         "total_coupons": len(coupons),
         "total_coupon_credits": sum(int(c.get("credits", 0)) for c in coupons.values()),
         "total_glory": live_weekly_glory or _load_glory(),
@@ -4485,6 +4573,33 @@ async def api_admin_user_action(request):
         users[username]["password"] = _hash_password(pw)
         save_users(users)
         return aiohttp.web.json_response({"ok": True})
+    if action == "ban_user":
+        if users[username].get("is_admin"):
+            return aiohttp.web.json_response({"ok": False, "error": "Cannot ban the admin account"})
+        ban_type = str(body.get("ban_type") or "permanent").lower()
+        reason = str(body.get("reason") or "No reason provided").strip()[:300]
+        now = time.time()
+        if ban_type == "temporary":
+            try:
+                duration_hours = float(body.get("duration_hours", 24))
+            except (TypeError, ValueError):
+                duration_hours = 24
+            if not (1 <= duration_hours <= 24 * 365):
+                return aiohttp.web.json_response({"ok": False, "error": "Temporary ban must be 1 hour to 365 days"}, status=400)
+            users[username]["ban"] = {"type": "temporary", "until": now + duration_hours * 3600, "reason": reason, "created": now}
+        elif ban_type == "permanent":
+            users[username]["ban"] = {"type": "permanent", "until": None, "reason": reason, "created": now}
+        else:
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid ban type"}, status=400)
+        save_users(users)
+        for token, session_data in list(_sessions.items()):
+            if str(session_data.get("username") or "").lower() == username:
+                _sessions.pop(token, None)
+        return aiohttp.web.json_response({"ok": True, "ban": users[username]["ban"]})
+    if action == "unban_user":
+        users[username].pop("ban", None)
+        save_users(users)
+        return aiohttp.web.json_response({"ok": True})
     if action == "delete_user":
         if users[username].get("is_admin"):
             return aiohttp.web.json_response({"ok": False, "error": "Cannot delete admin account"})
@@ -4545,6 +4660,167 @@ async def api_admin_settings(request):
     })
 
 
+async def api_admin_site_controls(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    if request.method == "POST":
+        try:
+            body = await request.json()
+        except Exception:
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+        controls = save_site_controls(body if isinstance(body, dict) else {})
+        bot_state.log("[ADMIN] Site controls updated", "info")
+    else:
+        controls = load_site_controls()
+    return aiohttp.web.json_response({"ok": True, **controls})
+
+
+async def api_site_status(request):
+    controls = load_site_controls()
+    return aiohttp.web.json_response({"ok": True, "maintenance_enabled": controls["maintenance_enabled"], "maintenance_message": controls["maintenance_message"], "update_version": controls["update_version"], "update_title": controls["update_title"], "update_message": controls["update_message"]})
+
+
+async def api_admin_database_reset(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if str(body.get("confirmation") or "") != "RESET ALL DATA":
+        return aiohttp.web.json_response({"ok": False, "error": "Type RESET ALL DATA exactly to confirm"}, status=400)
+
+    os.makedirs(BACKUPS_DIR, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    backup_path = os.path.join(BACKUPS_DIR, f"database-backup-before-reset-{stamp}.zip")
+    tracked_files = [ACCOUNTS_FILE, TOKEN_CACHE_FILE, DEVICES_FILE, GLORY_FILE, CLAN_HISTORY_FILE, USERS_FILE, COUPONS_FILE, NOTICES_FILE, SITE_SETTINGS_FILE, SITE_CONTROLS_FILE, PAYMENTS_FILE, SUPPORT_TICKETS_FILE, PUSH_SUBSCRIPTIONS_FILE, USER_NOTIFICATIONS_FILE, PUSH_HISTORY_FILE]
+    with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for file_path in tracked_files:
+            if os.path.isfile(file_path):
+                archive.write(file_path, os.path.relpath(file_path, CURRENT_DIR))
+        if os.path.isdir(TEAMS_DIR):
+            for root, _, files in os.walk(TEAMS_DIR):
+                for filename in files:
+                    full_path = os.path.join(root, filename)
+                    archive.write(full_path, os.path.relpath(full_path, CURRENT_DIR))
+
+    # Preserve the admin login record and operational site settings; erase all customer/game activity.
+    users = load_users()
+    admin_record = dict(users.get("admin") or {})
+    # Preserve the currently configured admin password hash; reset only operational data.
+    admin_record.update({"is_admin": True, "credits": 0, "guilds": [], "created": admin_record.get("created", time.time())})
+    admin_record.pop("ban", None)
+    save_users({"admin": admin_record})
+    save_coupons({})
+    save_notices([])
+    save_payments([])
+    save_support_tickets([])
+    _save_push_subscriptions({})
+    _save_user_notifications([])
+    _save_push_history([])
+    _save_json_file(ACCOUNTS_FILE, {})
+    _save_json_file(TOKEN_CACHE_FILE, {})
+    _save_json_file(DEVICES_FILE, {})
+    _save_json_file(CLAN_HISTORY_FILE, {})
+    _save_glory(0)
+    if os.path.isdir(TEAMS_DIR):
+        for filename in os.listdir(TEAMS_DIR):
+            file_path = os.path.join(TEAMS_DIR, filename)
+            if os.path.isfile(file_path) and filename.lower().endswith(".json"):
+                try: os.remove(file_path)
+                except OSError: pass
+    for uid, writer_list in list(bot_state.writers.items()):
+        bot_state.close_writers_for_account(uid)
+    pending_workers = []
+    for task in list(bot_state.account_workers.values()):
+        try:
+            if task and not task.done():
+                task.cancel()
+                pending_workers.append(task)
+        except Exception:
+            pass
+    if pending_workers:
+        await asyncio.gather(*pending_workers, return_exceptions=True)
+    bot_state.accounts.clear()
+    bot_state.account_credentials.clear()
+    bot_state.account_workers.clear()
+    bot_state.auth_to_game_id.clear()
+    bot_state.game_to_auth_id.clear()
+    bot_state.writers.clear()
+    bot_state.paused.clear()
+    bot_state.logs = []
+    bot_state.total_matches = 0
+    bot_state.matches_started = 0
+    bot_state.total_exp_gained = 0
+    bot_state.creating = False
+    bot_state.create_meta.update({"active": False, "stage_text": "Idle", "done": 0, "step": 0})
+    bot_state.start_time = time.time()
+    try:
+        _global_match_counter.clear()
+    except Exception:
+        pass
+    try:
+        globals()["_token_cache_memo"] = {}
+        globals()["_token_cache_memo_time"] = 0
+        globals()["_teams_memo"] = None
+        globals()["_teams_memo_time"] = 0
+        globals()["_clan_info_cache"].clear()
+        globals()["_glory_memo"] = 0
+    except Exception:
+        pass
+    _sessions.clear()
+    new_token = _make_session_token()
+    _sessions[new_token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
+    response = aiohttp.web.json_response({"ok": True, "backup": os.path.basename(backup_path), "backup_url": "/api/admin/database/backup/" + os.path.basename(backup_path), "message": "Application database reset. Admin access and site configuration preserved."})
+    response.set_cookie("session", new_token, max_age=86400, httponly=True, samesite="Lax")
+    return response
+
+
+async def api_admin_database_backup_download(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    name = os.path.basename(str(request.match_info.get("name") or ""))
+    if not name.startswith("database-backup-before-reset-") or not name.endswith(".zip"):
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid backup name"}, status=400)
+    path = os.path.join(BACKUPS_DIR, name)
+    if not os.path.isfile(path):
+        return aiohttp.web.json_response({"ok": False, "error": "Backup file not found"}, status=404)
+    return aiohttp.web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+async def api_admin_push_delete(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    notification_id = str(body.get("id") or "").strip()
+    clear_all = bool(body.get("all"))
+    history = _load_push_history()
+    inbox = _load_user_notifications()
+    if clear_all:
+        removed_history = len(history)
+        removed_inbox = len(inbox)
+        _save_push_history([])
+        _save_user_notifications([])
+        return aiohttp.web.json_response({"ok": True, "removed_history": removed_history, "removed_inbox": removed_inbox})
+    if not notification_id:
+        return aiohttp.web.json_response({"ok": False, "error": "Notification ID required"}, status=400)
+    new_history = [item for item in history if str(item.get("id") or "") != notification_id]
+    new_inbox = [item for item in inbox if str(item.get("id") or "") != notification_id]
+    removed = (len(history) - len(new_history)) + (len(inbox) - len(new_inbox))
+    if not removed:
+        return aiohttp.web.json_response({"ok": False, "error": "Notification not found"}, status=404)
+    _save_push_history(new_history)
+    _save_user_notifications(new_inbox)
+    return aiohttp.web.json_response({"ok": True, "removed": removed})
+
+
 async def api_admin_bulk_action(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
@@ -4600,8 +4876,21 @@ async def api_admin_history(request):
 
 
 # ==================== WEB APPLICATION INITIALIZATION ====================
+@aiohttp.web.middleware
+async def site_maintenance_middleware(request, handler):
+    # Keep admin endpoints and the public status endpoint reachable while the site is closed.
+    if request.path.startswith("/api/") and not request.path.startswith("/api/admin/") and request.path != "/api/site/status":
+        try:
+            controls = load_site_controls()
+            session = _current_user(request)
+            if controls.get("maintenance_enabled") and not (session and session.get("is_admin")):
+                return aiohttp.web.json_response({"ok": False, "maintenance": True, "error": controls.get("maintenance_message") or "Website is under maintenance"}, status=503)
+        except Exception:
+            pass
+    return await handler(request)
+
 def create_web_app() -> aiohttp.web.Application:
-    app = aiohttp.web.Application()
+    app = aiohttp.web.Application(middlewares=[site_maintenance_middleware])
 
     # Route mappings
     app.router.add_get("/", serve_login)
@@ -4685,6 +4974,12 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/logs", api_admin_logs)
     app.router.add_get("/api/admin/push/status", api_admin_push_status)
     app.router.add_post("/api/admin/push/send", api_admin_push_send)
+    app.router.add_post("/api/admin/push/delete", api_admin_push_delete)
+    app.router.add_get("/api/admin/site-controls", api_admin_site_controls)
+    app.router.add_post("/api/admin/site-controls", api_admin_site_controls)
+    app.router.add_get("/api/site/status", api_site_status)
+    app.router.add_post("/api/admin/database/reset", api_admin_database_reset)
+    app.router.add_get("/api/admin/database/backup/{name}", api_admin_database_backup_download)
 
     return app
 

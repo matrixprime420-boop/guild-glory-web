@@ -49,3 +49,26 @@ The application can auto-generate a local `vapid_private.pem` file on first use.
 - Android Chrome can receive notifications when the dashboard tab is closed. Delivery still depends on the browser/device's notification settings, connectivity, and power management.
 - On iPhone/iPad, web push support depends on the installed web-app and OS/browser requirements.
 - This implementation sends same-site paths only (for example `/dashboard`) when a user taps a push notification.
+
+## Admin Control Room (latest update)
+
+The admin area is organized into separate navigation pages instead of one long scrolling panel:
+
+- **Overview**: live counters plus an approved-USDT revenue chart for the last seven days. Revenue uses approved payment records; credit usage is not labelled as revenue.
+- **All Users**: search/manage customer accounts, set or add/deduct a custom credit amount, reset passwords, and apply permanent or temporary bans. A ban invalidates the user's active login session; banned users are rejected by the login and authenticated-user APIs.
+- **Payments & Revenue**: review pending payment requests and approved transactions.
+- **Live Squads, Support Inbox, Push Center, Coupons, Notices, Engine Settings, Live Logs, and Launch History**: each is its own navigation page with a page-level refresh control.
+- **Maintenance & Updates**: maintenance mode blocks public website pages and user APIs while keeping admin pages/admin APIs reachable. The update announcement is displayed as a dismissible banner on user-facing pages.
+- **Database & System Reset**: requires the exact phrase `RESET ALL DATA`. Before clearing customer accounts, squad/team records, bot account/token/device data, glory and clan history, coupons, payment/support/push records, and in-memory activity logs, the server creates a timestamped backup ZIP in `backups/`. Admin access, operational payment/region settings, maintenance/update settings, and VAPID configuration are preserved. The admin page provides an authenticated download link for the backup.
+
+### Custom credits
+
+From **All Users**, choose a customer and enter a whole-number adjustment. Positive amounts add credits; negative amounts deduct credits (with a confirmation prompt). Each adjustment is kept within JavaScript's exact safe-integer range so balances remain accurately representable in the dashboard.
+
+### Push notification management
+
+From **Push Center**, choose **All Users** or **Specific User**. A selected user's Inbox receives the announcement even when they have no browser subscription; actual OS/browser push is delivered only to active subscribed devices. Individual history entries can be deleted, or the admin can clear all push history and the related Inbox messages.
+
+### Deployment note
+
+After uploading the updated files, redeploy the service so the new backend routes and `requirements.txt` dependencies are active. Keep the VAPID private key persistent using the environment-variable method above. The browser UI requires HTTPS for Push permission.
