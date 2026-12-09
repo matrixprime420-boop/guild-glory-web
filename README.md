@@ -75,9 +75,37 @@ After uploading the updated files, redeploy the service so the new backend route
 
 ## Current owner/admin and live-maintenance update
 
-- The owner email allow-list is fixed in `app.py` to `matrixprime420@gmail.com`; all other email addresses are rejected by the server even if a client changes the form value. Admin access still requires the configured `ADMIN_PASSWORD`. This is an email allow-list plus password, not Google OAuth or a Gmail ownership challenge.
+- The admin login no longer asks for a Gmail address. It requires the configured admin password plus an owner-only six-digit TOTP Authenticator code. Passwords are stored using salted PBKDF2-SHA256; three failed password/security-code attempts permanently block the client IP. See the latest Owner Admin Authentication Hardening section below.
 - While the public site is open, user-facing pages poll the no-cache `/api/site/status` endpoint every 1.5 seconds. Turning maintenance on displays a full-page overlay without reloading an already-open dashboard; turning it off removes the overlay. A visitor already on the maintenance page is automatically returned to the same path after maintenance ends. Admin pages/admin APIs remain accessible.
 - The maintenance status response sends explicit no-cache headers so browsers and reverse proxies do not reuse stale ON/OFF values.
 - Guest-generated nickname prefixes and account-display fallbacks use `MTX` instead of `JXE`.
 - WhatsApp and Telegram buttons below the login/sign-up form are shown only when valid HTTPS support URLs have been configured in **Admin → Maintenance & Updates → Public Support Links**.
 - Payment submission sends a Web Push alert to subscriptions belonging to the reserved admin account (`__admin__`) only. Sign in to the admin panel on the device that should receive alerts and enable **Payment Alerts**. When a payment is approved or rejected, the customer receives an Inbox item and, where enabled, a browser push notification with the outcome.
+
+
+## Owner admin authentication hardening (latest)
+
+The admin unlock page no longer asks for Gmail. It uses the configured owner password plus a six-digit TOTP code from the owner's authenticator app. This second factor is required because a password-only login cannot prevent access by someone who already knows or steals that password.
+
+### One-time owner authenticator setup
+
+1. Run `python generate_admin_totp.py` on a trusted computer.
+2. Copy the printed `ADMIN_TOTP_SECRET` value into Railway → Variables. Do not commit the secret to GitHub.
+3. Add the same key in Google Authenticator, Aegis or 2FAS as a time-based six-digit code (SHA1, 30-second period).
+4. Keep a secure offline copy of the secret. If it is lost, owner login will need the environment variable to be restored.
+
+The initial admin password is bootstrapped from the existing `ADMIN_PASSWORD` Railway variable. If that variable is not configured, the legacy development default `MATRIX` is used only for the first bootstrap; change it immediately from Admin → Security. After first initialization, `admin_security.json` becomes authoritative and the old environment password is no longer accepted after a password change.
+
+### Change password
+
+Open Admin → Security. Enter the current password, a new password, confirmation, and a fresh authenticator code. Each six-digit code is accepted only once; if you just used the current code to sign in, wait for the next 30-second code before changing the password. New passwords must be at least 12 characters and include uppercase, lowercase, a number and a symbol. The app stores a salted PBKDF2-SHA256 hash (420,000 rounds), revokes every other admin session, and renews only the current session. Admin sessions expire after six hours.
+
+**Persistence requirement:** `admin_security.json` and `admin_login_guard.json` must survive redeploys. Attach a persistent Railway Volume to the application directory (the same directory that stores the JSON application data), otherwise a fresh ephemeral deployment may recreate the bootstrap password record and reset permanent IP blocks. Back up these files securely; neither is included in the ZIP.
+
+### Permanent IP protection
+
+Three incorrect admin password or authenticator attempts permanently block that client IP across all site routes. An approved admin can review/release blocks from Admin → Security → Permanent IP Blocks, but must log in from a different non-blocked network to do so. Behind Railway or another trusted reverse proxy, set `TRUST_PROXY_HEADERS=1` so the app uses the proxy-provided client address; do not enable this when untrusted clients can directly supply forwarding headers. Permanent IP blocking can affect shared/mobile carrier IPs, so use this protection carefully.
+
+### Push-notification warning on Chrome Android
+
+The service worker now provides consistent notification metadata and non-interruptive display options. However, Chrome's **Possible spam** warning is generated by Chrome's own notification-abuse detection; website JavaScript cannot force-disable or override it. Chrome's help says a recipient can choose **Show notification → Always show → Mark as safe to Chrome** after a warning. Site owners should also review Search Console's Security Issues report and Google Safe Browsing site status, remove unwanted/deceptive content or unexpected redirects, and request review if Google reports a site issue. Keep pushes relevant and low-frequency. Admin payment alerts remain routed only to the `__admin__` subscription; sign in on the target device and enable **Payment Alerts** there.

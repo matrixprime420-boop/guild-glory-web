@@ -1,2 +1,5 @@
 vapid_private.pem
 vapid_private_env.pem
+admin_security.json
+admin_login_guard.json
+__pycache__/

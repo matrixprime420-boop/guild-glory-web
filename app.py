@@ -9,6 +9,7 @@ import base64
 import hashlib
 import hmac
 import itertools
+import ipaddress
 import importlib.util
 import json
 import os
@@ -97,6 +98,12 @@ PUSH_HISTORY_FILE = os.path.join(CURRENT_DIR, "push_history.json")
 SITE_CONTROLS_FILE = os.path.join(CURRENT_DIR, "site_controls.json")
 BACKUPS_DIR = os.path.join(CURRENT_DIR, "backups")
 VAPID_PRIVATE_KEY_FILE = os.path.join(CURRENT_DIR, "vapid_private.pem")
+ADMIN_SECURITY_FILE = os.path.join(CURRENT_DIR, "admin_security.json")
+ADMIN_LOGIN_GUARD_FILE = os.path.join(CURRENT_DIR, "admin_login_guard.json")
+_RAILWAY_PROXY_ENV = any(os.environ.get(name) for name in ("RAILWAY_ENVIRONMENT", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN"))
+TRUST_PROXY_HEADERS = str(os.environ.get("TRUST_PROXY_HEADERS", "1" if _RAILWAY_PROXY_ENV else "0")).strip().lower() in ("1", "true", "yes", "on")
+ADMIN_PASSWORD_ITERATIONS = 420000
+ADMIN_SESSION_MAX_AGE = 6 * 60 * 60
 REGION_OPTIONS = {
     "BD": "BD - Bangladesh",
     "IND": "IND - India",
@@ -118,9 +125,7 @@ os.makedirs(ASSETS_DIR, exist_ok=True)
 
 TOKEN_CACHE_TTL = 21600
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "MATRIX")
-# Admin unlock is restricted to this one allowed Gmail address. This is an
-# email allow-list + password check, not Google OAuth identity verification.
-ADMIN_EMAIL = "matrixprime420@gmail.com"
+# Owner admin login is password + TOTP protected. Gmail is not requested.
 
 # Battle Royale Configuration (Strictly BR Mode)
 BR_MODE_ID = 1
@@ -465,33 +470,22 @@ async def _get_total_match_count() -> int:
 
 # ==================== USERS & COUPONS ====================
 def load_users() -> dict:
+    """Load customer accounts; owner admin authentication lives in admin_security.json."""
     if not os.path.exists(USERS_FILE):
-        default_users = {
-            "admin": {
-                "password": hashlib.sha256(ADMIN_PASSWORD.encode()).hexdigest(),
-                "is_admin": True,
-                "credits": 999999,
-                "guilds": [],
-                "created": time.time(),
-            }
-        }
-        save_users(default_users)
-        return default_users
+        save_users({})
+        return {}
     try:
         with open(USERS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            # Ensure admin account is synced with ADMIN_PASSWORD ("JXE")
-            admin_pwd_hash = hashlib.sha256(ADMIN_PASSWORD.encode()).hexdigest()
-            if "admin" not in data or data.get("admin", {}).get("password") != admin_pwd_hash:
-                data["admin"] = {
-                    "password": admin_pwd_hash,
-                    "is_admin": True,
-                    "credits": 999999,
-                    "guilds": data.get("admin", {}).get("guilds", []),
-                    "created": data.get("admin", {}).get("created", time.time()),
-                }
-                save_users(data)
-            return data
+        if not isinstance(data, dict):
+            return {}
+        # Remove the obsolete pseudo-admin customer row so its legacy SHA-256
+        # password hash cannot remain as an alternate/weak credential artifact.
+        legacy_admin = data.get("admin")
+        if isinstance(legacy_admin, dict) and legacy_admin.get("is_admin"):
+            data.pop("admin", None)
+            save_users(data)
+        return data
     except Exception:
         return {}
 
@@ -669,7 +663,187 @@ def _current_user(request):
     token = request.cookies.get("session")
     if not token or token not in _sessions:
         return None
-    return _sessions[token]
+    session = _sessions[token]
+    created = float(session.get("created") or time.time())
+    max_age = ADMIN_SESSION_MAX_AGE if session.get("is_admin") else (7 * 86400)
+    if time.time() - created > max_age:
+        _sessions.pop(token, None)
+        return None
+    return session
+
+
+def _admin_password_record() -> dict:
+    """Read the persisted owner password hash; bootstrap once from ADMIN_PASSWORD."""
+    if os.path.exists(ADMIN_SECURITY_FILE):
+        try:
+            with open(ADMIN_SECURITY_FILE, "r", encoding="utf-8") as handle:
+                record = json.load(handle)
+            if not isinstance(record, dict) or record.get("scheme") != "pbkdf2_sha256" or not record.get("password_hash") or not record.get("salt"):
+                raise RuntimeError("admin_security.json is invalid; restore the file or remove it to bootstrap from ADMIN_PASSWORD")
+            return record
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("Cannot read admin_security.json; admin login is disabled until it is repaired") from exc
+    bootstrap = str(ADMIN_PASSWORD or "").strip()
+    if len(bootstrap) < 6:
+        raise RuntimeError("Set ADMIN_PASSWORD to the existing bootstrap password (minimum 6 characters)")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", bootstrap.encode("utf-8"), salt, ADMIN_PASSWORD_ITERATIONS)
+    record = {
+        "scheme": "pbkdf2_sha256",
+        "iterations": ADMIN_PASSWORD_ITERATIONS,
+        "salt": base64.b64encode(salt).decode("ascii"),
+        "password_hash": base64.b64encode(digest).decode("ascii"),
+        "password_changed_at": time.time(),
+        "last_totp_counter": -1,
+    }
+    _save_json_file(ADMIN_SECURITY_FILE, record)
+    try:
+        os.chmod(ADMIN_SECURITY_FILE, 0o600)
+    except OSError:
+        pass
+    return record
+
+
+def _admin_password_hash(password: str, salt: Optional[bytes] = None) -> dict:
+    salt = salt or secrets.token_bytes(16)
+    iterations = ADMIN_PASSWORD_ITERATIONS
+    digest = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, iterations)
+    return {
+        "scheme": "pbkdf2_sha256",
+        "iterations": iterations,
+        "salt": base64.b64encode(salt).decode("ascii"),
+        "password_hash": base64.b64encode(digest).decode("ascii"),
+        "password_changed_at": time.time(),
+        "last_totp_counter": -1,
+    }
+
+
+def _verify_admin_password(password: str) -> bool:
+    try:
+        record = _admin_password_record()
+        salt = base64.b64decode(record["salt"], validate=True)
+        rounds = max(200000, min(1000000, int(record.get("iterations") or ADMIN_PASSWORD_ITERATIONS)))
+        candidate = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, rounds)
+        expected = base64.b64decode(record["password_hash"], validate=True)
+        return hmac.compare_digest(candidate, expected)
+    except Exception:
+        return False
+
+
+def _verify_admin_totp(code: str, enforce_replay: bool = True) -> Optional[int]:
+    """Verify RFC 6238 6-digit TOTP using stdlib only; return matched counter."""
+    secret_text = str(os.environ.get("ADMIN_TOTP_SECRET") or "").strip().replace(" ", "").upper()
+    candidate = re.sub(r"\D", "", str(code or ""))
+    if not secret_text or len(candidate) != 6:
+        return None
+    try:
+        padded = secret_text + ("=" * ((8 - len(secret_text) % 8) % 8))
+        key = base64.b32decode(padded, casefold=True)
+        record = _admin_password_record()
+        last_counter = int(record.get("last_totp_counter", -1)) if enforce_replay else -1
+        current = int(time.time() // 30)
+        for counter in (current - 1, current, current + 1):
+            if counter <= last_counter:
+                continue
+            msg = counter.to_bytes(8, "big")
+            digest = hmac.new(key, msg, hashlib.sha1).digest()
+            offset = digest[-1] & 0x0F
+            binary = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
+            expected = f"{binary % 1000000:06d}"
+            if hmac.compare_digest(expected, candidate):
+                return counter
+    except Exception:
+        return None
+    return None
+
+
+def _consume_admin_totp_counter(counter: int) -> None:
+    record = _admin_password_record()
+    record["last_totp_counter"] = int(counter)
+    _save_json_file(ADMIN_SECURITY_FILE, record)
+
+
+def _admin_security_ready() -> bool:
+    secret = str(os.environ.get("ADMIN_TOTP_SECRET") or "").strip().replace(" ", "")
+    if len(secret) < 16:
+        return False
+    try:
+        padded = secret.upper() + ("=" * ((8 - len(secret) % 8) % 8))
+        return len(base64.b32decode(padded, casefold=True)) >= 10
+    except Exception:
+        return False
+
+
+def _get_client_ip(request) -> str:
+    """Resolve the client address; proxy headers are trusted only when configured."""
+    candidates = []
+    if TRUST_PROXY_HEADERS:
+        cf_ip = request.headers.get("CF-Connecting-IP", "").strip()
+        if cf_ip:
+            candidates.append(cf_ip)
+        forwarded = request.headers.get("X-Forwarded-For", "").strip()
+        if forwarded:
+            # Reverse proxies append their observed client address to the right.
+            candidates.append(forwarded.split(",")[-1].strip())
+        real_ip = request.headers.get("X-Real-IP", "").strip()
+        if real_ip:
+            candidates.append(real_ip)
+    candidates.append(str(request.remote or "").strip())
+    for candidate in candidates:
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            continue
+    return "unknown"
+
+
+def _load_admin_guard() -> dict:
+    data = _load_json_file(ADMIN_LOGIN_GUARD_FILE, {})
+    if not isinstance(data, dict):
+        return {"failures": {}, "banned": {}}
+    if not isinstance(data.get("failures"), dict):
+        data["failures"] = {}
+    if not isinstance(data.get("banned"), dict):
+        data["banned"] = {}
+    return data
+
+
+def _is_admin_ip_banned(ip: str) -> bool:
+    if not ip or ip == "unknown":
+        return False
+    return ip in _load_admin_guard().get("banned", {})
+
+
+def _record_admin_login_failure(ip: str) -> tuple:
+    if not ip or ip == "unknown":
+        return 0, False
+    data = _load_admin_guard()
+    if ip in data["banned"]:
+        return 3, True
+    row = data["failures"].setdefault(ip, {"count": 0, "first_at": time.time()})
+    row["count"] = int(row.get("count") or 0) + 1
+    row["last_at"] = time.time()
+    banned = row["count"] >= 3
+    if banned:
+        data["banned"][ip] = {"banned_at": time.time(), "attempts": row["count"], "reason": "Three failed admin authentication attempts"}
+        data["failures"].pop(ip, None)
+    _save_json_file(ADMIN_LOGIN_GUARD_FILE, data)
+    return int(row.get("count") or 3), banned
+
+
+def _clear_admin_login_failures(ip: str) -> None:
+    if not ip or ip == "unknown":
+        return
+    data = _load_admin_guard()
+    data["failures"].pop(ip, None)
+    _save_json_file(ADMIN_LOGIN_GUARD_FILE, data)
+
+
+def _set_admin_session_cookie(response, request, token: str) -> None:
+    forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+    secure = bool(request.secure or (TRUST_PROXY_HEADERS and forwarded_proto == "https"))
+    response.set_cookie("session", token, max_age=ADMIN_SESSION_MAX_AGE, httponly=True,
+                        secure=secure, samesite="Strict", path="/")
 
 
 # ==================== TEAMS STORAGE ====================
@@ -3301,7 +3475,7 @@ async def api_register(request):
     body = await request.json()
     u = str(body.get("username", "")).strip().lower()
     p = str(body.get("password", "")).strip()
-    if not u or len(p) < 4:
+    if not u or len(p) < 4 or u in {"admin", "__admin__"}:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid username or password"})
     users = load_users()
     if u in users:
@@ -4356,20 +4530,106 @@ async def api_clan_reset_baseline(request):
 
 # Admin Panel APIs
 async def api_admin_login(request):
+    ip = _get_client_ip(request)
+    if _is_admin_ip_banned(ip):
+        return aiohttp.web.json_response({"ok": False, "banned": True, "error": "This IP is permanently blocked after three failed admin login attempts."}, status=403)
+    if not _admin_security_ready():
+        return aiohttp.web.json_response({"ok": False, "error": "Owner Authenticator is not configured. Set ADMIN_TOTP_SECRET in Railway Variables before admin login."}, status=503)
     try:
         body = await request.json()
-        email = str(body.get("email", "")).strip().lower()
-        if not email or email != ADMIN_EMAIL:
-            return aiohttp.web.json_response({"ok": False, "error": "This Gmail account is not authorized for admin access."}, status=403)
-        if str(body.get("password", "")) != ADMIN_PASSWORD:
-            return aiohttp.web.json_response({"ok": False, "error": "Incorrect admin password"}, status=403)
+        password = str(body.get("password", ""))
+        otp = str(body.get("otp", ""))
+        password_ok = _verify_admin_password(password)
+        otp_counter = _verify_admin_totp(otp) if password_ok else None
+        if not password_ok or otp_counter is None:
+            attempts, banned = _record_admin_login_failure(ip)
+            message = ("This IP is permanently blocked after three failed attempts." if banned
+                       else f"Incorrect password or security code. Attempt {attempts}/3.")
+            return aiohttp.web.json_response({"ok": False, "banned": banned, "error": message}, status=403 if banned else 401)
+        _consume_admin_totp_counter(otp_counter)
+        _clear_admin_login_failures(ip)
         token = _make_session_token()
-        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
+        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp"}
         resp = aiohttp.web.json_response({"ok": True})
-        resp.set_cookie("session", token, max_age=86400, httponly=True, samesite="Lax")
+        _set_admin_session_cookie(resp, request, token)
         return resp
-    except Exception as e:
-        return aiohttp.web.json_response({"ok": False, "error": str(e)})
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Admin authentication could not be completed."}, status=500)
+
+
+async def api_admin_security_status(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    data = _load_admin_guard()
+    bans = []
+    for ip, item in data.get("banned", {}).items():
+        bans.append({"ip": str(ip), "banned_at": float(item.get("banned_at") or 0),
+                     "attempts": int(item.get("attempts") or 3), "reason": str(item.get("reason") or "Admin login protection")})
+    bans.sort(key=lambda row: row["banned_at"], reverse=True)
+    record = _admin_password_record()
+    return aiohttp.web.json_response({"ok": True, "two_factor": _admin_security_ready(),
+                                      "password_changed_at": float(record.get("password_changed_at") or 0),
+                                      "permanent_ip_bans": bans[:200]})
+
+
+async def api_admin_change_password(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+        current_password = str(body.get("current_password") or "")
+        new_password = str(body.get("new_password") or "")
+        confirm_password = str(body.get("confirm_password") or "")
+        otp = str(body.get("otp") or "")
+        if not _verify_admin_password(current_password):
+            return aiohttp.web.json_response({"ok": False, "error": "Current admin password is incorrect."}, status=403)
+        otp_counter = _verify_admin_totp(otp)
+        if otp_counter is None:
+            return aiohttp.web.json_response({"ok": False, "error": "Authenticator code is invalid or already used."}, status=403)
+        if new_password != confirm_password:
+            return aiohttp.web.json_response({"ok": False, "error": "New passwords do not match."}, status=400)
+        if len(new_password) < 12 or not any(c.islower() for c in new_password) or not any(c.isupper() for c in new_password) or not any(c.isdigit() for c in new_password) or not any(not c.isalnum() for c in new_password):
+            return aiohttp.web.json_response({"ok": False, "error": "Use at least 12 characters with uppercase, lowercase, number and symbol."}, status=400)
+        if hmac.compare_digest(current_password, new_password):
+            return aiohttp.web.json_response({"ok": False, "error": "Choose a different password."}, status=400)
+        record = _admin_password_hash(new_password)
+        record["last_totp_counter"] = int(otp_counter)
+        _save_json_file(ADMIN_SECURITY_FILE, record)
+        try:
+            os.chmod(ADMIN_SECURITY_FILE, 0o600)
+        except OSError:
+            pass
+        # Password rotation invalidates every other admin session immediately.
+        for old_token, data in list(_sessions.items()):
+            if data.get("is_admin"):
+                _sessions.pop(old_token, None)
+        token = _make_session_token()
+        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp"}
+        resp = aiohttp.web.json_response({"ok": True, "message": "Admin password changed. The previous password is now invalid."})
+        _set_admin_session_cookie(resp, request, token)
+        return resp
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Could not update the admin password."}, status=500)
+
+
+async def api_admin_unban_ip(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+        ip = str(body.get("ip") or "").strip()
+        ip = str(ipaddress.ip_address(ip))
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "A valid IP address is required."}, status=400)
+    data = _load_admin_guard()
+    existed = ip in data["banned"]
+    data["banned"].pop(ip, None)
+    data["failures"].pop(ip, None)
+    _save_json_file(ADMIN_LOGIN_GUARD_FILE, data)
+    return aiohttp.web.json_response({"ok": True, "removed": existed})
 
 
 async def api_admin_create_coupon(request):
@@ -4829,13 +5089,9 @@ async def api_admin_database_reset(request):
                     full_path = os.path.join(root, filename)
                     archive.write(full_path, os.path.relpath(full_path, CURRENT_DIR))
 
-    # Preserve the admin login record and operational site settings; erase all customer/game activity.
-    users = load_users()
-    admin_record = dict(users.get("admin") or {})
-    # Preserve the currently configured admin password hash; reset only operational data.
-    admin_record.update({"is_admin": True, "credits": 0, "guilds": [], "created": admin_record.get("created", time.time())})
-    admin_record.pop("ban", None)
-    save_users({"admin": admin_record})
+    # Owner authentication is stored separately in admin_security.json; customer
+    # database reset therefore clears every customer account without touching it.
+    save_users({})
     save_coupons({})
     save_notices([])
     save_payments([])
@@ -4897,7 +5153,7 @@ async def api_admin_database_reset(request):
     new_token = _make_session_token()
     _sessions[new_token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
     response = aiohttp.web.json_response({"ok": True, "backup": os.path.basename(backup_path), "backup_url": "/api/admin/database/backup/" + os.path.basename(backup_path), "message": "Application database reset. Admin access and site configuration preserved."})
-    response.set_cookie("session", new_token, max_age=86400, httponly=True, samesite="Lax")
+    _set_admin_session_cookie(response, request, new_token)
     return response
 
 
@@ -5001,6 +5257,10 @@ async def api_admin_history(request):
 # ==================== WEB APPLICATION INITIALIZATION ====================
 @aiohttp.web.middleware
 async def site_maintenance_middleware(request, handler):
+    # Three failed owner logins permanently block the client IP on every route.
+    client_ip = _get_client_ip(request)
+    if _is_admin_ip_banned(client_ip):
+        return aiohttp.web.Response(status=403, text="Access denied: this IP is permanently blocked by admin login protection.", headers={"Cache-Control": "no-store"})
     # Keep admin endpoints and the public status endpoint reachable while the site is closed.
     if request.path.startswith("/api/") and not request.path.startswith("/api/admin/") and request.path != "/api/site/status":
         try:
@@ -5075,6 +5335,9 @@ def create_web_app() -> aiohttp.web.Application:
 
     # Admin APIs
     app.router.add_post("/api/admin/login", api_admin_login)
+    app.router.add_get("/api/admin/security/status", api_admin_security_status)
+    app.router.add_post("/api/admin/security/password", api_admin_change_password)
+    app.router.add_post("/api/admin/security/unban-ip", api_admin_unban_ip)
     app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
     app.router.add_post("/api/admin/coupon/delete", api_admin_coupon_delete)
     app.router.add_get("/api/admin/coupons", api_admin_coupons)
