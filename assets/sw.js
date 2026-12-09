@@ -16,8 +16,12 @@ self.addEventListener("push", (event) => {
     badge: payload.badge || "/assets/guild-emblem.png",
     tag: payload.tag || ("matrix-glory-" + Date.now()),
     renotify: false,
+    requireInteraction: false,
+    silent: false,
+    dir: "auto",
+    lang: "en",
     timestamp: Number(payload.timestamp || Date.now()),
-    data: { url: payload.url || "/dashboard", id: payload.id || "" },
+    data: { url: payload.url || "/dashboard", id: payload.id || "", source: "matrix-cheats.xyz" },
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
