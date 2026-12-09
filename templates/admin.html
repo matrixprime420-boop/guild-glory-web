@@ -308,6 +308,24 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 @media(max-width:600px){.region-choice-grid{grid-template-columns:1fr 1fr}}
 
 </style>
+<style>
+
+/* Consistent refresh controls and recent coupon history */
+.ref,.adm-chip-btn,.ch-sync-btn,.dtl-bar-btn,#refresh-admin {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  min-height:38px;padding:8px 12px!important;line-height:1.2;white-space:nowrap;
+  border-radius:10px!important;font-size:11px;font-weight:850;
+  background:linear-gradient(135deg,#393a31,#1b1c16)!important;
+  color:#f7f2e7!important;border:1px solid rgba(216,207,188,.4)!important;
+  box-shadow:inset 0 1px rgba(255,255,255,.08),0 5px 14px rgba(0,0,0,.22)!important;
+}
+.ref:hover,.adm-chip-btn:hover:not(:disabled),.ch-sync-btn:hover:not(:disabled),.dtl-bar-btn:hover:not(:disabled),#refresh-admin:hover:not(:disabled){
+  background:linear-gradient(135deg,#5a594b,#292a22)!important;border-color:#e2d6b9!important;color:#fff!important;
+}
+.adm-chip-btn.danger{background:linear-gradient(135deg,#4b2927,#211615)!important;color:#f0b1a8!important;border-color:rgba(187,129,116,.48)!important}
+.adm-chip-btn.gold{background:linear-gradient(135deg,#e7d69c,#c79b3d)!important;color:#19160d!important;border-color:rgba(255,225,151,.65)!important}
+
+</style>
 </head>
 <body>
 
@@ -431,7 +449,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
         <div class="card-head"><div class="card-ic"><i class="fa-solid fa-earth-asia"></i></div><div class="card-title">Region Availability & Binance Pay Setup</div></div>
         <div class="card-body">
             <div class="info"><i class="fa-solid fa-circle-info"></i><div>Only selected regions will be shown in the user's Launch New Guild form. Changes are saved permanently.</div></div>
-            <div class="field"><label>Binance Pay ID</label><input class="site-setting-input" id="site-payment-id" type="text" maxlength="100" placeholder="Enter your Binance Pay ID"></div>
+            <div class="field"><label>Binance ID (BUID) · Current Send recipient</label><input class="site-setting-input" id="site-payment-id" type="text" maxlength="100" placeholder="Enter recipient Binance ID (BUID)"><small style="display:block;color:#b8b5a9;line-height:1.55;margin-top:6px">Use a current Binance ID (BUID), email or phone. Legacy Binance Pay ID support ended on 1 January 2025.</small></div>
             <div style="font-size:10px;color:#b8b5a9;margin:14px 0 7px;font-weight:850;letter-spacing:.8px">AVAILABLE REGIONS</div>
             <div class="region-choice-grid" id="site-region-list">
                 <label class="region-choice"><input type="checkbox" value="BD" id="region-BD"> BD - Bangladesh</label>
@@ -456,7 +474,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
     </div>
 
     <div class="card section-card" id="support">
-        <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-headset"></i></div><div class="card-title">User Support Inbox</div></div><button class="adm-chip-btn" type="button" onclick="loadSupportTickets()"><i class="fa-solid fa-rotate"></i>Refresh</button></div>
+        <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-headset"></i></div><div class="card-title">User Support Inbox</div></div><div class="adm-acts"><button class="adm-chip-btn" type="button" onclick="loadSupportTickets()"><i class="fa-solid fa-rotate"></i>Refresh</button><button class="adm-chip-btn danger" type="button" onclick="clearSupportInbox()"><i class="fa-solid fa-trash-can"></i>Clear Inbox</button></div></div>
         <div class="info" style="margin:12px 14px 0"><i class="fa-solid fa-inbox"></i><div>Payment problems, Glory / squad reports and other requests are grouped separately below.</div></div>
         <div class="support-inbox-grid">
             <div class="support-inbox-col"><h3><i class="fa-solid fa-wallet"></i> PAYMENT PROBLEMS</h3><div id="support-payment-box"><div class="empty">Loading...</div></div></div>
@@ -573,6 +591,13 @@ function showAdminContent(){
         if(Date.now() < _admTouchUntil) return;
         refreshAll();
     }, 8000);
+    // Near-live inbox, payment approval and squad glory updates without a page reload.
+    setInterval(()=>{
+        if(document.visibilityState !== "visible") return;
+        loadSupportTickets();
+        loadPayments();
+        loadSquads();
+    }, 2500);
 }
 
 async function refreshAll(){
@@ -653,7 +678,7 @@ async function loadSquads(){
             return `<div class="row" style="flex-wrap:wrap;gap:10px">
                 <div style="flex:1;min-width:180px">
                     <div class="user-name">#${esc(gid)} · ${esc(cName)} <span style="color:#ecd084;font-size:10px">[${esc(t.region||"BD")}]</span></div>
-                    <div class="row-meta">${t.alive_bots||0}/${t.count||4} bots · <b>${t.active_matches||0}</b> live · <b>${t.matches_played||0}</b> done · Guild: <b>${Number(t.group_glory||0).toLocaleString()} G</b></div>
+                    <div class="row-meta">${t.alive_bots||0}/${t.count||4} bots online · <b>${t.active_matches||0}</b> live matches · <b>${t.matches_played||0}</b> total matches · Bot Glory: <b>${Number(t.group_glory||0).toLocaleString()} G</b> · Guild Total: <b>${Number(t.clan_total_glory || (t.clan_info && t.clan_info.total_glory) || 0).toLocaleString()} G</b></div>
                 </div>
                 <div class="adm-acts">
                     <button class="adm-sm" type="button" onclick="admTeamAct('${esc(gid)}','toggle_pause')"><i class="fa-solid fa-pause"></i>Pause/Run</button>
@@ -711,7 +736,7 @@ async function saveSiteSettings(){
         if(d.ok){
             _siteSettingsDirty = false;
             msg.className="msg ok";
-            msg.innerText="Binance Pay ID and regions saved successfully.";
+            msg.innerText="Binance ID (BUID) and regions saved successfully.";
             toast("Site settings saved", "success");
             await loadSiteSettings();
         } else { msg.className="msg err"; msg.innerText=d.error || "Could not save settings"; }
@@ -752,7 +777,7 @@ function renderAdminTicket(ticket){
     const date=ticket.created?new Date(ticket.created*1000).toLocaleString():"—";
     let detail=ticket.category==="payment"?`Binance Pay order: ${esc(ticket.order_id||"—")}`:(ticket.category==="squad"?`Squad: ${esc(ticket.squad_id||"—")} · Reported status: ${esc(ticket.squad_status||"—")}`:"General support request");
     const actions=status==="resolved"?`<button class="adm-sm" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','open')">Reopen</button>`:`<button class="adm-sm" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','in_review')">In review</button><button class="adm-sm gold" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','resolved')"><i class="fa-solid fa-check"></i> Resolve</button>`;
-    return `<div class="admin-record"><div class="admin-record-head"><div><div class="admin-record-title">@${esc(ticket.username)} · ${esc(ticket.subject)}</div><div class="admin-record-meta">${esc(date)}<br>${detail}<br>Ticket: ${esc(ticket.id)}</div></div><span class="admin-tag ${esc(status)}">${esc(status.replace("_"," "))}</span></div><div class="admin-record-note">${esc(ticket.description||"")}</div><textarea class="admin-reply" id="ticket-reply-${esc(ticket.id)}" maxlength="2000" placeholder="Optional reply to the user">${esc(ticket.admin_reply||"")}</textarea><div class="admin-record-actions">${actions}<button class="adm-sm" type="button" onclick="saveAdminTicketReply('${esc(ticket.id)}')"><i class="fa-solid fa-message"></i> Save reply</button></div></div>`;
+    return `<div class="admin-record"><div class="admin-record-head"><div><div class="admin-record-title">@${esc(ticket.username)} · ${esc(ticket.subject)}</div><div class="admin-record-meta">${esc(date)}<br>${detail}<br>Ticket: ${esc(ticket.id)}</div></div><span class="admin-tag ${esc(status)}">${esc(status.replace("_"," "))}</span></div><div class="admin-record-note">${esc(ticket.description||"")}</div><textarea class="admin-reply" id="ticket-reply-${esc(ticket.id)}" maxlength="2000" placeholder="Optional reply to the user">${esc(ticket.admin_reply||"")}</textarea><div class="admin-record-actions">${actions}<button class="adm-sm" type="button" onclick="saveAdminTicketReply('${esc(ticket.id)}')"><i class="fa-solid fa-message"></i> Save reply</button><button class="adm-sm danger" type="button" onclick="deleteAdminTicket('${esc(ticket.id)}')"><i class="fa-solid fa-trash"></i> Delete</button></div></div>`;
 }
 
 async function loadSupportTickets(){
@@ -769,6 +794,26 @@ async function loadSupportTickets(){
             box.innerHTML=items.length?items.map(renderAdminTicket).join(""):'<div class="empty">No requests</div>';
         });
     }catch(e){}
+}
+
+async function deleteAdminTicket(ticketId){
+    if(!(await adminConfirm("Delete Support Request", "Permanently delete this support request from the inbox?"))) return;
+    try{
+        const r=await fetch("/api/admin/ticket/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"delete",ticket_id:ticketId})});
+        const d=await r.json();
+        toast(d.ok?"Support request deleted":(d.error||"Delete failed"),d.ok?"success":"error");
+        if(d.ok) loadSupportTickets();
+    }catch(e){toast("Network error","error");}
+}
+
+async function clearSupportInbox(){
+    if(!(await adminConfirm("Clear Support Inbox", "Permanently delete every support request, including open and resolved tickets? This cannot be undone."))) return;
+    try{
+        const r=await fetch("/api/admin/ticket/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"clear_all"})});
+        const d=await r.json();
+        toast(d.ok?`Cleared ${d.removed||0} support request(s)`:(d.error||"Clear failed"),d.ok?"success":"error");
+        if(d.ok) loadSupportTickets();
+    }catch(e){toast("Network error","error");}
 }
 
 async function updateAdminTicket(ticketId,status){

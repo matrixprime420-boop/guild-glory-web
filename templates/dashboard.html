@@ -748,6 +748,53 @@ div[hidden]{display:none!important}
 }
 
 </style>
+<style>
+
+/* Targeted button and refresh control repair */
+.ref,.gh-r .ref,.groups-head > .ref,.ch-sync-btn,.dtl-bar-btn,
+.purchase-open,.purchase-submit,.small-action {
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:42px;line-height:1.2;text-align:center;white-space:normal;
+  font-weight:850;letter-spacing:.15px;border-radius:11px;
+  -webkit-appearance:none;appearance:none;
+}
+.ref,.gh-r .ref,.groups-head > .ref,.ch-sync-btn,.dtl-bar-btn {
+  padding:9px 13px!important;
+  background:linear-gradient(135deg,#34352d,#1c1d17)!important;
+  border:1px solid rgba(216,207,188,.38)!important;
+  color:#f7f2e7!important;box-shadow:0 5px 16px rgba(0,0,0,.24),inset 0 1px rgba(255,255,255,.08)!important;
+}
+.ref:hover,.gh-r .ref:hover,.groups-head > .ref:hover,.ch-sync-btn:hover,.dtl-bar-btn:hover {
+  background:linear-gradient(135deg,#565449,#292a22)!important;
+  border-color:#d8cfbc!important;color:#fff!important;
+}
+.ref:disabled,.ch-sync-btn:disabled,.dtl-bar-btn:disabled {opacity:.62;cursor:wait;transform:none!important}
+.purchase-open,.purchase-submit,.small-action {
+  padding:13px 16px!important;
+  background:linear-gradient(110deg,#e7d69c,#c79b3d)!important;
+  border:1px solid rgba(255,225,151,.72)!important;
+  color:#19160d!important;
+  box-shadow:0 9px 22px rgba(199,155,61,.18),inset 0 1px rgba(255,255,255,.4)!important;
+}
+.purchase-open:hover:not(:disabled),.purchase-submit:hover:not(:disabled),.small-action:hover:not(:disabled) {
+  background:linear-gradient(110deg,#f5e6b4,#dbb354)!important;border-color:#f4dfa2!important;color:#120f08!important;
+}
+.purchase-submit:disabled {opacity:.48!important;filter:saturate(.55);cursor:not-allowed}
+.groups-head > .ref {flex-shrink:0}
+@media(max-width:600px){.groups-head > .ref,.ref{min-height:40px;padding:8px 11px!important;font-size:11px}}
+
+</style>
+<style>
+
+/* Recent coupon history in the user dashboard */
+.user-coupon-history{margin-top:16px;padding-top:14px;border-top:1px solid rgba(216,207,188,.16)}
+.uch-title{font-size:11px;font-weight:900;letter-spacing:.7px;text-transform:uppercase;color:#e6d39b;margin-bottom:9px}
+.uch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;margin:7px 0;border:1px solid rgba(216,207,188,.14);border-radius:10px;background:rgba(8,8,7,.38)}
+.uch-main{min-width:0}.uch-main b{display:block;color:#f6e5b3;font:800 11px ui-monospace,monospace;overflow-wrap:anywhere}
+.uch-main small{display:block;margin-top:4px;color:#aaa695;font-size:9px;line-height:1.45}
+.uch-row .small-action{flex-shrink:0;min-height:34px;padding:7px 10px!important}
+
+</style>
 </head>
 <body>
 
@@ -804,13 +851,13 @@ div[hidden]{display:none!important}
                     <button type="button" data-credits="10" onclick="selectBuyCredits(10,this)">10 credits</button>
                     <button type="button" data-credits="20" onclick="selectBuyCredits(20,this)">20 credits</button>
                 </div>
-                <div class="purchase-total"><div><div class="label">Total Amount</div><div class="hint">Pay with Binance Pay · USDT</div></div><strong id="buy-total">5.00 <small style="font-size:11px">USDT</small></strong></div>
+                <div class="purchase-total"><div><div class="label">Total Amount</div><div class="hint">Send with Binance Pay · USDT</div></div><strong id="buy-total">5.00 <small style="font-size:11px">USDT</small></strong></div>
                 <div class="purchase-muted" style="margin-bottom:0" id="buy-tier-note">Basic · 1 credit per USDT</div>
             </div>
             <div class="purchase-step">
                 <div class="purchase-step-head"><span class="purchase-step-num">2</span>Pay with Binance</div>
-                <div class="purchase-muted">Copy the Binance Pay ID, open Binance Pay, choose Send, and send the exact amount above.</div>
-                <div class="purchase-id"><div><small>Binance Pay ID</small><b id="binance-pay-id">Not configured</b></div><button class="purchase-copy" type="button" onclick="copyBinancePayId()"><i class="fa-regular fa-copy"></i> Copy ID</button></div>
+                <div class="purchase-muted">Copy the Binance ID (BUID), open Binance, choose Pay → Send → Send to Binance User, then send the exact USDT amount above.</div>
+                <div class="purchase-id"><div><small>Binance ID (BUID)</small><b id="binance-pay-id">Not configured</b></div><button class="purchase-copy" type="button" onclick="copyBinancePayId()"><i class="fa-regular fa-copy"></i> Copy ID</button></div>
                 <button class="purchase-open" type="button" onclick="openBinancePay()"><i class="fa-brands fa-bitcoin"></i> Open Binance Pay ↗</button>
             </div>
             <div class="purchase-step">
@@ -903,6 +950,7 @@ div[hidden]{display:none!important}
             <div class="coupon-balance"><span>Balance after creation</span><b><span id="coupon-after">0</span> credits</b></div>
             <button class="purchase-submit" id="create-user-coupon-btn" type="button" onclick="generateUserCoupon()"><i class="fa-solid fa-ticket"></i> Generate Coupon</button>
             <div id="user-coupon-result"></div>
+            <div class="user-coupon-history"><div class="uch-title">Recently Created Coupons</div><div id="user-coupon-history-list"><div class="purchase-muted">Your created coupons will appear here.</div></div></div>
         </div>
     </div>
 
@@ -1111,7 +1159,7 @@ function switchTab(name, btn){
     if(name === "transactions") loadTransactions();
     if(name === "history") loadHistory();
     if(name === "support") loadSupport();
-    if(name === "coupons") updateUserCouponAmount();
+    if(name === "coupons"){ updateUserCouponAmount(); loadUserCouponHistory(); }
     if(name === "account") loadMe();
 }
 
@@ -1551,9 +1599,9 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
         const stTxt = active > 0 ? `IN MATCH (${active})` : `${Number(t.alive_bots||0)}/${Number(t.count||4)} LIVE`;
         return `<div class="map-grp-node" onclick="document.getElementById('clan-${escAttr(g.gid)}').scrollIntoView({behavior:'smooth',block:'center'})">
             <div class="st"><i></i><span>${esc(stTxt)}</span></div>
-            <div class="gid">SQUAD #${esc(g.gid)}</div>
-            <div class="glv">${g.gg.toLocaleString()} glory</div>
-            <div class="vw">${g.gGain > 0 ? `+${g.gGain.toLocaleString()} session` : `${Number(t.matches_played||0)} matches`}</div>
+            <div class="gid">SQUAD #${esc(g.gid)} · ${esc(String(t.region || region).toUpperCase())}</div>
+            <div class="glv">${g.gg.toLocaleString()} G</div>
+            <div class="vw">${Number(t.matches_played||0).toLocaleString()} total matches · ${Number(t.active_matches||0)} live${g.gGain > 0 ? ` · +${g.gGain.toLocaleString()} gained` : ""}</div>
         </div>`;
     }).join("");
 
@@ -1586,7 +1634,7 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
                 <div class="ch-right-stats">
                     <div class="ch-rstat"><div class="l"><i class="fa-solid fa-users"></i> Members</div><div class="v">${membersNum}/${capacity}</div></div>
                     <div class="ch-rstat"><div class="l"><i class="fa-solid fa-crown"></i> Captain</div><div class="v">${esc(captainUid)}</div></div>
-                    <div class="ch-rstat"><div class="l"><i class="fa-solid fa-trophy"></i> Bots Glory</div><div class="v gold">${groupGlorySum.toLocaleString()}</div></div>
+                    <div class="ch-rstat"><div class="l"><i class="fa-solid fa-trophy"></i> 4-Bot Glory (Live)</div><div class="v gold">${groupGlorySum.toLocaleString()}</div></div>
                 </div>
             </div>
         </div>`;
@@ -1722,17 +1770,17 @@ function renderGuildCard(team, accs, logs, statsData){
         let cls = "ok";
         let lbl = "Online";
         if (b.is_paused || st === "PAUSED") { cls = "warn"; lbl = "Paused"; }
-        else if (am > 0 || st.includes("IN_MATCH")) { cls = "match"; lbl = maxM > 0 ? `${am}/${maxM} Live` : `${am} Live`; }
+        else if (am > 0 || st.includes("IN_MATCH")) { cls = "match"; lbl = am > 0 ? (maxM > 0 ? `${am}/${maxM} Live` : `${am} Live`) : "In Match"; }
         else if (st.includes("SEARCH")) { cls = "ok"; lbl = "Searching"; }
         else if (st.includes("IN_TEAM")) { cls = "warn"; lbl = "In Team"; }
         else if (st.includes("CONNECT") || st.includes("JOIN")) { cls = "warn"; lbl = "Connecting"; }
         else if (st.includes("OFFLINE")) { cls = "err"; lbl = "Offline"; }
         else if (st.includes("ERR")) { cls = "err"; lbl = "Error"; }
-        const gloryTxt = b.in_guild ? `${bg.toLocaleString()} G` : `0 G`;
+        const gloryTxt = `${bg.toLocaleString()} G`;
         const gloryCls = b.in_guild ? "bg" : "bg pending";
-        return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | Guild Glory: ${bg} | Matches Done: ${mp}">
+        return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | Live member glory: ${bg} G | Matches Done: ${mp}">
             <div class="gc-bot-top"><span class="bn">${esc(b.nickname || b.uid)}</span><span class="dotpill ${cls}"><i></i>${esc(lbl)}</span></div>
-            <div class="gc-bot-btm"><span>Lv.${lv} · ${mp} done</span><span class="${gloryCls}">${gloryTxt}</span></div>
+            <div class="gc-bot-btm"><span>Lv.${lv} · ${mp} matches</span><span class="${gloryCls}">${gloryTxt}</span></div>
         </div>`;
     }).join("");
 
@@ -2091,7 +2139,7 @@ async function copySquadValue(button){
 
 function downloadSquadInfo(){
     if(!currentSquadExport||!currentSquadExport.bots.length){toast("No squad data to download","error");return;}
-    const lines=["JXE GLORY — SQUAD INFO","Guild ID: "+currentSquadExport.clanId,"",...currentSquadExport.bots.flatMap((bot,index)=>[
+    const lines=["MATRIX GLORY - SQUAD INFO","Guild ID: "+currentSquadExport.clanId,"",...currentSquadExport.bots.flatMap((bot,index)=>[
         "BOT "+(index+1),
         "Name: "+bot.nickname,
         "Level: "+bot.level,
@@ -2105,7 +2153,7 @@ function downloadSquadInfo(){
     const blob=new Blob([String.fromCharCode(65279)+lines.join(String.fromCharCode(13,10))],{type:"text/plain;charset=utf-8"});
     const url=URL.createObjectURL(blob),link=document.createElement("a");
     const safeId=currentSquadExport.clanId.replace(/[^a-z0-9_-]/gi,"_");
-    link.href=url;link.download="JXE-GLORY-Squad-"+(safeId||"info")+".txt";link.style.display="none";
+    link.href=url;link.download="MTX-GLORY-Squad.txt";link.style.display="none";
     document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1200);
     toast("Squad info file downloaded","success");
 }
@@ -2308,13 +2356,19 @@ async function copyText(text, successMessage){
 }
 
 function copyBinancePayId(){
-    if(!siteConfig.payment_id){ toast("Binance Pay ID is not configured", "error"); return; }
-    copyText(siteConfig.payment_id, "Binance Pay ID copied");
+    if(!siteConfig.payment_id){ toast("Binance ID (BUID) is not configured", "error"); return; }
+    copyText(siteConfig.payment_id, "Binance ID (BUID) copied");
 }
 
-function openBinancePay(){
-    // Binance's official app instructions direct users to open the Pay area from the app home screen.
-    window.open("https://app.binance.com/en/pay", "_blank", "noopener,noreferrer");
+async function openBinancePay(){
+    if(!siteConfig.payment_id){ toast("Binance ID (BUID) is not configured", "error"); return; }
+    // Binance does not publish a general user-to-user Send deep link that can
+    // prefill a recipient and amount. The old /en/pay app URL is not a valid
+    // public checkout URL. Copy the current BUID, then open Binance's official
+    // Pay dashboard; users continue with Send > Send to Binance User.
+    window.open("https://www.binance.com/en/my/wallet/account/payment/dashboard", "_blank", "noopener,noreferrer");
+    const copied = await copyText(siteConfig.payment_id, "Binance ID (BUID) copied");
+    toast(copied ? "Binance Pay opened. Choose Send → Send to Binance User and paste the copied BUID." : "Binance Pay opened. Choose Send → Send to Binance User.", "info");
 }
 
 async function submitCreditPayment(){
@@ -2322,8 +2376,8 @@ async function submitCreditPayment(){
     const orderId = document.getElementById("buy-order-id").value.trim();
     const msg = document.getElementById("buy-payment-msg");
     msg.className = "purchase-message";
-    if(!siteConfig.payment_id){ msg.classList.add("err"); msg.innerText = "Binance Pay ID has not been configured. Please contact support."; return; }
-    if(orderId.length < 6){ msg.classList.add("err"); msg.innerText = "Enter the Binance Pay order ID from your transaction details."; return; }
+    if(!siteConfig.payment_id){ msg.classList.add("err"); msg.innerText = "Binance ID (BUID) has not been configured. Please contact support."; return; }
+    if(orderId.length < 6){ msg.classList.add("err"); msg.innerText = "Enter the Binance Pay order ID from your transaction details after sending to the configured Binance ID (BUID)."; return; }
     try{
         const r = await fetch("/api/user/payment/create", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({credits,order_id:orderId})});
         const d = await r.json();
@@ -2334,6 +2388,23 @@ async function submitCreditPayment(){
         loadTransactions();
         toast("Payment sent to admin for approval", "success");
     }catch(e){ msg.classList.add("err"); msg.innerText = "Network error. Please try again."; }
+}
+
+async function loadUserCouponHistory(){
+    const box = document.getElementById("user-coupon-history-list");
+    if(!box) return;
+    try{
+        const r = await fetch("/api/user/coupons", {cache:"no-store"});
+        const d = await r.json();
+        if(!d.ok) throw new Error(d.error || "Unable to load coupons");
+        const rows = d.coupons || [];
+        if(!rows.length){ box.innerHTML = '<div class="purchase-muted">No coupons created yet.</div>'; return; }
+        box.innerHTML = rows.slice(0,10).map(c=>{
+            const created = c.created ? new Date(c.created*1000).toLocaleString() : "—";
+            const state = c.used_by ? `Used by ${esc(c.used_by)}` : "Unused";
+            return `<div class="uch-row"><div class="uch-main"><b>${esc(c.code)}</b><small>${Number(c.credits||0)} credits · ${esc(created)} · ${esc(state)}</small></div><button class="small-action" type="button" onclick="copyText('${escAttr(c.code)}','Coupon copied')"><i class="fa-regular fa-copy"></i> Copy</button></div>`;
+        }).join("");
+    }catch(e){ box.innerHTML = '<div class="purchase-muted">Could not load coupon history.</div>'; }
 }
 
 function updateUserCouponAmount(){
@@ -2372,6 +2443,7 @@ async function generateUserCoupon(){
         updateLaunchButton(); updateUserCouponAmount();
         result.innerHTML = `<div class="coupon-code-result"><b>${esc(d.code)}</b><div style="margin-top:7px">${d.credits} credits · deducted from your balance</div><button class="small-action" type="button" onclick="copyText('${escAttr(d.code)}','Coupon copied')"><i class="fa-regular fa-copy"></i> Copy coupon</button></div>`;
         toast("Coupon created", "success");
+        loadUserCouponHistory();
     }catch(e){ toast("Network error", "error"); }
 }
 
@@ -2646,8 +2718,13 @@ setInterval(()=>{
     loadBots();
 }, 3000);
 setInterval(()=>{
-    if(document.visibilityState === "visible") loadMe();
-}, 25000);
+    if(document.visibilityState !== "visible") return;
+    loadMe();
+    // Reflect admin-side approvals/replies without reloading the page.
+    if(document.getElementById("page-transactions")?.classList.contains("active")) loadTransactions();
+    if(document.getElementById("page-support")?.classList.contains("active")) loadUserSupportTickets();
+    if(document.getElementById("page-coupons")?.classList.contains("active")) loadUserCouponHistory();
+}, 3500);
 document.addEventListener("visibilitychange", ()=>{
     if(document.visibilityState === "visible") loadBots();
 });
