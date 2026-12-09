@@ -282,6 +282,31 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
   .eng-grid{grid-template-columns:1fr}
   *{transition-duration:.1s!important}
 }
+
+/* Credits payments, region controls and support inbox */
+.region-choice-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:12px 0 15px}
+.region-choice{display:flex;align-items:center;gap:8px;padding:10px 11px;border:1px solid rgba(216,207,188,.16);border-radius:10px;background:rgba(255,255,255,.025);color:#e7e0d0;font-size:11px;font-weight:750}
+.region-choice input{accent-color:#d8cfbc;width:16px;height:16px}
+.site-setting-input{width:100%;height:42px;padding:0 12px;border-radius:10px;background:rgba(17,18,13,.82);border:1px solid rgba(216,207,188,.22);color:#fffbf4;outline:none}
+.admin-record{padding:14px;border:1px solid rgba(216,207,188,.14);border-radius:12px;background:rgba(17,18,13,.5);margin:10px 0}
+.admin-record-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.admin-record-title{font-size:13px;font-weight:850;color:#fffbf4;overflow-wrap:anywhere}
+.admin-record-meta{font-size:10.5px;line-height:1.65;color:#b8b5a9;margin-top:7px;overflow-wrap:anywhere}
+.admin-record-note{font-size:11px;line-height:1.5;color:#e0dccf;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.admin-record-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:11px}
+.admin-reply{width:100%;min-height:65px;padding:10px;border-radius:9px;background:#0b0c09;border:1px solid rgba(216,207,188,.18);color:#fffbf4;margin-top:10px;resize:vertical}
+.admin-filter-row{display:flex;gap:7px;flex-wrap:wrap;margin:12px 14px 0}
+.admin-tag{display:inline-flex;padding:5px 8px;border-radius:99px;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:.5px;border:1px solid rgba(216,207,188,.2);color:#d8cfbc;background:rgba(216,207,188,.08)}
+.admin-tag.pending,.admin-tag.open{color:#facc15;border-color:rgba(234,179,8,.25);background:rgba(234,179,8,.08)}
+.admin-tag.approved,.admin-tag.resolved{color:#86efac;border-color:rgba(34,197,94,.25);background:rgba(34,197,94,.08)}
+.admin-tag.cancelled{color:#fca5a5;border-color:rgba(248,113,113,.25);background:rgba(248,113,113,.08)}
+.admin-tag.in_review{color:#93c5fd;border-color:rgba(96,165,250,.25);background:rgba(96,165,250,.08)}
+.support-inbox-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:14px}
+.support-inbox-col{min-width:0;border:1px solid rgba(216,207,188,.12);border-radius:12px;background:rgba(0,0,0,.14);padding:11px}
+.support-inbox-col h3{font-size:11px;color:#e8dfc9;margin-bottom:9px}
+@media(max-width:850px){.support-inbox-grid{grid-template-columns:1fr}.region-choice-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.region-choice-grid{grid-template-columns:1fr 1fr}}
+
 </style>
 </head>
 <body>
@@ -316,7 +341,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 
     <div class="admin-intro"><div><div class="intro-kicker">MATRIX GLORY · ADMINISTRATION</div><div class="intro-title">Welcome to your control room</div><div class="intro-copy">Manage users, credits, notices, and launches from one place.</div></div><div class="admin-tools"><input id="admin-search" class="admin-search" type="search" placeholder="Search users, coupons, history…" aria-label="Search admin records"><button class="btn btn-gold" id="refresh-admin" type="button" onclick="manualRefreshAdmin()"><i class="fa-solid fa-rotate"></i> Refresh data</button></div></div>
 
-    <nav class="admin-nav" aria-label="Admin sections"><a class="active" href="#overview"><i class="fa-solid fa-chart-pie"></i>Overview</a><a href="#squads"><i class="fa-solid fa-server"></i>Live Squads</a><a href="#logs"><i class="fa-solid fa-terminal"></i>Live Logs</a><a href="#tools"><i class="fa-solid fa-wand-magic-sparkles"></i>Quick tools</a><a href="#engine"><i class="fa-solid fa-sliders"></i>Engine</a><a href="#coupons"><i class="fa-solid fa-ticket"></i>Coupons</a><a href="#users"><i class="fa-solid fa-users"></i>Users</a><a href="#history"><i class="fa-solid fa-clock-rotate-left"></i>History</a></nav>
+    <nav class="admin-nav" aria-label="Admin sections"><a class="active" href="#overview"><i class="fa-solid fa-chart-pie"></i>Overview</a><a href="#squads"><i class="fa-solid fa-server"></i>Live Squads</a><a href="#payments"><i class="fa-solid fa-money-bill-transfer"></i>Payments</a><a href="#regions"><i class="fa-solid fa-earth-asia"></i>Regions</a><a href="#support"><i class="fa-solid fa-headset"></i>Support</a><a href="#logs"><i class="fa-solid fa-terminal"></i>Live Logs</a><a href="#tools"><i class="fa-solid fa-wand-magic-sparkles"></i>Quick tools</a><a href="#engine"><i class="fa-solid fa-sliders"></i>Engine</a><a href="#coupons"><i class="fa-solid fa-ticket"></i>Coupons</a><a href="#users"><i class="fa-solid fa-users"></i>Users</a><a href="#history"><i class="fa-solid fa-clock-rotate-left"></i>History</a></nav>
 
     <!-- Master Quick Controls -->
     <div class="adm-bulk-bar">
@@ -360,9 +385,9 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
         <div class="card">
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">Create Coupons</div></div>
             <div class="card-body">
-                <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 bot. Generate 1 to 20 codes at once.</div></div>
+                <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 full squad (4 bots). Generate 1 to 20 codes at once.</div></div>
                 <div class="eng-grid">
-                    <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000" value="4"></div>
+                    <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
                 </div>
                 <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="createCoupon()"><i class="fa-solid fa-plus"></i> Generate Coupon(s)</button>
@@ -402,6 +427,44 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
         </div>
     </div>
 
+    <div class="card section-card" id="regions">
+        <div class="card-head"><div class="card-ic"><i class="fa-solid fa-earth-asia"></i></div><div class="card-title">Region Availability & Binance Pay Setup</div></div>
+        <div class="card-body">
+            <div class="info"><i class="fa-solid fa-circle-info"></i><div>Only selected regions will be shown in the user's Launch New Guild form. Changes are saved permanently.</div></div>
+            <div class="field"><label>Binance Pay ID</label><input class="site-setting-input" id="site-payment-id" type="text" maxlength="100" placeholder="Enter your Binance Pay ID"></div>
+            <div style="font-size:10px;color:#b8b5a9;margin:14px 0 7px;font-weight:850;letter-spacing:.8px">AVAILABLE REGIONS</div>
+            <div class="region-choice-grid" id="site-region-list">
+                <label class="region-choice"><input type="checkbox" value="BD" id="region-BD"> BD - Bangladesh</label>
+                <label class="region-choice"><input type="checkbox" value="IND" id="region-IND"> IND - India</label>
+                <label class="region-choice"><input type="checkbox" value="ID" id="region-ID"> ID - Indonesia</label>
+                <label class="region-choice"><input type="checkbox" value="ME" id="region-ME"> ME - Middle East</label>
+                <label class="region-choice"><input type="checkbox" value="PK" id="region-PK"> PK - Pakistan</label>
+                <label class="region-choice"><input type="checkbox" value="VN" id="region-VN"> VN - Vietnam</label>
+                <label class="region-choice"><input type="checkbox" value="TH" id="region-TH"> TH - Thailand</label>
+                <label class="region-choice"><input type="checkbox" value="BR" id="region-BR"> BR - Brazil</label>
+                <label class="region-choice"><input type="checkbox" value="NA" id="region-NA"> NA - North America</label>
+            </div>
+            <button class="btn btn-gold" type="button" style="width:100%;justify-content:center" onclick="saveSiteSettings()"><i class="fa-solid fa-floppy-disk"></i> Save Payment & Region Settings</button>
+            <div id="site-settings-msg" class="msg"></div>
+        </div>
+    </div>
+
+    <div class="card section-card" id="payments">
+        <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-money-bill-transfer"></i></div><div class="card-title">Credit Purchase Approvals</div></div><button class="adm-chip-btn" type="button" onclick="loadPayments()"><i class="fa-solid fa-rotate"></i>Refresh</button></div>
+        <div class="info" style="margin:12px 14px 0"><i class="fa-solid fa-shield-halved"></i><div>Credits are not added until you approve a pending Binance Pay order. Cancelled requests never add credits.</div></div>
+        <div class="scroll" id="payments-box"><div class="empty"><i class="fa-solid fa-money-bill-transfer"></i>Loading payment requests...</div></div>
+    </div>
+
+    <div class="card section-card" id="support">
+        <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-headset"></i></div><div class="card-title">User Support Inbox</div></div><button class="adm-chip-btn" type="button" onclick="loadSupportTickets()"><i class="fa-solid fa-rotate"></i>Refresh</button></div>
+        <div class="info" style="margin:12px 14px 0"><i class="fa-solid fa-inbox"></i><div>Payment problems, Glory / squad reports and other requests are grouped separately below.</div></div>
+        <div class="support-inbox-grid">
+            <div class="support-inbox-col"><h3><i class="fa-solid fa-wallet"></i> PAYMENT PROBLEMS</h3><div id="support-payment-box"><div class="empty">Loading...</div></div></div>
+            <div class="support-inbox-col"><h3><i class="fa-solid fa-robot"></i> GLORY / SQUAD ISSUES</h3><div id="support-squad-box"><div class="empty">Loading...</div></div></div>
+            <div class="support-inbox-col"><h3><i class="fa-solid fa-circle-question"></i> OTHER REQUESTS</h3><div id="support-other-box"><div class="empty">Loading...</div></div></div>
+        </div>
+    </div>
+
     <div class="card section-card" id="coupons">
         <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
             <div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">All Coupons</div></div>
@@ -436,7 +499,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="eng-grid" style="grid-template-columns:1fr 1fr 110px auto;align-items:end">
                 <div class="field" style="margin:0"><label>Username</label><input id="nu-name" type="text" placeholder="username"></div>
                 <div class="field" style="margin:0"><label>Password (≥4)</label><input id="nu-pw" type="text" placeholder="password"></div>
-                <div class="field" style="margin:0"><label>Credits</label><input id="nu-cr" type="number" min="0" value="4"></div>
+                <div class="field" style="margin:0"><label>Credits</label><input id="nu-cr" type="number" min="0" value="0"></div>
                 <button class="btn btn-gold" type="button" onclick="admCreateUser()" style="height:42px"><i class="fa-solid fa-check"></i> Create</button>
             </div>
         </div>
@@ -497,6 +560,7 @@ async function submitPw(e){
 }
 
 let _admTouchUntil = 0;
+let _siteSettingsDirty = false;
 window.addEventListener("touchmove", ()=>{ _admTouchUntil = Date.now() + 900; }, {passive:true});
 window.addEventListener("scroll", ()=>{ if(window.innerWidth <= 768) _admTouchUntil = Date.now() + 700; }, {passive:true});
 
@@ -512,7 +576,7 @@ function showAdminContent(){
 }
 
 async function refreshAll(){
-    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory();
+    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory(); loadSiteSettings(); loadPayments(); loadSupportTickets();
 }
 
 async function checkSession(){
@@ -617,6 +681,114 @@ async function admTeamDel(gid){
         toast("Deleted Squad #" + gid, "success");
         setTimeout(refreshAll, 500);
     }catch(e){ toast("Delete failed", "error"); }
+}
+
+async function loadSiteSettings(){
+    try{
+        const r = await fetch("/api/admin/settings", {cache:"no-store"});
+        const d = await r.json();
+        if(!d.ok) return;
+        if(!_siteSettingsDirty){
+            const pay = document.getElementById("site-payment-id");
+            if(pay) pay.value = d.payment_id || "";
+            (d.regions || []).forEach(region=>{
+                const box = document.getElementById("region-" + region.code);
+                if(box) box.checked = Boolean(region.enabled);
+            });
+        }
+    }catch(e){}
+}
+
+async function saveSiteSettings(){
+    const payment_id = document.getElementById("site-payment-id").value.trim();
+    const enabled_regions = [...document.querySelectorAll("#site-region-list input[type=checkbox]:checked")].map(x=>x.value);
+    const msg = document.getElementById("site-settings-msg");
+    msg.className = "msg";
+    if(!enabled_regions.length){ msg.className="msg err"; msg.innerText="Enable at least one region."; return; }
+    try{
+        const r = await fetch("/api/admin/settings", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id,enabled_regions})});
+        const d = await r.json();
+        if(d.ok){
+            _siteSettingsDirty = false;
+            msg.className="msg ok";
+            msg.innerText="Binance Pay ID and regions saved successfully.";
+            toast("Site settings saved", "success");
+            await loadSiteSettings();
+        } else { msg.className="msg err"; msg.innerText=d.error || "Could not save settings"; }
+    }catch(e){ msg.className="msg err"; msg.innerText="Network error"; }
+}
+
+async function loadPayments(){
+    try{
+        const r = await fetch("/api/admin/payments", {cache:"no-store"});
+        const d = await r.json();
+        const box = document.getElementById("payments-box");
+        if(!box) return;
+        const rows = d.ok ? (d.payments || []) : [];
+        if(!rows.length){ box.innerHTML='<div class="empty"><i class="fa-solid fa-money-bill-transfer"></i>No payment requests yet</div>'; return; }
+        box.innerHTML = rows.map(p=>{
+            const status=String(p.status||"pending").toLowerCase();
+            const date=p.created?new Date(p.created*1000).toLocaleString():"—";
+            const buttons=status==="pending"?`<div class="admin-record-actions"><button class="adm-sm gold" type="button" onclick="processPayment('${esc(p.id)}','approve')"><i class="fa-solid fa-check"></i> Approve</button><button class="adm-sm danger" type="button" onclick="processPayment('${esc(p.id)}','cancel')"><i class="fa-solid fa-xmark"></i> Cancel</button></div>`:"";
+            return `<div class="admin-record"><div class="admin-record-head"><div><div class="admin-record-title">@${esc(p.username)} · ${Number(p.credits||0)} credits · ${Number(p.amount_usdt||0).toFixed(2)} USDT</div><div class="admin-record-meta">Binance Pay order ID: <b>${esc(p.order_id)}</b><br>Pay ID used: ${esc(p.payment_id||"—")}<br>Request: ${esc(p.id)}<br>${esc(date)}</div></div><span class="admin-tag ${esc(status)}">${esc(status)}</span></div><div class="admin-record-note">${esc(p.note||"")}</div>${buttons}</div>`;
+        }).join("");
+    }catch(e){}
+}
+
+async function processPayment(paymentId, action){
+    const title=action==="approve"?"Approve payment":"Cancel payment";
+    const message=action==="approve"?"Approve this Binance Pay order and add the requested credits to the user's balance?":"Cancel this request? No credits will be added.";
+    if(!(await adminConfirm(title,message))) return;
+    try{
+        const r=await fetch("/api/admin/payment/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id:paymentId,action})});
+        const d=await r.json();
+        toast(d.ok?(action==="approve"?"Payment approved and credits added":"Payment cancelled"):(d.error||"Action failed"),d.ok?"success":"error");
+        loadPayments();loadUsers();loadStats();
+    }catch(e){toast("Network error","error");}
+}
+
+function renderAdminTicket(ticket){
+    const status=String(ticket.status||"open").toLowerCase();
+    const date=ticket.created?new Date(ticket.created*1000).toLocaleString():"—";
+    let detail=ticket.category==="payment"?`Binance Pay order: ${esc(ticket.order_id||"—")}`:(ticket.category==="squad"?`Squad: ${esc(ticket.squad_id||"—")} · Reported status: ${esc(ticket.squad_status||"—")}`:"General support request");
+    const actions=status==="resolved"?`<button class="adm-sm" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','open')">Reopen</button>`:`<button class="adm-sm" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','in_review')">In review</button><button class="adm-sm gold" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','resolved')"><i class="fa-solid fa-check"></i> Resolve</button>`;
+    return `<div class="admin-record"><div class="admin-record-head"><div><div class="admin-record-title">@${esc(ticket.username)} · ${esc(ticket.subject)}</div><div class="admin-record-meta">${esc(date)}<br>${detail}<br>Ticket: ${esc(ticket.id)}</div></div><span class="admin-tag ${esc(status)}">${esc(status.replace("_"," "))}</span></div><div class="admin-record-note">${esc(ticket.description||"")}</div><textarea class="admin-reply" id="ticket-reply-${esc(ticket.id)}" maxlength="2000" placeholder="Optional reply to the user">${esc(ticket.admin_reply||"")}</textarea><div class="admin-record-actions">${actions}<button class="adm-sm" type="button" onclick="saveAdminTicketReply('${esc(ticket.id)}')"><i class="fa-solid fa-message"></i> Save reply</button></div></div>`;
+}
+
+async function loadSupportTickets(){
+    if(document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("admin-reply")) return;
+    try{
+        const r=await fetch("/api/admin/tickets",{cache:"no-store"});
+        const d=await r.json();
+        const rows=d.ok?(d.tickets||[]):[];
+        const groups={payment:[],squad:[],other:[]};
+        rows.forEach(t=>{(groups[t.category]||groups.other).push(t);});
+        Object.entries(groups).forEach(([key,items])=>{
+            const box=document.getElementById("support-"+key+"-box");
+            if(!box)return;
+            box.innerHTML=items.length?items.map(renderAdminTicket).join(""):'<div class="empty">No requests</div>';
+        });
+    }catch(e){}
+}
+
+async function updateAdminTicket(ticketId,status){
+    const reply=document.getElementById("ticket-reply-"+ticketId)?.value||"";
+    try{
+        const r=await fetch("/api/admin/ticket/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket_id:ticketId,status,admin_reply:reply})});
+        const d=await r.json();
+        toast(d.ok?"Support ticket updated":(d.error||"Update failed"),d.ok?"success":"error");
+        loadSupportTickets();
+    }catch(e){toast("Network error","error");}
+}
+
+async function saveAdminTicketReply(ticketId){
+    const reply=document.getElementById("ticket-reply-"+ticketId)?.value||"";
+    try{
+        const r=await fetch("/api/admin/ticket/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket_id:ticketId,status:"in_review",admin_reply:reply})});
+        const d=await r.json();
+        toast(d.ok?"Reply saved":"Could not save reply",d.ok?"success":"error");
+        loadSupportTickets();
+    }catch(e){toast("Network error","error");}
 }
 
 async function loadEngineSettings(){
@@ -906,7 +1078,7 @@ function copyCode(code){
 
 document.getElementById("admin-search").addEventListener("input", e=>{
     const query=e.target.value.trim().toLowerCase();
-    document.querySelectorAll("#notices-box .row,#coupons-box .row,#users-box .row,#history-box .row").forEach(row=>{
+    document.querySelectorAll("#notices-box .row,#coupons-box .row,#users-box .row,#history-box .row,#payments-box .admin-record,#support-payment-box .admin-record,#support-squad-box .admin-record,#support-other-box .admin-record").forEach(row=>{
         row.hidden=query!==""&&!row.textContent.toLowerCase().includes(query);
     });
 });
@@ -926,6 +1098,8 @@ async function logout(){
     location.href = "/admin-panel";
 }
 
+document.getElementById("site-payment-id")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
+document.querySelectorAll("#site-region-list input[type=checkbox]").forEach(box=>box.addEventListener("change",()=>{_siteSettingsDirty=true;}));
 checkSession();
 document.getElementById("pw-toggle").addEventListener("click",()=>{
     const password=document.getElementById("pw"),button=document.getElementById("pw-toggle"),visible=password.type==="password";

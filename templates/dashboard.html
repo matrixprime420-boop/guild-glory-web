@@ -687,6 +687,66 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
   .guild-card,.card,.clan-hero,.clan-map-wrap,.glory-chart-card{contain:layout style}
   *{transition-duration:.1s!important}
 }
+
+/* Purchase, coupon creation, transaction and support workflows */
+html,body{height:auto!important;min-height:100%!important;overflow-x:hidden!important;overflow-y:auto!important;overscroll-behavior-y:auto!important}
+body{position:relative!important;touch-action:pan-y pinch-zoom!important;-webkit-overflow-scrolling:touch!important}
+.shell{min-height:1px;padding-bottom:calc(112px + env(safe-area-inset-bottom))!important}
+.tab-page.active{display:block;min-height:1px}
+div[hidden]{display:none!important}
+.purchase-card{border-color:rgba(216,207,188,.3)!important;background:linear-gradient(155deg,rgba(35,36,29,.96),rgba(17,18,13,.98))!important}
+.purchase-step{padding:17px 0;border-top:1px solid rgba(216,207,188,.12)}
+.purchase-step:first-of-type{border-top:0;padding-top:3px}
+.purchase-step-head{display:flex;align-items:center;gap:10px;margin-bottom:12px;font-weight:850;color:#f5f1e6}
+.purchase-step-num{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:rgba(216,207,188,.1);border:1px solid rgba(216,207,188,.2);color:#e8dfc5;font:800 12px 'JetBrains Mono',monospace}
+.purchase-muted{font-size:12px;line-height:1.6;color:#aaa99f;margin:5px 0 13px}
+.purchase-quantity{display:grid;grid-template-columns:58px minmax(0,1fr) 58px;gap:9px;margin:10px 0}
+.purchase-quantity button,.purchase-quantity input{height:54px;border-radius:13px;border:1px solid rgba(216,207,188,.18);background:#10110e;color:#f4f0e6;font-size:18px;font-weight:850;text-align:center}
+.purchase-quantity button{cursor:pointer;color:#e7dfc9}
+.purchase-quantity input{width:100%;font-family:'JetBrains Mono',monospace;outline:none}
+.purchase-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:10px 0}
+.purchase-presets button{padding:12px 5px;border-radius:11px;background:#10110e;border:1px solid rgba(216,207,188,.16);color:#bdb9ad;font-size:12px;font-weight:750}
+.purchase-presets button.active{background:rgba(216,207,188,.14);border-color:#d8cfbc;color:#efe6cf}
+.purchase-total{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px;border:1px solid rgba(216,207,188,.16);border-radius:14px;background:rgba(0,0,0,.2);margin-top:14px}
+.purchase-total .label{font-size:13px;color:#eee9dc}.purchase-total .hint{font-size:11px;color:#9d9b90;margin-top:5px}
+.purchase-total strong{font:900 24px 'JetBrains Mono',monospace;color:#e9d8ae;white-space:nowrap}
+.purchase-tier{display:inline-flex;align-items:center;gap:6px;margin-top:9px;padding:6px 10px;border-radius:99px;border:1px solid rgba(216,207,188,.22);color:#e8dfc9;background:rgba(216,207,188,.09);font-size:10px;font-weight:900;letter-spacing:.7px}
+.purchase-id{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px;border-radius:13px;background:#10110e;border:1px solid rgba(216,207,188,.16)}
+.purchase-id small{display:block;color:#aaa99f;font-size:11px;margin-bottom:5px}.purchase-id b{font:800 19px 'JetBrains Mono',monospace;color:#f5f1e6;overflow-wrap:anywhere}
+.purchase-copy{flex-shrink:0;padding:10px 12px;border-radius:10px;background:rgba(216,207,188,.07);border:1px solid rgba(216,207,188,.25);color:#e8dfc9;font-size:11px;font-weight:800}
+.purchase-open{width:100%;margin-top:12px;padding:15px;border:0;border-radius:13px;background:linear-gradient(100deg,#d8bd70,#c69b3e);color:#17140c;font-size:13px;font-weight:950;letter-spacing:.5px;cursor:pointer}
+.purchase-field{width:100%;padding:15px;border-radius:12px;background:#10110e;border:1px solid rgba(216,207,188,.2);color:#f5f1e6;font-size:14px;outline:none}
+.purchase-submit{width:100%;padding:15px;border:0;border-radius:13px;background:linear-gradient(100deg,#e5d6b5,#cdbb94);color:#17140c;font-size:13px;font-weight:950;cursor:pointer;margin-top:12px}
+.purchase-submit:disabled{opacity:.45;cursor:not-allowed}
+.purchase-message{font-size:12px;line-height:1.55;margin-top:10px;color:#c9c4b7;overflow-wrap:anywhere}
+.purchase-message.ok{color:#8ee0b8}.purchase-message.err{color:#ff9b9b}
+.coupon-create{border-color:rgba(216,207,188,.2)!important}
+.coupon-balance{display:flex;justify-content:space-between;gap:10px;color:#bdb9ad;font-size:12px;margin:12px 0}
+.coupon-code-result{padding:12px;border-radius:11px;background:rgba(84,221,160,.08);border:1px solid rgba(84,221,160,.2);color:#a7f3d0;margin-top:12px;overflow-wrap:anywhere}
+.transaction-card{padding:15px;border:1px solid rgba(216,207,188,.14);border-radius:14px;background:rgba(0,0,0,.19);margin-bottom:11px}
+.transaction-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.transaction-title{font-weight:850;color:#f0ebdf;font-size:13px}
+.transaction-meta{font-size:10px;color:#aaa99f;line-height:1.65;margin-top:7px;overflow-wrap:anywhere}
+.transaction-note{font-size:11px;color:#c9c4b7;margin-top:9px;line-height:1.5}
+.status-pill{display:inline-flex;padding:5px 8px;border-radius:99px;font-size:9px;font-weight:900;letter-spacing:.5px;text-transform:uppercase;white-space:nowrap}
+.status-pill.pending{background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.28);color:#facc15}
+.status-pill.approved,.status-pill.resolved{background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.25);color:#86efac}
+.status-pill.cancelled,.status-pill.open{background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.22);color:#fca5a5}
+.status-pill.in_review{background:rgba(96,165,250,.1);border:1px solid rgba(96,165,250,.22);color:#93c5fd}
+.small-action{padding:8px 10px;border-radius:9px;background:rgba(216,207,188,.08);border:1px solid rgba(216,207,188,.2);color:#e8dfc9;font-size:10px;font-weight:850;margin-top:10px}
+.support-form{display:grid;gap:12px}
+.support-option{display:block;padding:13px;border-radius:12px;border:1px solid rgba(216,207,188,.16);background:#10110e;color:#eee9dc}
+.support-option label{font-size:11px;font-weight:850;display:block;margin-bottom:7px}
+.support-option input,.support-option select,.support-option textarea{width:100%;padding:12px;border-radius:10px;background:#0b0c09;border:1px solid rgba(216,207,188,.18);color:#f5f1e6;outline:none;font-size:13px}
+.support-option textarea{min-height:125px;resize:vertical;line-height:1.5}
+.support-reply{margin-top:9px;padding:10px;border-radius:10px;background:rgba(84,221,160,.07);border:1px solid rgba(84,221,160,.18);color:#a7f3d0;font-size:11px;line-height:1.5}
+@media(max-width:600px){
+  html,body{overflow-y:auto!important;overscroll-behavior-y:auto!important}
+  body{touch-action:pan-y pinch-zoom!important}
+  .purchase-total strong{font-size:20px}
+  .nav-btn{min-width:0;font-size:8.5px;letter-spacing:0;padding-left:2px;padding-right:2px}
+}
+
 </style>
 </head>
 <body>
@@ -714,15 +774,52 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
 
     <!-- HOME -->
     <div class="tab-page active" id="page-home">
-        <div class="buy-banner" onclick="openBuyCredits()">
+        <div class="buy-banner" onclick="toggleBuyCredits()" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleBuyCredits();}">
             <div class="bb-left">
                 <div class="bb-ic"><i class="fa-solid fa-cart-shopping"></i></div>
                 <div>
                     <div class="bb-title">Buy Credits</div>
-                    <div class="bb-sub"><span><b>Basic</b> $1.00</span><span><b>Premium</b> $20.00</span></div>
+                    <div class="bb-sub"><span><b>Basic</b> $1 / credit</span><span><b>Premium</b> $20.00 minimum · 20+ credits</span></div>
                 </div>
             </div>
             <i class="fa-solid fa-chevron-down bb-arrow"></i>
+        </div>
+
+        <div class="card purchase-card" id="buy-credits-panel" hidden>
+            <div class="card-head" style="justify-content:space-between;align-items:center">
+                <div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-dollar-sign"></i></div><div class="card-title">Buy Credits</div></div>
+                <span class="purchase-tier" id="buy-tier">BASIC</span>
+            </div>
+            <div class="purchase-step">
+                <div class="purchase-step-head"><span class="purchase-step-num">1</span>Choose your credits</div>
+                <div class="purchase-muted">Basic credits · 1.00 USDT per credit. Select a preset or enter an amount from 1 to 500.</div>
+                <div class="field"><label>Number of credits</label></div>
+                <div class="purchase-quantity">
+                    <button type="button" onclick="adjustBuyCredits(-1)" aria-label="Decrease credits">−</button>
+                    <input id="buy-credits-count" type="number" min="1" max="500" value="5" inputmode="numeric" oninput="updateBuyCredits()">
+                    <button type="button" onclick="adjustBuyCredits(1)" aria-label="Increase credits">+</button>
+                </div>
+                <div class="purchase-presets">
+                    <button type="button" data-credits="5" class="active" onclick="selectBuyCredits(5,this)">5 credits</button>
+                    <button type="button" data-credits="10" onclick="selectBuyCredits(10,this)">10 credits</button>
+                    <button type="button" data-credits="20" onclick="selectBuyCredits(20,this)">20 credits</button>
+                </div>
+                <div class="purchase-total"><div><div class="label">Total Amount</div><div class="hint">Pay with Binance Pay · USDT</div></div><strong id="buy-total">5.00 <small style="font-size:11px">USDT</small></strong></div>
+                <div class="purchase-muted" style="margin-bottom:0" id="buy-tier-note">Basic · 1 credit per USDT</div>
+            </div>
+            <div class="purchase-step">
+                <div class="purchase-step-head"><span class="purchase-step-num">2</span>Pay with Binance</div>
+                <div class="purchase-muted">Copy the Binance Pay ID, open Binance Pay, choose Send, and send the exact amount above.</div>
+                <div class="purchase-id"><div><small>Binance Pay ID</small><b id="binance-pay-id">Not configured</b></div><button class="purchase-copy" type="button" onclick="copyBinancePayId()"><i class="fa-regular fa-copy"></i> Copy ID</button></div>
+                <button class="purchase-open" type="button" onclick="openBinancePay()"><i class="fa-brands fa-bitcoin"></i> Open Binance Pay ↗</button>
+            </div>
+            <div class="purchase-step">
+                <div class="purchase-step-head"><span class="purchase-step-num">3</span>Confirm your payment</div>
+                <div class="purchase-muted">After paying, enter the Binance Pay order ID from your transaction details. Your request will appear in the admin panel for approval. Credits are added only after approval.</div>
+                <div class="field"><label>Binance Pay order ID</label><input class="purchase-field" id="buy-order-id" type="text" placeholder="Enter your Binance Pay order ID" autocomplete="off"></div>
+                <button class="purchase-submit" type="button" onclick="submitCreditPayment()"><i class="fa-solid fa-shield-check"></i> Verify payment</button>
+                <div class="purchase-message" id="buy-payment-msg" aria-live="polite"></div>
+            </div>
         </div>
 
         <div class="card">
@@ -732,31 +829,16 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
 
             <div class="form-grid-3">
                 <div class="field"><label><i class="fa-solid fa-earth-asia"></i>Region</label>
-                    <select id="g-region">
-                        <option value="BD">BD - Bangladesh</option>
-                        <option value="IND">IND - India</option>
-                        <option value="ID">ID - Indonesia</option>
-                        <option value="ME">ME - Middle East</option>
-                        <option value="PK">PK - Pakistan</option>
-                        <option value="VN">VN - Vietnam</option>
-                        <option value="TH">TH - Thailand</option>
-                        <option value="BR">BR - Brazil</option>
-                        <option value="NA">NA - North America</option>
-                    </select></div>
+                    <select id="g-region"><option value="">Loading available regions…</option></select></div>
                 <div class="field"><label><i class="fa-solid fa-users"></i>Clan ID</label>
                     <input id="g-clan" type="text" placeholder="Enter guild ID (e.g. 3101807266)" inputmode="numeric"></div>
                 <div class="field"><label><i class="fa-solid fa-robot"></i>Squad Size</label>
-                    <select id="g-count">
-                        <option value="1">1 Bot</option>
-                        <option value="2">2 Bots</option>
-                        <option value="3">3 Bots</option>
-                        <option value="4" selected>4 Bots (Full Squad)</option>
-                    </select></div>
+                    <select id="g-count" disabled><option value="4" selected>4 Bots (Full Squad)</option></select></div>
             </div>
 
             <div class="launch-footer">
-                <div class="lf-note"><i class="fa-solid fa-shield-halved"></i><span>Isolated 4-bot squads run independently in parallel.</span></div>
-                <div class="lf-cost">Cost: <span id="g-cost">4 credits</span></div>
+                <div class="lf-note"><i class="fa-solid fa-shield-halved"></i><span>Each squad contains 4 bots and runs independently in parallel.</span></div>
+                <div class="lf-cost">Cost: <span id="g-cost">1 credit</span></div>
             </div>
 
             <button class="launch-btn" id="launch-btn" onclick="launchGroup()">
@@ -800,13 +882,58 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
     <div class="tab-page" id="page-coupons">
         <div class="card">
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div>
-                <div class="card-title">Redeem Coupon</div></div>
+                <div class="card-title">Redeem a Coupon</div></div>
+            <div class="purchase-muted">Enter a coupon code to receive credits in your balance.</div>
             <div class="field" style="margin-bottom:12px"><label>Coupon Code</label>
-                <input id="coupon-input" type="text" placeholder="MTX-XXXXXXXX" style="text-transform:uppercase"></div>
-            <button class="launch-btn" onclick="redeemCoupon()" style="background:linear-gradient(90deg,#ca8a04,#eab308);color:#000">
-                <i class="fa-solid fa-check"></i> Redeem Code</button>
+                <input id="coupon-input" type="text" placeholder="JXE-XXXXXXXX" style="text-transform:uppercase"></div>
+            <button class="launch-btn" onclick="redeemCoupon()" style="background:linear-gradient(100deg,#d8bd70,#c69b3e);color:#17140c">
+                <i class="fa-solid fa-check"></i> Redeem</button>
             <div id="redeem-msg" class="msg"></div>
         </div>
+        <div class="card coupon-create">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-plus"></i></div><div class="card-title">Create a Coupon</div></div>
+            <div class="purchase-muted">Convert credits from your own balance into a shareable coupon. Credits are deducted when the coupon is created.</div>
+            <div class="coupon-balance"><span>Basic credits</span><b><span id="coupon-available">0</span> available</b></div>
+            <div class="purchase-quantity">
+                <button type="button" onclick="adjustUserCoupon(-1)" aria-label="Decrease coupon credits">−</button>
+                <input id="user-coupon-amount" type="number" min="1" max="100" value="1" inputmode="numeric" oninput="updateUserCouponAmount()">
+                <button type="button" onclick="adjustUserCoupon(1)" aria-label="Increase coupon credits">+</button>
+            </div>
+            <div class="purchase-muted">Choose how many credits to include, up to 100.</div>
+            <div class="coupon-balance"><span>Balance after creation</span><b><span id="coupon-after">0</span> credits</b></div>
+            <button class="purchase-submit" id="create-user-coupon-btn" type="button" onclick="generateUserCoupon()"><i class="fa-solid fa-ticket"></i> Generate Coupon</button>
+            <div id="user-coupon-result"></div>
+        </div>
+    </div>
+
+    <!-- TRANSACTIONS -->
+    <div class="tab-page" id="page-transactions">
+        <div class="card">
+            <div class="groups-head"><div class="gh-l"><div class="card-ic"><i class="fa-solid fa-receipt"></i></div><div class="card-title">Transaction History</div><span class="gh-badge" id="transaction-count">0</span></div>
+                <button type="button" class="ref" onclick="loadTransactions()"><i class="fa-solid fa-rotate"></i>Refresh</button></div>
+            <div id="transactions-list"><div class="empty-groups"><div class="box"><i class="fa-solid fa-receipt"></i></div><div class="t1">No transactions yet</div><div class="t2">Your credit purchases will appear here.</div></div></div>
+        </div>
+    </div>
+
+    <!-- SUPPORT CENTER -->
+    <div class="tab-page" id="page-support">
+        <div class="card">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-headset"></i></div><div class="card-title">Support</div></div>
+            <div class="purchase-muted">Report a payment problem, a squad issue, or anything else. One open ticket is allowed at a time.</div>
+            <form class="support-form" onsubmit="submitSupportTicket(event)">
+                <div class="field"><label>What is it about?</label><select id="support-category" class="purchase-field" onchange="updateSupportFields()"><option value="payment">Payment problem</option><option value="squad">Glory / squad issue</option><option value="other">Other</option></select></div>
+                <div id="support-payment-fields" class="support-option"><label>Binance Pay order ID</label><select id="support-order-id"><option value="">Loading transactions…</option></select></div>
+                <div id="support-squad-fields" class="support-option" hidden>
+                    <label>Select squad</label><select id="support-squad-id"><option value="">Choose your squad</option></select>
+                    <label style="margin-top:12px">Current squad status</label><select id="support-squad-status"><option value="offline">Offline squad</option><option value="running">Running</option><option value="stopped">Stopped</option><option value="paused">Paused</option></select>
+                </div>
+                <div class="field"><label>Subject</label><input class="purchase-field" id="support-subject" type="text" maxlength="120" placeholder="Enter a short subject"></div>
+                <div class="field"><label>Describe the problem</label><textarea class="purchase-field" id="support-description" maxlength="2000" rows="5" placeholder="What happened, when, and what you expected"></textarea></div>
+                <button class="purchase-submit" type="submit"><i class="fa-solid fa-paper-plane"></i> Submit report</button>
+                <div id="support-message" class="purchase-message" aria-live="polite"></div>
+            </form>
+        </div>
+        <div class="card"><div class="card-head"><div class="card-ic"><i class="fa-solid fa-inbox"></i></div><div class="card-title">Your support requests</div></div><div id="user-support-list"><div class="purchase-muted">No support requests yet.</div></div></div>
     </div>
 
     <!-- HISTORY -->
@@ -829,9 +956,15 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
             </div>
             <div class="tx-row">
                 <div class="tx-ic out"><i class="fa-solid fa-coins"></i></div>
-                <div class="tx-info"><div class="tx-title">Credits Balance</div><div class="tx-time">1 credit = 1 bot</div></div>
+                <div class="tx-info"><div class="tx-title">Credits Balance</div><div class="tx-time">1 credit = 1 full squad (4 bots)</div></div>
                 <div class="tx-amt out" id="acc-credits">0</div>
             </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-headset"></i></div><div class="card-title">Support Center</div></div>
+            <div class="purchase-muted">Need help with a payment or squad? Send a report to the admin team.</div>
+            <button class="purchase-submit" type="button" onclick="switchTab('support',null)"><i class="fa-solid fa-headset"></i> Open Support</button>
         </div>
 
         <div class="card">
@@ -854,6 +987,7 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
 <!-- Bottom nav — no Transfer -->
 <nav class="nav">
     <button class="nav-btn active" data-tab="home" onclick="switchTab('home',this)"><i class="fa-solid fa-house"></i>Home</button>
+    <button class="nav-btn" data-tab="transactions" onclick="switchTab('transactions',this)"><i class="fa-solid fa-receipt"></i>Transactions</button>
     <button class="nav-btn" data-tab="coupons" onclick="switchTab('coupons',this)"><i class="fa-solid fa-ticket"></i>Coupons</button>
     <button class="nav-btn" data-tab="history" onclick="switchTab('history',this)"><i class="fa-solid fa-clock-rotate-left"></i>History</button>
     <button class="nav-btn" data-tab="account" onclick="switchTab('account',this)"><i class="fa-solid fa-user-gear"></i>Account</button>
@@ -923,7 +1057,7 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
         <div class="lm-info">
             <div class="lm-row"><span class="k">Account region</span><span class="v" id="lm-region">BD</span></div>
             <div class="lm-row"><span class="k">Clan ID</span><span class="v" id="lm-clan">—</span></div>
-            <div class="lm-row"><span class="k">Launch cost</span><span class="v gold" id="lm-cost">4 credits</span></div>
+            <div class="lm-row"><span class="k">Launch cost</span><span class="v gold" id="lm-cost">1 credit · 4 bots</span></div>
         </div>
         <div class="lm-steps-box">
             <div class="lm-3steps">
@@ -947,6 +1081,8 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
 
 <script>
 let me = {username:"", credits:0, guilds:[]};
+let siteConfig = {payment_id:"", regions:[]};
+let _userTransactions = [];
 let lastBotFetch = 0;
 let currentBots = [];
 let currentClans = [];
@@ -972,7 +1108,10 @@ function switchTab(name, btn){
     document.querySelectorAll(".tab-page").forEach(p=>p.classList.remove("active"));
     const pg = document.getElementById("page-" + name);
     if(pg) pg.classList.add("active");
+    if(name === "transactions") loadTransactions();
     if(name === "history") loadHistory();
+    if(name === "support") loadSupport();
+    if(name === "coupons") updateUserCouponAmount();
     if(name === "account") loadMe();
 }
 
@@ -989,23 +1128,24 @@ async function loadMe(){
         document.getElementById("acc-credits").innerText = d.credits;
         document.getElementById("avatar-uname").innerText = "@" + d.username;
         updateLaunchButton();
+        updateUserCouponAmount();
     }catch(e){ location.href = "/"; }
 }
 
 function updateLaunchButton(){
-    const count = parseInt(document.getElementById("g-count").value, 10) || 1;
-    document.getElementById("g-cost").innerText = count + " credit" + (count > 1 ? "s" : "");
+    const count = 4;
+    document.getElementById("g-cost").innerText = "1 credit";
     const btn = document.getElementById("launch-btn");
     const txt = document.getElementById("launch-text");
     if(btn.dataset.loading === "true") return;
-    if(me.credits >= count){
+    if(me.credits >= 1){
         btn.disabled = false;
         btn.classList.remove("insufficient");
-        txt.innerText = "Launch Guild";
+        txt.innerText = "Launch 4-Bot Squad · 1 Credit";
     } else {
         btn.disabled = true;
         btn.classList.add("insufficient");
-        txt.innerText = "Insufficient Credits (Need " + count + ", Have " + me.credits + ")";
+        txt.innerText = "Insufficient Credits (Need 1, Have " + me.credits + ")";
     }
 }
 
@@ -2009,10 +2149,11 @@ function _renderLaunchProgress(meta, fallbackTotal){
 
 async function launchGroup(){
     const clan = document.getElementById("g-clan").value.trim();
-    const count = parseInt(document.getElementById("g-count").value, 10);
+    const count = 4;
     const region = document.getElementById("g-region").value;
     if(!clan){ toast("Enter Clan ID", "error"); return; }
-    if(me.credits < count){ toast("Not enough credits", "error"); return; }
+    if(me.credits < 1){ toast("Not enough credits", "error"); return; }
+    if(!siteConfig.regions.some(r => r.code === region)){ toast("This region is currently unavailable", "error"); return; }
 
     const launchButton = document.getElementById("launch-btn");
     launchButton.dataset.loading = "true";
@@ -2022,7 +2163,7 @@ async function launchGroup(){
 
     document.getElementById("lm-region").innerText = region;
     document.getElementById("lm-clan").innerText = clan;
-    document.getElementById("lm-cost").innerText = count + " credit" + (count > 1 ? "s" : "");
+    document.getElementById("lm-cost").innerText = "1 credit · 4 bots";
     document.getElementById("lm-foot-btn").innerText = "Launching...";
     _renderLaunchProgress({step: 1, done: 0, total: count, stage_text: `Connecting to ${region} guest server...`}, count);
 
@@ -2084,6 +2225,272 @@ async function launchGroup(){
     }
 }
 
+// Public configuration and available launch regions
+async function loadPublicConfig(){
+    try{
+        const r = await fetch("/api/public/config", {cache:"no-store"});
+        const d = await r.json();
+        if(!d.ok) return;
+        siteConfig = d;
+        const pay = document.getElementById("binance-pay-id");
+        if(pay) pay.innerText = d.payment_id || "Not configured";
+        const region = document.getElementById("g-region");
+        if(region){
+            const selected = region.value;
+            const regions = Array.isArray(d.regions) ? d.regions : [];
+            region.innerHTML = regions.length
+                ? regions.map(x => `<option value="${escAttr(x.code)}">${esc(x.label)}</option>`).join("")
+                : '<option value="">No regions available</option>';
+            if(regions.some(x => x.code === selected)) region.value = selected;
+            region.disabled = regions.length === 0;
+        }
+    }catch(e){
+        const pay = document.getElementById("binance-pay-id");
+        if(pay) pay.innerText = "Unavailable";
+    }
+}
+
+function toggleBuyCredits(){
+    const panel = document.getElementById("buy-credits-panel");
+    if(!panel) return;
+    panel.hidden = !panel.hidden;
+    if(!panel.hidden){
+        loadPublicConfig();
+        updateBuyCredits();
+        setTimeout(()=>panel.scrollIntoView({behavior:"smooth",block:"start"}),50);
+    }
+}
+
+function updateBuyCredits(){
+    const input = document.getElementById("buy-credits-count");
+    if(!input) return;
+    let credits = parseInt(input.value || "1", 10);
+    if(!Number.isFinite(credits)) credits = 1;
+    credits = Math.max(1, Math.min(500, credits));
+    input.value = String(credits);
+    const tier = credits >= 20 ? "PREMIUM" : "BASIC";
+    document.getElementById("buy-tier").innerText = tier;
+    document.getElementById("buy-tier-note").innerText = tier === "PREMIUM"
+        ? "Premium · 20 or more credits · 1 credit per USDT"
+        : "Basic · below 20 credits · 1 credit per USDT";
+    document.getElementById("buy-total").innerHTML = credits.toFixed(2) + ' <small style="font-size:11px">USDT</small>';
+    document.querySelectorAll(".purchase-presets button").forEach(b=>b.classList.toggle("active", Number(b.dataset.credits) === credits));
+}
+
+function selectBuyCredits(amount, button){
+    const input = document.getElementById("buy-credits-count");
+    input.value = String(amount);
+    document.querySelectorAll(".purchase-presets button").forEach(b=>b.classList.remove("active"));
+    if(button) button.classList.add("active");
+    updateBuyCredits();
+}
+
+function adjustBuyCredits(delta){
+    const input = document.getElementById("buy-credits-count");
+    input.value = String(Math.max(1, Math.min(500, (parseInt(input.value || "1",10) || 1) + delta)));
+    updateBuyCredits();
+}
+
+async function copyText(text, successMessage){
+    try{
+        if(navigator.clipboard && window.isSecureContext){
+            await navigator.clipboard.writeText(String(text));
+        }else{
+            const area = document.createElement("textarea");
+            area.value = String(text); area.style.position = "fixed"; area.style.opacity = "0";
+            document.body.appendChild(area); area.select();
+            const copied = document.execCommand("copy"); area.remove();
+            if(!copied) throw new Error("Clipboard unavailable");
+        }
+        toast(successMessage || "Copied", "success");
+        return true;
+    }catch(e){ toast("Could not copy. Please copy it manually.", "error"); return false; }
+}
+
+function copyBinancePayId(){
+    if(!siteConfig.payment_id){ toast("Binance Pay ID is not configured", "error"); return; }
+    copyText(siteConfig.payment_id, "Binance Pay ID copied");
+}
+
+function openBinancePay(){
+    // Binance's official app instructions direct users to open the Pay area from the app home screen.
+    window.open("https://app.binance.com/en/pay", "_blank", "noopener,noreferrer");
+}
+
+async function submitCreditPayment(){
+    const credits = Math.max(1, Math.min(500, parseInt(document.getElementById("buy-credits-count").value || "1",10) || 1));
+    const orderId = document.getElementById("buy-order-id").value.trim();
+    const msg = document.getElementById("buy-payment-msg");
+    msg.className = "purchase-message";
+    if(!siteConfig.payment_id){ msg.classList.add("err"); msg.innerText = "Binance Pay ID has not been configured. Please contact support."; return; }
+    if(orderId.length < 6){ msg.classList.add("err"); msg.innerText = "Enter the Binance Pay order ID from your transaction details."; return; }
+    try{
+        const r = await fetch("/api/user/payment/create", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({credits,order_id:orderId})});
+        const d = await r.json();
+        if(!d.ok){ msg.classList.add("err"); msg.innerText = d.error || "Could not submit payment"; return; }
+        msg.classList.add("ok");
+        msg.innerText = `Payment submitted for admin approval. Request: ${d.payment.id}. ${credits} credits will be added only after approval.`;
+        document.getElementById("buy-order-id").value = "";
+        loadTransactions();
+        toast("Payment sent to admin for approval", "success");
+    }catch(e){ msg.classList.add("err"); msg.innerText = "Network error. Please try again."; }
+}
+
+function updateUserCouponAmount(){
+    const input = document.getElementById("user-coupon-amount");
+    if(!input) return;
+    const available = Math.max(0, Number(me.credits || 0));
+    const max = Math.min(100, available);
+    input.max = String(Math.max(1,max));
+    let amount = parseInt(input.value || "1",10) || 1;
+    if(max > 0) amount = Math.max(1, Math.min(max, amount)); else amount = 1;
+    input.value = String(amount);
+    document.getElementById("coupon-available").innerText = available;
+    document.getElementById("coupon-after").innerText = Math.max(0, available - amount);
+    document.getElementById("create-user-coupon-btn").disabled = max < 1 || amount > available;
+}
+
+function adjustUserCoupon(delta){
+    const input = document.getElementById("user-coupon-amount");
+    const max = Math.min(100, Number(me.credits || 0));
+    input.value = String(Math.max(1, Math.min(Math.max(1,max), (parseInt(input.value || "1",10)||1) + delta)));
+    updateUserCouponAmount();
+}
+
+async function generateUserCoupon(){
+    const credits = parseInt(document.getElementById("user-coupon-amount").value || "0",10);
+    const result = document.getElementById("user-coupon-result");
+    result.innerHTML = "";
+    if(!credits || credits < 1 || credits > me.credits){ toast("Choose a valid amount within your balance", "error"); return; }
+    try{
+        const r = await fetch("/api/user/coupon/create", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({credits})});
+        const d = await r.json();
+        if(!d.ok){ toast(d.error || "Could not create coupon", "error"); return; }
+        me.credits = d.new_balance;
+        document.getElementById("credits-value").innerText = d.new_balance;
+        document.getElementById("acc-credits").innerText = d.new_balance;
+        updateLaunchButton(); updateUserCouponAmount();
+        result.innerHTML = `<div class="coupon-code-result"><b>${esc(d.code)}</b><div style="margin-top:7px">${d.credits} credits · deducted from your balance</div><button class="small-action" type="button" onclick="copyText('${escAttr(d.code)}','Coupon copied')"><i class="fa-regular fa-copy"></i> Copy coupon</button></div>`;
+        toast("Coupon created", "success");
+    }catch(e){ toast("Network error", "error"); }
+}
+
+async function loadTransactions(){
+    try{
+        const r = await fetch("/api/user/transactions", {cache:"no-store"});
+        const d = await r.json();
+        const box = document.getElementById("transactions-list");
+        if(!box) return;
+        _userTransactions = d.ok ? (d.transactions || []) : [];
+        if(d.ok && Number.isFinite(Number(d.credits_balance))){
+            me.credits = Number(d.credits_balance);
+            const creditValue = document.getElementById("credits-value");
+            const accountCredits = document.getElementById("acc-credits");
+            if(creditValue) creditValue.innerText = me.credits;
+            if(accountCredits) accountCredits.innerText = me.credits;
+            updateLaunchButton();
+            updateUserCouponAmount();
+        }
+        document.getElementById("transaction-count").innerText = _userTransactions.length;
+        if(!_userTransactions.length){
+            box.innerHTML = '<div class="empty-groups"><div class="box"><i class="fa-solid fa-receipt"></i></div><div class="t1">No transactions yet</div><div class="t2">Your credit purchases will appear here.</div></div>';
+        }else{
+            box.innerHTML = _userTransactions.map(t=>{
+                const status = String(t.status || "pending").toLowerCase();
+                const date = t.created ? new Date(t.created*1000).toLocaleString() : "—";
+                const label = status === "approved" ? "Approved" : (status === "cancelled" ? "Cancelled" : "Pending");
+                return `<div class="transaction-card">
+                    <div class="transaction-top"><div><div class="transaction-title">${Number(t.credits||0)} credits · $${Number(t.amount_usdt||0).toFixed(2)} USDT</div><div class="transaction-meta">Order ID: ${esc(t.order_id)}<br>Request ID: ${esc(t.id)}<br>${esc(date)}</div></div><span class="status-pill ${escAttr(status)}">${label}</span></div>
+                    <div class="transaction-note">Note: ${esc(t.note || "Payment submitted")}</div>
+                    <button class="small-action" type="button" data-order="${escAttr(t.order_id)}" onclick="openSupportForPayment(this.dataset.order)"><i class="fa-solid fa-headset"></i> Get Help</button>
+                </div>`;
+            }).join("");
+        }
+        const orderSelect = document.getElementById("support-order-id");
+        if(orderSelect){
+            const old = orderSelect.value;
+            orderSelect.innerHTML = '<option value="">Choose a transaction</option>' + _userTransactions.map(t=>`<option value="${escAttr(t.order_id)}">${esc(t.order_id)} · ${Number(t.credits||0)} credits · ${esc(t.status||"pending")}</option>`).join("");
+            if(_userTransactions.some(t=>t.order_id===old)) orderSelect.value = old;
+        }
+    }catch(e){
+        const box = document.getElementById("transactions-list");
+        if(box) box.innerHTML = '<div class="purchase-muted">Could not load transaction history.</div>';
+    }
+}
+
+function updateSupportFields(){
+    const category = document.getElementById("support-category").value;
+    document.getElementById("support-payment-fields").hidden = category !== "payment";
+    document.getElementById("support-squad-fields").hidden = category !== "squad";
+    if(category === "payment") loadTransactions();
+    if(category === "squad") loadSupportSquads();
+}
+
+function loadSupportSquads(){
+    const select = document.getElementById("support-squad-id");
+    const guilds = Array.isArray(me.guilds) ? me.guilds : [];
+    const unique = [...new Map(guilds.map(g=>[String(g.clan_id||g.guild_id||""),g])).entries()].filter(([id])=>id);
+    select.innerHTML = '<option value="">Choose your squad</option>' + unique.map(([id,g])=>`<option value="${escAttr(id)}">${esc(id)} · ${esc(g.region||"BD")}</option>`).join("");
+}
+
+async function loadSupport(){
+    await loadTransactions();
+    updateSupportFields();
+    await loadUserSupportTickets();
+}
+
+async function loadUserSupportTickets(){
+    try{
+        const r = await fetch("/api/user/support", {cache:"no-store"});
+        const d = await r.json();
+        const box = document.getElementById("user-support-list");
+        if(!box) return;
+        const tickets = d.ok ? (d.tickets||[]) : [];
+        if(!tickets.length){ box.innerHTML = '<div class="purchase-muted">No support requests yet.</div>'; return; }
+        box.innerHTML = tickets.map(t=>{
+            const date = t.created ? new Date(t.created*1000).toLocaleString() : "—";
+            let detail = t.category === "payment" ? `Order ID: ${esc(t.order_id)}` : (t.category === "squad" ? `Squad: ${esc(t.squad_id)} · ${esc(t.squad_status)}` : "General request");
+            return `<div class="transaction-card"><div class="transaction-top"><div><div class="transaction-title">${esc(t.subject)}</div><div class="transaction-meta">${esc(t.category)} · ${esc(date)}<br>${detail}</div></div><span class="status-pill ${escAttr(t.status)}">${esc(t.status.replace("_"," "))}</span></div><div class="transaction-note">${esc(t.description)}</div>${t.admin_reply ? `<div class="support-reply"><b>Admin reply:</b> ${esc(t.admin_reply)}</div>` : ""}</div>`;
+        }).join("");
+    }catch(e){}
+}
+
+function openSupportForPayment(orderId){
+    switchTab("support", null);
+    const category = document.getElementById("support-category");
+    category.value = "payment";
+    updateSupportFields();
+    loadTransactions().then(()=>{ document.getElementById("support-order-id").value = orderId; });
+    document.getElementById("support-subject").value = "Question about a payment";
+}
+
+async function submitSupportTicket(event){
+    event.preventDefault();
+    const category = document.getElementById("support-category").value;
+    const payload = {
+        category,
+        subject: document.getElementById("support-subject").value.trim(),
+        description: document.getElementById("support-description").value.trim(),
+    };
+    if(category === "payment") payload.order_id = document.getElementById("support-order-id").value;
+    if(category === "squad"){
+        payload.squad_id = document.getElementById("support-squad-id").value;
+        payload.squad_status = document.getElementById("support-squad-status").value;
+    }
+    const msg = document.getElementById("support-message");
+    msg.className = "purchase-message";
+    try{
+        const r = await fetch("/api/user/support", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+        const d = await r.json();
+        if(!d.ok){ msg.classList.add("err"); msg.innerText = d.error || "Could not submit report"; return; }
+        msg.classList.add("ok"); msg.innerText = `Ticket #${d.ticket.id} submitted. The admin team can now review it.`;
+        document.getElementById("support-subject").value = "";
+        document.getElementById("support-description").value = "";
+        loadUserSupportTickets();
+        toast("Support ticket submitted", "success");
+    }catch(e){ msg.classList.add("err"); msg.innerText = "Network error. Please try again."; }
+}
+
 // Redeem
 async function redeemCoupon(){
     const code = document.getElementById("coupon-input").value.trim().toUpperCase();
@@ -2101,6 +2508,7 @@ async function redeemCoupon(){
             document.getElementById("acc-credits").innerText = d.new_balance;
             document.getElementById("coupon-input").value = "";
             updateLaunchButton();
+            updateUserCouponAmount();
             toast("Redeemed!", "success");
         } else {
             msg.className = "msg err";
@@ -2175,10 +2583,8 @@ document.addEventListener("click", e => {
     }
 });
 
-// Buy Credits → Telegram
-function openBuyCredits(){
-    window.open("https://t.me/Matrix_Legit", "_blank");
-}
+// Buy Credits panel
+function openBuyCredits(){ toggleBuyCredits(); }
 
 // Notice system
 function contactTelegram(){
@@ -2215,6 +2621,7 @@ async function logout(){
     location.href = "/";
 }
 
+document.getElementById("g-count").value = "4";
 document.getElementById("g-count").addEventListener("change", updateLaunchButton);
 
 setInterval(()=>{
@@ -2245,7 +2652,8 @@ document.addEventListener("visibilitychange", ()=>{
     if(document.visibilityState === "visible") loadBots();
 });
 
-loadMe().then(()=>{ loadBots(); checkNotices(); });
+loadPublicConfig();
+loadMe().then(()=>{ loadBots(); checkNotices(); updateUserCouponAmount(); });
 </script>
 </body>
 </html>
