@@ -324,6 +324,19 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 @media(max-width:850px){.support-inbox-grid{grid-template-columns:1fr}.region-choice-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.region-choice-grid{grid-template-columns:1fr 1fr}}
 
+
+/* Live push subscriber roster */
+.push-live-roster{margin:0 0 18px;padding:13px;border:1px solid rgba(216,207,188,.18);border-radius:13px;background:linear-gradient(145deg,rgba(216,207,188,.075),rgba(17,18,13,.42))}
+.push-live-roster-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.push-live-roster-head b{font-size:11px;color:#f3eedf;letter-spacing:.35px}
+.push-live-roster-head b i{color:#75d7ad;margin-right:6px}
+#push-live-updated{font-size:9px;color:#999889}
+.push-subscribers-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:7px;max-height:210px;overflow:auto}
+.push-subscriber-chip{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;border-radius:9px;border:1px solid rgba(216,207,188,.14);background:rgba(8,9,7,.42);font-size:10px;color:#e9e4d8;min-width:0}
+.push-subscriber-chip .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:800}
+.push-subscriber-chip .devices{flex-shrink:0;color:#8fddb5;font:800 9px 'JetBrains Mono',monospace}
+@media(max-width:600px){.push-live-roster{padding:10px}.push-subscribers-list{grid-template-columns:1fr 1fr}}
+
 </style>
 <style>
 
@@ -666,6 +679,10 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                 <div class="push-stat"><small>Devices</small><b id="push-device-count">0</b></div>
                 <div class="push-stat"><small>Server Status</small><b id="push-server-status">Checking…</b></div>
             </div>
+            <section class="push-live-roster" aria-live="polite">
+                <div class="push-live-roster-head"><b><i class="fa-solid fa-signal"></i> Live Subscribers</b><span id="push-live-updated">Waiting for sync…</span></div>
+                <div id="push-subscribers-list" class="push-subscribers-list"><div class="empty">Loading subscribed users…</div></div>
+            </section>
             <div class="info"><i class="fa-solid fa-circle-info"></i><div>Send a push notification to every registered user or one selected user. A matching Inbox message is also saved in their dashboard. Devices must have enabled browser notifications. If Server Status says NOT INSTALLED, redeploy after installing the updated requirements.txt.</div></div>
             <div class="field"><label>Notification Title</label><input id="push-title" type="text" maxlength="60" value="MATRIX GLORY" placeholder="Notification title"></div>
             <div class="field"><label>Message</label><textarea id="push-message" maxlength="240" placeholder="Write your announcement…" style="min-height:90px"></textarea></div>
@@ -1249,17 +1266,23 @@ async function loadAdminPushCenter(){
     if(_pushCenterBusy) return;
     _pushCenterBusy = true;
     try{
-        const [r,ur] = await Promise.all([fetch("/api/admin/push/status", {cache:"no-store"}),fetch("/api/admin/users",{cache:"no-store"})]);
-        const d = await r.json();const ud=await ur.json();
+        const r = await fetch("/api/admin/push/status", {cache:"no-store"});
+        const d = await r.json();
         if(!d.ok) return;
         document.getElementById("push-subscribed-users").innerText = Number(d.subscribed_users||0).toLocaleString();
         document.getElementById("push-device-count").innerText = Number(d.devices||0).toLocaleString();
         const server = document.getElementById("push-server-status");
         server.innerText = d.available ? "READY" : "NOT INSTALLED";
         server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
-        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||""),Number(u.devices||0)]));
-        _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||""))||0}));
+        _pushAllUsers=(d.recipient_users||[]).map(u=>({username:String(u.username||""),devices:Number(u.devices||0)}));
         filterPushUsers();
+        const roster=document.getElementById("push-subscribers-list");
+        if(roster){
+            const subscribed=(d.users||[]).filter(u=>Number(u.devices||0)>0);
+            roster.innerHTML=subscribed.length?subscribed.map(u=>`<div class="push-subscriber-chip"><span class="name">@${esc(u.username||"")}</span><span class="devices">${Number(u.devices||0)} DEVICE${Number(u.devices||0)===1?"":"S"}</span></div>`).join(""):'<div class="empty">No active browser subscriptions yet.</div>';
+        }
+        const updated=document.getElementById("push-live-updated");
+        if(updated)updated.textContent="Live sync · "+new Date(Number(d.updated_at||Date.now()/1000)*1000).toLocaleTimeString();
         const box = document.getElementById("push-history-box");
         const rows = d.history || [];
         if(!rows.length){box.innerHTML='<div class="empty"><i class="fa-solid fa-bell"></i>No push notification history yet</div>';return;}
