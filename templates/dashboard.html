@@ -795,6 +795,21 @@ div[hidden]{display:none!important}
 .uch-row .small-action{flex-shrink:0;min-height:34px;padding:7px 10px!important}
 
 </style>
+
+<style>
+/* MATRIX GLORY inbox + native browser push settings */
+.tb-right{gap:7px}
+.inbox-trigger{position:relative;display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:7px 10px;border-radius:999px;border:1px solid rgba(216,207,188,.25);background:rgba(86,84,73,.28);color:#f5efdf;font-size:11px;font-weight:850;cursor:pointer;white-space:nowrap;transition:background .18s,border-color .18s,transform .18s}
+.inbox-trigger:hover{background:rgba(160,165,138,.2);border-color:rgba(216,207,188,.5);transform:translateY(-1px)}
+.inbox-trigger>i{color:#d8cfbc}.inbox-unread{min-width:17px;height:17px;padding:0 4px;border-radius:20px;background:#c9a85c;color:#111;display:inline-grid;place-items:center;font-size:9px;font-weight:950}.inbox-unread[hidden]{display:none}
+.inbox-bg{position:fixed;inset:0;z-index:6000;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.72);backdrop-filter:blur(12px)}.inbox-bg.active{display:flex}
+.inbox-modal{width:min(100%,520px);max-height:min(84vh,760px);overflow:hidden;display:flex;flex-direction:column;border:1px solid rgba(216,207,188,.24);border-radius:20px;background:linear-gradient(160deg,#26271f,#11120e);box-shadow:0 28px 90px rgba(0,0,0,.62);color:#fffbf4}
+.inbox-head{display:flex;align-items:center;justify-content:space-between;padding:18px 19px;border-bottom:1px solid rgba(216,207,188,.14)}.inbox-kicker{font-size:9px;letter-spacing:1.7px;font-weight:900;color:#a0a58a}.inbox-head h2{font-size:20px;margin-top:4px;letter-spacing:-.5px}.inbox-head h2 i{color:#d8cfbc;margin-right:7px}.inbox-close{width:34px;height:34px;border-radius:10px;border:1px solid rgba(216,207,188,.2);background:rgba(255,255,255,.05);color:#f7f0e0;font-size:15px;cursor:pointer}
+.push-preference{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:13px;padding:14px;border:1px solid rgba(160,165,138,.3);border-radius:13px;background:linear-gradient(120deg,rgba(160,165,138,.15),rgba(216,207,188,.06))}.push-preference-copy{min-width:0;display:flex;flex-direction:column;gap:6px}.push-preference-copy b{font-size:12px}.push-preference-copy b i{color:#d8cfbc;margin-right:5px}.push-preference-copy span{font-size:10px;line-height:1.5;color:#c3bfaf}.push-actions{display:flex;gap:6px;flex-shrink:0}.push-enable-btn,.push-disable-btn{min-height:36px;padding:8px 12px;border-radius:9px;border:0;background:linear-gradient(110deg,#a0a58a,#d8cfbc);color:#161710;font-size:10px;font-weight:900;cursor:pointer;white-space:nowrap}.push-disable-btn{border:1px solid rgba(216,207,188,.22);background:rgba(255,255,255,.06);color:#f2ead8}.push-enable-btn:disabled,.push-disable-btn:disabled{opacity:.55;cursor:wait}
+.inbox-list-head{display:flex;align-items:center;justify-content:space-between;padding:5px 18px 9px;font-size:11px}.inbox-list-head button{border:0;background:none;color:#d8cfbc;font-size:10px;font-weight:800;cursor:pointer}.inbox-list{overflow:auto;min-height:90px;padding:0 13px 12px}.inbox-item{display:flex;align-items:flex-start;gap:11px;padding:12px 10px;border:1px solid rgba(216,207,188,.1);border-radius:12px;background:rgba(0,0,0,.18);margin-bottom:8px;cursor:pointer}.inbox-item.unread{border-color:rgba(216,207,188,.27);background:rgba(160,165,138,.09)}.inbox-item-icon{width:32px;height:32px;flex-shrink:0;border-radius:10px;display:grid;place-items:center;background:rgba(216,207,188,.12);color:#d8cfbc}.inbox-item-main{min-width:0;flex:1}.inbox-item-main b{display:block;font-size:11px;color:#fff8e8}.inbox-item-main p{font-size:10px;line-height:1.5;color:#bbb7a8;margin-top:4px;overflow-wrap:anywhere}.inbox-item-main small{font-size:9px;color:#888779;display:block;margin-top:5px}.inbox-unread-dot{width:7px;height:7px;flex-shrink:0;border-radius:50%;background:#d8cfbc;margin-top:5px}.inbox-empty{min-height:110px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;color:#888779;font-size:11px}.inbox-empty i{font-size:24px;color:#777868}.inbox-foot{padding:11px 17px;border-top:1px solid rgba(216,207,188,.12);font-size:9px;line-height:1.45;color:#969485}
+@media(max-width:520px){.tb-brand{font-size:12px}.tb-right{gap:5px}.tb-pill{padding:6px 8px;font-size:10px}.inbox-trigger{padding:7px 9px;min-height:32px}.inbox-trigger-label{display:none}.push-preference{align-items:flex-start;flex-direction:column}.push-actions{width:100%}.push-enable-btn,.push-disable-btn{flex:1}.inbox-modal{max-height:88vh;border-radius:16px}.inbox-head{padding:15px}}
+</style>
+
 </head>
 <body>
 
@@ -806,6 +821,9 @@ div[hidden]{display:none!important}
         <div class="tb-pill pro-badge" aria-label="PRO badge"><i class="fa-solid fa-crown pro-mark" aria-hidden="true"></i><span>PRO</span></div>
     </div>
     <div class="tb-right">
+        <button class="inbox-trigger" id="inbox-trigger" type="button" onclick="openInbox()" aria-label="Open inbox">
+            <i class="fa-solid fa-inbox"></i><span class="inbox-trigger-label">Inbox</span><span class="inbox-unread" id="inbox-unread" hidden>0</span>
+        </button>
         <div class="tb-pill"><i class="fa-solid fa-coins"></i><span id="credits-value">0</span> credits</div>
         <button class="tb-avatar" id="tb-avatar" onclick="toggleAvatarMenu()">U</button>
     </div>
@@ -1040,6 +1058,23 @@ div[hidden]{display:none!important}
     <button class="nav-btn" data-tab="history" onclick="switchTab('history',this)"><i class="fa-solid fa-clock-rotate-left"></i>History</button>
     <button class="nav-btn" data-tab="account" onclick="switchTab('account',this)"><i class="fa-solid fa-user-gear"></i>Account</button>
 </nav>
+
+<!-- User Inbox + Push Notification Preferences -->
+<div class="inbox-bg" id="inbox-bg" onclick="closeInboxBackdrop(event)" aria-hidden="true">
+    <section class="inbox-modal" role="dialog" aria-modal="true" aria-labelledby="inbox-heading">
+        <div class="inbox-head">
+            <div><div class="inbox-kicker">MATRIX GLORY</div><h2 id="inbox-heading"><i class="fa-solid fa-inbox"></i> Inbox</h2></div>
+            <button type="button" class="inbox-close" onclick="closeInbox()" aria-label="Close inbox"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="push-preference">
+            <div class="push-preference-copy"><b><i class="fa-solid fa-bell"></i> Browser Push Notifications</b><span id="push-permission-text">Enable notifications to receive admin updates even when the dashboard is closed.</span></div>
+            <div class="push-actions"><button type="button" class="push-enable-btn" id="push-enable-btn" onclick="enablePushNotifications()">Enable Notifications</button><button type="button" class="push-disable-btn" id="push-disable-btn" onclick="disablePushNotifications()" hidden>Disable</button></div>
+        </div>
+        <div class="inbox-list-head"><b>Recent notifications</b><button type="button" onclick="markAllInboxRead()">Mark all read</button></div>
+        <div class="inbox-list" id="inbox-list"><div class="inbox-empty"><i class="fa-regular fa-bell-slash"></i><span>Loading notifications…</span></div></div>
+        <div class="inbox-foot" id="inbox-foot">Push notifications require HTTPS and browser permission.</div>
+    </section>
+</div>
 
 <!-- Squad Info Modal -->
 <div class="modal-bg" id="squad-modal">
@@ -2686,6 +2721,193 @@ async function checkNotices(){
     }catch(e){}
 }
 
+
+// ==================== INBOX + BROWSER WEB PUSH ====================
+let _inboxRefreshBusy = false;
+let _inboxNotifications = [];
+
+async function acknowledgePushNotificationFromUrl(){
+    try{
+        const current = new URL(window.location.href);
+        const id = current.searchParams.get("push_notification");
+        if(!id) return;
+        await fetch("/api/user/notifications/read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
+        current.searchParams.delete("push_notification");
+        history.replaceState({}, "", current.pathname + current.search + current.hash);
+        refreshInboxBadge();
+    }catch(e){}
+}
+function openInbox(){
+    const modal = document.getElementById("inbox-bg");
+    modal.classList.add("active");
+    modal.setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+    loadInboxNotifications();
+    refreshPushPreference();
+}
+function closeInbox(){
+    const modal = document.getElementById("inbox-bg");
+    modal.classList.remove("active");
+    modal.setAttribute("aria-hidden", "true");
+    document.body.style.overflow = "";
+}
+function closeInboxBackdrop(event){ if(event.target && event.target.id === "inbox-bg") closeInbox(); }
+function setInboxUnread(count){
+    const badge = document.getElementById("inbox-unread");
+    const n = Math.max(0, Number(count||0));
+    badge.innerText = n > 99 ? "99+" : String(n);
+    badge.hidden = n < 1;
+}
+function inboxDate(timestamp){
+    if(!timestamp) return "Just now";
+    try{return new Date(Number(timestamp)*1000).toLocaleString();}catch(e){return "";}
+}
+async function refreshInboxBadge(){
+    try{
+        const r = await fetch("/api/user/notifications?summary=1", {cache:"no-store"});
+        const d = await r.json();
+        if(d.ok) setInboxUnread(d.unread_count || 0);
+    }catch(e){}
+}
+async function loadInboxNotifications(){
+    if(_inboxRefreshBusy) return;
+    _inboxRefreshBusy = true;
+    try{
+        const r = await fetch("/api/user/notifications", {cache:"no-store"});
+        const d = await r.json();
+        if(!d.ok) return;
+        _inboxNotifications = Array.isArray(d.notifications) ? d.notifications : [];
+        setInboxUnread(d.unread_count || 0);
+        const list = document.getElementById("inbox-list");
+        if(!_inboxNotifications.length){
+            list.innerHTML = '<div class="inbox-empty"><i class="fa-regular fa-bell-slash"></i><span>No notifications yet.</span></div>';
+            return;
+        }
+        list.innerHTML = _inboxNotifications.map(item=>{
+            const safeId = escAttr(item.id || "");
+            const date = esc(inboxDate(item.created));
+            return `<article class="inbox-item ${item.read ? "" : "unread"}" role="button" tabindex="0" onclick="openInboxNotification('${safeId}')" onkeydown="if(event.key==='Enter'){openInboxNotification('${safeId}')}" data-notification-id="${safeId}">
+                <div class="inbox-item-icon"><i class="fa-solid fa-bullhorn"></i></div>
+                <div class="inbox-item-main"><b>${esc(item.title || "MATRIX GLORY")}</b><p>${esc(item.message || "")}</p><small>${date}</small></div>
+                ${item.read ? "" : '<span class="inbox-unread-dot" aria-label="Unread"></span>'}
+            </article>`;
+        }).join("");
+    }catch(e){}finally{_inboxRefreshBusy = false;}
+}
+async function markAllInboxRead(){
+    try{
+        const r = await fetch("/api/user/notifications/read", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({all:true})});
+        const d = await r.json();
+        if(d.ok){_inboxNotifications.forEach(x=>x.read=true);setInboxUnread(0);loadInboxNotifications();}
+    }catch(e){toast("Could not update inbox", "error");}
+}
+async function openInboxNotification(id){
+    const item = _inboxNotifications.find(x=>String(x.id)===String(id));
+    if(!item) return;
+    if(!item.read){
+        try{await fetch("/api/user/notifications/read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});}catch(e){}
+    }
+    const target = String(item.url || "/dashboard");
+    closeInbox();
+    if(target.startsWith("/") && !target.startsWith("//")) window.location.href = target;
+    else toast("Notification opened", "info");
+}
+function urlBase64ToUint8Array(base64String){
+    const padding = "=".repeat((4 - base64String.length % 4) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = window.atob(base64);
+    const output = new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++) output[i] = raw.charCodeAt(i);
+    return output;
+}
+async function refreshPushPreference(){
+    const text = document.getElementById("push-permission-text");
+    const enable = document.getElementById("push-enable-btn");
+    const disable = document.getElementById("push-disable-btn");
+    if(!text || !enable || !disable) return;
+    enable.hidden = false; disable.hidden = true; enable.disabled = false;
+    if(!window.isSecureContext || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)){
+        text.innerText = "This browser or connection does not support Web Push. Open the site using HTTPS in a supported browser.";
+        enable.disabled = true; return;
+    }
+    if(Notification.permission === "denied"){
+        text.innerText = "Notifications are blocked in your browser settings. Allow notifications for this site in Chrome site settings.";
+        enable.innerText = "Permission blocked"; enable.disabled = true; return;
+    }
+    try{
+        const registration = await navigator.serviceWorker.register("/sw.js", {scope:"/"});
+        const subscription = await registration.pushManager.getSubscription();
+        if(subscription){
+            text.innerText = "This device is subscribed and can receive MATRIX GLORY updates.";
+            enable.hidden = true; disable.hidden = false;
+        }else{
+            text.innerText = Notification.permission === "granted" ? "Browser permission is allowed. Enable this device to finish setup." : "Enable notifications to receive admin updates even when the dashboard is closed.";
+            enable.innerText = "Enable Notifications";
+        }
+    }catch(e){
+        text.innerText = "Could not prepare notifications. Check browser permissions and reload the dashboard.";
+        enable.disabled = true;
+    }
+}
+async function enablePushNotifications(){
+    const btn = document.getElementById("push-enable-btn");
+    const text = document.getElementById("push-permission-text");
+    if(!window.isSecureContext || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)){
+        toast("Web Push requires HTTPS and a supported browser", "error"); return;
+    }
+    btn.disabled = true; btn.innerText = "Enabling…";
+    try{
+        // Call permission request directly from this click before asynchronous setup.
+        const permissionPromise = Notification.requestPermission();
+        const permission = await permissionPromise;
+        if(permission !== "granted"){
+            text.innerText = permission === "denied" ? "Permission denied. Change this site’s notification permission in Chrome settings." : "Notification permission was not granted.";
+            toast("Notification permission not granted", "error"); return;
+        }
+        const registration = await navigator.serviceWorker.register("/sw.js", {scope:"/"});
+        await navigator.serviceWorker.ready;
+        const keyResponse = await fetch("/api/push/public-key", {cache:"no-store"});
+        const keyData = await keyResponse.json();
+        if(!keyData.ok || !keyData.public_key) throw new Error(keyData.error || keyData.message || "Push server is not configured");
+        if(!keyData.enabled) throw new Error(keyData.message || "Push library is not installed on the server");
+        let subscription = await registration.pushManager.getSubscription();
+        const configuredApplicationKey = urlBase64ToUint8Array(keyData.public_key);
+        if(subscription && subscription.options && subscription.options.applicationServerKey){
+            const existingKey = new Uint8Array(subscription.options.applicationServerKey);
+            const expectedKey = configuredApplicationKey;
+            const matches = existingKey.length === expectedKey.length && existingKey.every((value,index)=>value===expectedKey[index]);
+            if(!matches){ await subscription.unsubscribe(); subscription = null; }
+        }
+        if(!subscription){
+            subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:configuredApplicationKey});
+        }
+        const saveResponse = await fetch("/api/push/subscribe", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
+        const saved = await saveResponse.json();
+        if(!saved.ok) throw new Error(saved.error || "Could not save this device");
+        text.innerText = "Notifications enabled on this device. You will receive admin announcements.";
+        toast("Push notifications enabled", "success");
+        await refreshPushPreference();
+    }catch(e){
+        text.innerText = e.message || "Could not enable push notifications.";
+        toast(e.message || "Could not enable notifications", "error");
+    }finally{btn.disabled = false; if(!btn.hidden) btn.innerText = "Enable Notifications";}
+}
+async function disablePushNotifications(){
+    const btn = document.getElementById("push-disable-btn");
+    btn.disabled = true;
+    try{
+        const registration = await navigator.serviceWorker.getRegistration("/");
+        const subscription = registration ? await registration.pushManager.getSubscription() : null;
+        if(subscription){
+            await fetch("/api/push/unsubscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:subscription.endpoint})});
+            await subscription.unsubscribe();
+        }
+        toast("Push notifications disabled on this device", "info");
+    }catch(e){toast("Could not disable notifications", "error");}
+    finally{btn.disabled=false;refreshPushPreference();}
+}
+
+
 function manualRefresh(){ loadBots(); loadMe(); toast("Refreshed", "info"); }
 
 async function logout(){
@@ -2730,7 +2952,8 @@ document.addEventListener("visibilitychange", ()=>{
 });
 
 loadPublicConfig();
-loadMe().then(()=>{ loadBots(); checkNotices(); updateUserCouponAmount(); });
+loadMe().then(()=>{ loadBots(); checkNotices(); updateUserCouponAmount(); acknowledgePushNotificationFromUrl(); refreshInboxBadge(); });
+setInterval(()=>{ if(document.visibilityState === "visible") refreshInboxBadge(); }, 15000);
 </script>
 </body>
 </html>

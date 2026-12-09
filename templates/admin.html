@@ -326,6 +326,13 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 .adm-chip-btn.gold{background:linear-gradient(135deg,#e7d69c,#c79b3d)!important;color:#19160d!important;border-color:rgba(255,225,151,.65)!important}
 
 </style>
+
+<style>
+/* Admin Web Push Center */
+.push-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:14px}.push-stat{padding:12px;border:1px solid rgba(216,207,188,.16);border-radius:11px;background:rgba(0,0,0,.2)}.push-stat small{display:block;color:#a9a697;font-size:9px;font-weight:850;text-transform:uppercase;letter-spacing:.8px}.push-stat b{display:block;margin-top:6px;color:#f3e5be;font:900 19px 'JetBrains Mono',monospace}.push-history-item{padding:12px 13px;border-radius:11px;border:1px solid rgba(216,207,188,.13);background:rgba(0,0,0,.2);margin-bottom:9px}.push-history-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.push-history-title{font-size:12px;font-weight:900;color:#f6e9ca}.push-history-meta{font-size:10px;line-height:1.55;color:#aaa695;margin-top:5px}.push-history-body{font-size:11px;color:#d1cbbb;line-height:1.5;margin-top:7px;overflow-wrap:anywhere}.push-history-result{font:800 10px 'JetBrains Mono',monospace;color:#a9d5ad;white-space:nowrap}
+@media(max-width:540px){.push-stat-grid{grid-template-columns:1fr 1fr}.push-stat:last-child{grid-column:1/-1}}
+</style>
+
 </head>
 <body>
 
@@ -359,7 +366,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 
     <div class="admin-intro"><div><div class="intro-kicker">MATRIX GLORY · ADMINISTRATION</div><div class="intro-title">Welcome to your control room</div><div class="intro-copy">Manage users, credits, notices, and launches from one place.</div></div><div class="admin-tools"><input id="admin-search" class="admin-search" type="search" placeholder="Search users, coupons, history…" aria-label="Search admin records"><button class="btn btn-gold" id="refresh-admin" type="button" onclick="manualRefreshAdmin()"><i class="fa-solid fa-rotate"></i> Refresh data</button></div></div>
 
-    <nav class="admin-nav" aria-label="Admin sections"><a class="active" href="#overview"><i class="fa-solid fa-chart-pie"></i>Overview</a><a href="#squads"><i class="fa-solid fa-server"></i>Live Squads</a><a href="#payments"><i class="fa-solid fa-money-bill-transfer"></i>Payments</a><a href="#regions"><i class="fa-solid fa-earth-asia"></i>Regions</a><a href="#support"><i class="fa-solid fa-headset"></i>Support</a><a href="#logs"><i class="fa-solid fa-terminal"></i>Live Logs</a><a href="#tools"><i class="fa-solid fa-wand-magic-sparkles"></i>Quick tools</a><a href="#engine"><i class="fa-solid fa-sliders"></i>Engine</a><a href="#coupons"><i class="fa-solid fa-ticket"></i>Coupons</a><a href="#users"><i class="fa-solid fa-users"></i>Users</a><a href="#history"><i class="fa-solid fa-clock-rotate-left"></i>History</a></nav>
+    <nav class="admin-nav" aria-label="Admin sections"><a class="active" href="#overview"><i class="fa-solid fa-chart-pie"></i>Overview</a><a href="#squads"><i class="fa-solid fa-server"></i>Live Squads</a><a href="#payments"><i class="fa-solid fa-money-bill-transfer"></i>Payments</a><a href="#regions"><i class="fa-solid fa-earth-asia"></i>Regions</a><a href="#support"><i class="fa-solid fa-headset"></i>Support</a><a href="#push-center"><i class="fa-solid fa-bell"></i>Push Center</a><a href="#logs"><i class="fa-solid fa-terminal"></i>Live Logs</a><a href="#tools"><i class="fa-solid fa-wand-magic-sparkles"></i>Quick tools</a><a href="#engine"><i class="fa-solid fa-sliders"></i>Engine</a><a href="#coupons"><i class="fa-solid fa-ticket"></i>Coupons</a><a href="#users"><i class="fa-solid fa-users"></i>Users</a><a href="#history"><i class="fa-solid fa-clock-rotate-left"></i>History</a></nav>
 
     <!-- Master Quick Controls -->
     <div class="adm-bulk-bar">
@@ -483,6 +490,32 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
         </div>
     </div>
 
+    <div class="card section-card" id="push-center">
+        <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+            <div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-bell"></i></div><div class="card-title">Live Push Notification Center</div></div>
+            <button class="adm-chip-btn" type="button" onclick="loadAdminPushCenter()"><i class="fa-solid fa-rotate"></i>Refresh</button>
+        </div>
+        <div class="card-body">
+            <div class="push-stat-grid">
+                <div class="push-stat"><small>Subscribed Users</small><b id="push-subscribed-users">0</b></div>
+                <div class="push-stat"><small>Devices</small><b id="push-device-count">0</b></div>
+                <div class="push-stat"><small>Server Status</small><b id="push-server-status">Checking…</b></div>
+            </div>
+            <div class="info"><i class="fa-solid fa-circle-info"></i><div>Send a push notification to every registered user or one selected user. A matching Inbox message is also saved in their dashboard. Devices must have enabled browser notifications. If Server Status says NOT INSTALLED, redeploy after installing the updated requirements.txt.</div></div>
+            <div class="field"><label>Notification Title</label><input id="push-title" type="text" maxlength="60" value="MATRIX GLORY" placeholder="Notification title"></div>
+            <div class="field"><label>Message</label><textarea id="push-message" maxlength="240" placeholder="Write your announcement…" style="min-height:90px"></textarea></div>
+            <div class="eng-grid">
+                <div class="field"><label>Send To</label><select id="push-target" onchange="togglePushTargetUser()"><option value="all">All Users</option><option value="single">Specific User</option></select></div>
+                <div class="field" id="push-user-wrap" style="display:none"><label>Select User</label><select id="push-username"><option value="">No subscribed users</option></select></div>
+            </div>
+            <div class="field"><label>Open URL (same website path)</label><input id="push-url" type="text" maxlength="300" value="/dashboard" placeholder="/dashboard"></div>
+            <button class="btn btn-gold" id="push-send-btn" type="button" style="width:100%;justify-content:center" onclick="sendAdminPushNotification()"><i class="fa-solid fa-paper-plane"></i> Send Push Notification</button>
+            <div id="push-send-result" class="msg" aria-live="polite"></div>
+        </div>
+        <div class="card-head"><div class="card-ic"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="card-title">Recent Push History</div></div>
+        <div class="scroll" id="push-history-box" style="max-height:360px"><div class="empty"><i class="fa-solid fa-bell"></i>Loading notification history…</div></div>
+    </div>
+
     <div class="card section-card" id="coupons">
         <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
             <div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">All Coupons</div></div>
@@ -597,11 +630,12 @@ function showAdminContent(){
         loadSupportTickets();
         loadPayments();
         loadSquads();
+        loadAdminPushCenter();
     }, 2500);
 }
 
 async function refreshAll(){
-    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory(); loadSiteSettings(); loadPayments(); loadSupportTickets();
+    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory(); loadSiteSettings(); loadPayments(); loadSupportTickets(); loadAdminPushCenter();
 }
 
 async function checkSession(){
@@ -778,6 +812,71 @@ function renderAdminTicket(ticket){
     let detail=ticket.category==="payment"?`Binance Pay order: ${esc(ticket.order_id||"—")}`:(ticket.category==="squad"?`Squad: ${esc(ticket.squad_id||"—")} · Reported status: ${esc(ticket.squad_status||"—")}`:"General support request");
     const actions=status==="resolved"?`<button class="adm-sm" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','open')">Reopen</button>`:`<button class="adm-sm" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','in_review')">In review</button><button class="adm-sm gold" type="button" onclick="updateAdminTicket('${esc(ticket.id)}','resolved')"><i class="fa-solid fa-check"></i> Resolve</button>`;
     return `<div class="admin-record"><div class="admin-record-head"><div><div class="admin-record-title">@${esc(ticket.username)} · ${esc(ticket.subject)}</div><div class="admin-record-meta">${esc(date)}<br>${detail}<br>Ticket: ${esc(ticket.id)}</div></div><span class="admin-tag ${esc(status)}">${esc(status.replace("_"," "))}</span></div><div class="admin-record-note">${esc(ticket.description||"")}</div><textarea class="admin-reply" id="ticket-reply-${esc(ticket.id)}" maxlength="2000" placeholder="Optional reply to the user">${esc(ticket.admin_reply||"")}</textarea><div class="admin-record-actions">${actions}<button class="adm-sm" type="button" onclick="saveAdminTicketReply('${esc(ticket.id)}')"><i class="fa-solid fa-message"></i> Save reply</button><button class="adm-sm danger" type="button" onclick="deleteAdminTicket('${esc(ticket.id)}')"><i class="fa-solid fa-trash"></i> Delete</button></div></div>`;
+}
+
+let _pushCenterBusy = false;
+function togglePushTargetUser(){
+    const single = document.getElementById("push-target").value === "single";
+    document.getElementById("push-user-wrap").style.display = single ? "block" : "none";
+}
+async function loadAdminPushCenter(){
+    if(_pushCenterBusy) return;
+    _pushCenterBusy = true;
+    try{
+        const r = await fetch("/api/admin/push/status", {cache:"no-store"});
+        const d = await r.json();
+        if(!d.ok) return;
+        document.getElementById("push-subscribed-users").innerText = Number(d.subscribed_users||0).toLocaleString();
+        document.getElementById("push-device-count").innerText = Number(d.devices||0).toLocaleString();
+        const server = document.getElementById("push-server-status");
+        server.innerText = d.available ? "READY" : "NOT INSTALLED";
+        server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
+        const select = document.getElementById("push-username");
+        const previous = select.value;
+        select.replaceChildren();
+        if((d.users||[]).length){
+            (d.users||[]).forEach(u=>{
+                const option=document.createElement("option");
+                option.value=String(u.username||"");
+                option.textContent=`@${u.username} · ${Number(u.devices||0)} device(s)`;
+                select.appendChild(option);
+            });
+        }else{
+            const option=document.createElement("option");option.value="";option.textContent="No subscribed users";select.appendChild(option);
+        }
+        if(previous && (d.users||[]).some(u=>u.username===previous)) select.value=previous;
+        const box = document.getElementById("push-history-box");
+        const rows = d.history || [];
+        if(!rows.length){box.innerHTML='<div class="empty"><i class="fa-solid fa-bell"></i>No push notification history yet</div>';return;}
+        box.innerHTML = rows.map(item=>{
+            const date = item.created ? new Date(item.created*1000).toLocaleString() : "—";
+            return `<div class="push-history-item"><div class="push-history-top"><div><div class="push-history-title">${esc(item.title||"MATRIX GLORY")}</div><div class="push-history-meta">${esc(item.target||"All users")} · ${esc(date)}</div></div><span class="push-history-result">${Number(item.sent||0)} sent</span></div><div class="push-history-body">${esc(item.message||"")}</div><div class="push-history-meta">Inbox saved: ${Number(item.recipients||0)} · Devices: ${Number(item.devices||0)} · Failed: ${Number(item.failed||0)}</div></div>`;
+        }).join("");
+    }catch(e){}finally{_pushCenterBusy=false;}
+}
+async function sendAdminPushNotification(){
+    const title = document.getElementById("push-title").value.trim();
+    const message = document.getElementById("push-message").value.trim();
+    const target = document.getElementById("push-target").value;
+    const username = document.getElementById("push-username").value;
+    const url = document.getElementById("push-url").value.trim() || "/dashboard";
+    const button = document.getElementById("push-send-btn");
+    const result = document.getElementById("push-send-result");
+    result.className="msg";
+    if(!title || !message){result.className="msg err";result.innerText="Enter a title and message.";return;}
+    if(target === "single" && !username){result.className="msg err";result.innerText="Select a subscribed user.";return;}
+    button.disabled=true;button.innerHTML='<i class="fa-solid fa-circle-notch fa-spin"></i> Sending…';
+    try{
+        const r=await fetch("/api/admin/push/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title,message,target,username,url})});
+        const d=await r.json();
+        if(!d.ok){result.className="msg err";result.innerText=d.error||"Could not send push notification";toast(result.innerText,"error");return;}
+        result.className="msg ok";
+        result.innerText=`Saved to ${d.inbox_saved} inbox(es). Push delivered: ${d.sent}/${d.devices} device(s). Failed: ${d.failed}.`;
+        document.getElementById("push-message").value="";
+        toast("Notification sent", "success");
+        loadAdminPushCenter();
+    }catch(e){result.className="msg err";result.innerText="Network error. Please try again.";}
+    finally{button.disabled=false;button.innerHTML='<i class="fa-solid fa-paper-plane"></i> Send Push Notification';}
 }
 
 async function loadSupportTickets(){
