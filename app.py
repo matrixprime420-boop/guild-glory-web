@@ -544,6 +544,7 @@ def load_site_settings() -> dict:
         "enabled_regions": enabled,
         "whatsapp_url": str(data.get("whatsapp_url", "") or "").strip()[:300],
         "telegram_url": str(data.get("telegram_url", "") or "").strip()[:300],
+        "guest_prefix": _normalize_guest_prefix(data.get("guest_prefix", "MTX")),
     }
 
 
@@ -565,6 +566,7 @@ def save_site_settings(data: dict) -> None:
                             if str(code).upper() in REGION_OPTIONS],
         "whatsapp_url": _normalize_contact_url(data.get("whatsapp_url"), ("wa.me", "whatsapp.com", "api.whatsapp.com")),
         "telegram_url": _normalize_contact_url(data.get("telegram_url"), ("t.me", "telegram.me")),
+        "guest_prefix": _normalize_guest_prefix(data.get("guest_prefix", "MTX")),
         "updated_at": time.time(),
     }
     _save_json_file(SITE_SETTINGS_FILE, normalized)
@@ -651,8 +653,144 @@ def save_notices(notices: list):
         json.dump(notices, f, indent=2)
 
 
+USER_PASSWORD_ITERATIONS = 310000
+USER_SESSION_MAX_AGE = 7 * 24 * 60 * 60
+_AUTH_RATE_LIMITS: Dict[str, dict] = {}
+_AUTH_RATE_LIMIT_MAX_KEYS = 12000
+
+
 def _hash_password(pw: str) -> str:
-    return hashlib.sha256(pw.encode()).hexdigest()
+    """Store customer passwords as salted PBKDF2-SHA256 hashes."""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", str(pw).encode("utf-8"), salt, USER_PASSWORD_ITERATIONS)
+    return "pbkdf2_sha256${}${}${}".format(
+        USER_PASSWORD_ITERATIONS,
+        base64.urlsafe_b64encode(salt).decode("ascii").rstrip("="),
+        base64.urlsafe_b64encode(digest).decode("ascii").rstrip("="),
+    )
+
+
+def _verify_user_password(password: str, stored: str) -> Tuple[bool, bool]:
+    """Return (valid, needs_upgrade); accepts legacy SHA-256 only for migration."""
+    stored = str(stored or "")
+    try:
+        if stored.startswith("pbkdf2_sha256$"):
+            parts = stored.split("$")
+            if len(parts) != 4:
+                return False, False
+            rounds = max(200000, min(1000000, int(parts[1])))
+            pad_salt = parts[2] + "=" * ((4 - len(parts[2]) % 4) % 4)
+            pad_hash = parts[3] + "=" * ((4 - len(parts[3]) % 4) % 4)
+            salt = base64.urlsafe_b64decode(pad_salt.encode("ascii"))
+            expected = base64.urlsafe_b64decode(pad_hash.encode("ascii"))
+            candidate = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, rounds)
+            return hmac.compare_digest(candidate, expected), rounds < USER_PASSWORD_ITERATIONS
+        # Legacy SHA-256 records are accepted once, then re-hashed on successful login.
+        legacy = hashlib.sha256(str(password).encode("utf-8")).hexdigest()
+        if re.fullmatch(r"[0-9a-fA-F]{64}", stored):
+            return hmac.compare_digest(legacy, stored.lower()), True
+    except Exception:
+        return False, False
+    return False, False
+
+
+def _request_is_secure(request) -> bool:
+    if bool(getattr(request, "secure", False)):
+        return True
+    if TRUST_PROXY_HEADERS:
+        proto = str(request.headers.get("X-Forwarded-Proto", "")).split(",")[0].strip().lower()
+        if proto == "https":
+            return True
+        try:
+            visitor = json.loads(request.headers.get("CF-Visitor", "{}"))
+            if str(visitor.get("scheme", "")).lower() == "https":
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _set_user_session_cookie(response, request, token: str) -> None:
+    response.set_cookie(
+        "session", token, max_age=USER_SESSION_MAX_AGE, httponly=True,
+        secure=_request_is_secure(request), samesite="Strict", path="/",
+    )
+
+
+def _rate_limit_hit(key: str, limit: int, window_seconds: int) -> int:
+    """In-process fixed-window limiter. Returns retry seconds, or zero when allowed."""
+    now = time.time()
+    if len(_AUTH_RATE_LIMITS) > _AUTH_RATE_LIMIT_MAX_KEYS:
+        for old_key, row in list(_AUTH_RATE_LIMITS.items()):
+            if now >= float(row.get("reset_at", 0)):
+                _AUTH_RATE_LIMITS.pop(old_key, None)
+        if len(_AUTH_RATE_LIMITS) > _AUTH_RATE_LIMIT_MAX_KEYS:
+            for old_key in list(_AUTH_RATE_LIMITS)[:len(_AUTH_RATE_LIMITS)//4]:
+                _AUTH_RATE_LIMITS.pop(old_key, None)
+    row = _AUTH_RATE_LIMITS.get(key)
+    if not row or now >= float(row.get("reset_at", 0)):
+        _AUTH_RATE_LIMITS[key] = {"count": 1, "reset_at": now + window_seconds}
+        return 0
+    if int(row.get("count", 0)) >= limit:
+        return max(1, int(float(row["reset_at"]) - now))
+    row["count"] = int(row.get("count", 0)) + 1
+    return 0
+
+
+def _normalize_guest_prefix(value: Any) -> str:
+    prefix = re.sub(r"[^A-Z0-9]", "", str(value or "MTX").upper())[:10]
+    return prefix if len(prefix) >= 2 else "MTX"
+
+
+def _current_guest_prefix() -> str:
+    return _normalize_guest_prefix(load_site_settings().get("guest_prefix", "MTX"))
+
+
+def _teams_owned_by_user(teams: list, username: str) -> list:
+    """Filter team records to the signed-in customer; supports unambiguous legacy records."""
+    username = str(username or "").lower()
+    users = load_users()
+    legacy_owners: Dict[str, set] = {}
+    for name, user in users.items():
+        for guild in user.get("guilds", []) if isinstance(user, dict) else []:
+            cid = str(guild.get("clan_id") or guild.get("guild_id") or "").strip()
+            if cid:
+                legacy_owners.setdefault(cid, set()).add(str(name).lower())
+    owned = []
+    for team in teams:
+        owner = str(team.get("owner_username") or "").lower()
+        cid = str(team.get("clan_id") or "").strip()
+        if owner:
+            if owner == username:
+                owned.append(team)
+        elif username in legacy_owners.get(cid, set()) and len(legacy_owners.get(cid, set())) == 1:
+            owned.append(team)
+    return owned
+
+
+def _user_owns_clan(username: str, clan_id: str) -> bool:
+    username = str(username or "").lower()
+    target = str(clan_id or "").strip()
+    if not username or not target:
+        return False
+    user = load_users().get(username, {})
+    return any(str(g.get("clan_id") or g.get("guild_id") or "").strip() == target for g in user.get("guilds", []))
+
+
+def _user_owns_account(username: str, uid: str) -> bool:
+    target = str(uid or "").strip()
+    if not target:
+        return False
+    for team in _teams_owned_by_user(load_all_team_files(), username):
+        for account in team.get("accounts", []):
+            if target in {str(account.get("uid") or ""), str(account.get("account_id") or "")}:
+                return True
+    return False
+
+
+def _session_agent_hash(request) -> str:
+    agent = str(request.headers.get("User-Agent", ""))[:512]
+    return hashlib.sha256(agent.encode("utf-8", errors="replace")).hexdigest()
 
 
 def _make_session_token() -> str:
@@ -664,8 +802,15 @@ def _current_user(request):
     if not token or token not in _sessions:
         return None
     session = _sessions[token]
+    current_agent = _session_agent_hash(request)
+    bound_agent = str(session.get("agent_hash") or "")
+    if bound_agent and not hmac.compare_digest(bound_agent, current_agent):
+        _sessions.pop(token, None)
+        return None
+    if not bound_agent:
+        session["agent_hash"] = current_agent
     created = float(session.get("created") or time.time())
-    max_age = ADMIN_SESSION_MAX_AGE if session.get("is_admin") else (7 * 86400)
+    max_age = ADMIN_SESSION_MAX_AGE if session.get("is_admin") else USER_SESSION_MAX_AGE
     if time.time() - created > max_age:
         _sessions.pop(token, None)
         return None
@@ -840,10 +985,8 @@ def _clear_admin_login_failures(ip: str) -> None:
 
 
 def _set_admin_session_cookie(response, request, token: str) -> None:
-    forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
-    secure = bool(request.secure or (TRUST_PROXY_HEADERS and forwarded_proto == "https"))
     response.set_cookie("session", token, max_age=ADMIN_SESSION_MAX_AGE, httponly=True,
-                        secure=secure, samesite="Strict", path="/")
+                        secure=_request_is_secure(request), samesite="Strict", path="/")
 
 
 # ==================== TEAMS STORAGE ====================
@@ -870,7 +1013,7 @@ def _invalidate_teams_memo():
     _teams_memo_time = 0.0
 
 
-def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None) -> str:
+def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None, owner_username: Optional[str] = None) -> str:
     gid = str(group_id).strip() if group_id else _next_unique_group_id(str(clan_id))
     path = os.path.join(TEAMS_DIR, f"group_{gid}.json")
     data = {
@@ -878,6 +1021,7 @@ def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional
         "region": str(region).upper(),
         "group_id": gid,
         "created_at": time.time(),
+        "owner_username": str(owner_username or "").strip().lower(),
         "accounts": accounts,
     }
     with open(path, "w", encoding="utf-8") as f:
@@ -2514,6 +2658,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         "total": count,
         "region": region,
         "clan_id": str(clan_id),
+        "owner_username": str(owner_username or "").strip().lower(),
         "started_at": time.time(),
         "stage_text": f"Connecting to {region} guest service...",
     }
@@ -2540,13 +2685,15 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         bot_state.create_meta["stage_text"] = f"Generating accounts · 0 of {count}"
         loop = asyncio.get_running_loop()
 
+        # Read the admin-selected guest display prefix at the start of each new batch.
+        active_guest_prefix = _current_guest_prefix()
         # Generate accounts via AccountGenerator in executor (Active mode: Level 2, 48 EXP)
         accounts = await loop.run_in_executor(
             None,
             lambda: AccountGenerator.generate_batch(
                 count=count,
                 region=region,
-                prefix="MTX",
+                prefix=active_guest_prefix,
                 active_mode=True,
                 callback=_prog
             )
@@ -2578,7 +2725,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             }
             for a in accounts
         ]
-        gid = save_team_file(clan_id, region, team_accounts)
+        gid = save_team_file(clan_id, region, team_accounts, owner_username=owner_username)
         _prog(f"[TEAM SAVED] Created Group {gid} ({len(accounts)} bots)")
 
         # Pre-seed session cache with active tokens and real session keys (only when JWT exists)
@@ -2674,6 +2821,8 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
 # ==================== WEB HANDLERS & ROUTING ====================
 async def serve_index(request):
     session = _current_user(request)
+    if not (session and session.get("is_admin")):
+        raise aiohttp.web.HTTPFound("/admin-panel")
     if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
         return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"))
@@ -2681,6 +2830,8 @@ async def serve_index(request):
 
 async def serve_dashboard(request):
     session = _current_user(request)
+    if not session:
+        raise aiohttp.web.HTTPFound("/login")
     if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
         return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"))
@@ -2697,7 +2848,7 @@ async def serve_admin(request):
     path = os.path.join(TEMPLATES_DIR, "admin.html")
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
-            return aiohttp.web.Response(text=f.read(), content_type="text/html")
+            return aiohttp.web.Response(text=f.read(), content_type="text/html", headers={"Cache-Control": "no-store, no-cache, must-revalidate, private"})
     return aiohttp.web.Response(text="<h1>JXE GLORY ADMIN</h1><p>admin.html not found</p>", content_type="text/html")
 
 
@@ -2736,17 +2887,42 @@ def _resolve_weekly_baseline(ch: dict, cur_t: int, cur_w: int) -> int:
 
 
 async def api_stats(request):
-    accs = list(bot_state.accounts.values())
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not authenticated"}, status=401)
+    teams_raw = load_all_team_files()
+    is_admin = bool(session.get("is_admin"))
+    if not is_admin:
+        teams_raw = _teams_owned_by_user(teams_raw, session.get("username", ""))
+    owned_ids = set()
+    for team in teams_raw:
+        for account in team.get("accounts", []):
+            owned_ids.add(str(account.get("uid") or ""))
+            owned_ids.add(str(account.get("account_id") or ""))
+    accs = list(bot_state.accounts.values()) if is_admin else [
+        a for a in bot_state.accounts.values()
+        if str(a.get("uid") or "") in owned_ids or str(a.get("auth_uid") or "") in owned_ids
+        or str(a.get("account_id") or "") in owned_ids
+    ]
     online = sum(
         1 for a in accs
         if not a.get("is_paused")
         and any(k in str(a.get("status", "")).upper() for k in ("ONLINE", "IN_MATCH", "SEARCHING", "IN_TEAM", "JOINING", "CONNECTING"))
     )
     active_matches = sum(int(a.get("active_matches", 0) or 0) for a in accs)
-    uptime = max(1, int(time.time() - bot_state.start_time))
+    if is_admin:
+        uptime = max(1, int(time.time() - bot_state.start_time))
+        stat_total_matches = int(bot_state.total_matches)
+        stat_matches_started = int(bot_state.matches_started)
+        stat_total_exp = int(bot_state.total_exp_gained)
+    else:
+        user_started = min([float(t.get("created_at") or time.time()) for t in teams_raw] or [time.time()])
+        uptime = max(1, int(time.time() - user_started))
+        stat_total_matches = sum(int(a.get("matches_played", a.get("matches", 0)) or 0) for a in accs)
+        stat_matches_started = stat_total_matches
+        stat_total_exp = sum(int(a.get("gained_exp", 0) or 0) for a in accs)
     uptime_h = max(0.016, uptime / 3600.0)
     clan_hist = _load_clan_history()
-    teams_raw = load_all_team_files()
     clan_summaries = {}
     for cid in {str(t.get("clan_id") or "") for t in teams_raw if t.get("clan_id")}:
         ch = clan_hist.get(cid, {})
@@ -2793,6 +2969,9 @@ async def api_stats(request):
     enriched_accs = []
     for a in accs:
         ac = dict(a)
+        if not is_admin:
+            for secret_key in ("password", "auth_password", "token", "access_token", "jwt_token", "aes_ak", "iv_i", "functional_addrs", "informational_addrs", "server_url"):
+                ac.pop(secret_key, None)
         cid_a = str(ac.get("clan_id") or "")
         uid_a = str(ac.get("uid") or "")
         auid_a = str(ac.get("auth_uid") or "")
@@ -2809,24 +2988,24 @@ async def api_stats(request):
 
     data = {
         "accounts": enriched_accs,
-        "logs": bot_state.logs[-150:],
+        "logs": bot_state.logs[-150:] if is_admin else [],
         "total_accounts": len(enriched_accs),
         "total_online": online,
-        "total_matches": bot_state.total_matches,
-        "total_matches_started": bot_state.matches_started,
+        "total_matches": stat_total_matches,
+        "total_matches_started": stat_matches_started,
         "total_active_matches": active_matches,
-        "total_gained_exp": bot_state.total_exp_gained,
+        "total_gained_exp": stat_total_exp,
         "total_glory": real_weekly_glory if real_weekly_glory > 0 else real_bots_glory,
         "real_weekly_glory": real_weekly_glory,
         "real_weekly_gained": real_weekly_gained,
         "real_bots_glory": real_bots_glory,
         "uptime": uptime,
-        "exp_per_hour": int(bot_state.total_exp_gained / uptime_h),
-        "matches_per_hour": int(bot_state.matches_started / uptime_h),
-        "creating": bot_state.creating,
-        "create_meta": bot_state.create_meta,
-        "create_progress": bot_state.create_progress[-30:],
-        "team_size": sum(len(ts["peers"]) for ts in _team_states.values()),
+        "exp_per_hour": int(stat_total_exp / uptime_h),
+        "matches_per_hour": int(stat_matches_started / uptime_h),
+        "creating": bot_state.creating if (is_admin or str(bot_state.create_meta.get("owner_username") or "") == str(session.get("username") or "")) else False,
+        "create_meta": bot_state.create_meta if (is_admin or str(bot_state.create_meta.get("owner_username") or "") == str(session.get("username") or "")) else {"active": False, "done": 0, "total": 0},
+        "create_progress": bot_state.create_progress[-30:] if (is_admin or str(bot_state.create_meta.get("owner_username") or "") == str(session.get("username") or "")) else [],
+        "team_size": sum(len(ts["peers"]) for ts in _team_states.values()) if is_admin else sum(len(t.get("accounts", [])) for t in teams_raw),
         "max_concurrent_matches": br_engine.MAX_CONCURRENT_MATCHES,
         "clans": clan_summaries,
     }
@@ -2849,10 +3028,14 @@ async def api_state(request):
 
 
 async def api_progress(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not authenticated"}, status=401)
+    owns_job = bool(session.get("is_admin")) or str(bot_state.create_meta.get("owner_username") or "") == str(session.get("username") or "")
     return aiohttp.web.json_response({
-        "creating": bot_state.creating,
-        "create_meta": bot_state.create_meta,
-        "create_progress": bot_state.create_progress[-50:],
+        "creating": bot_state.creating if owns_job else False,
+        "create_meta": bot_state.create_meta if owns_job else {"active": False, "done": 0, "total": 0},
+        "create_progress": bot_state.create_progress[-50:] if owns_job else [],
     })
 
 
@@ -2870,7 +3053,7 @@ async def api_create_team(request):
         if bot_state.creating:
             return aiohttp.web.json_response({"ok": False, "error": "Creation already in progress"})
         count = max(1, min(4, count))
-        asyncio.create_task(create_four_accounts(region, clan_id, count, "MTX"))
+        asyncio.create_task(create_four_accounts(region, clan_id, count, _current_guest_prefix(), owner_username="__admin__"))
         return aiohttp.web.json_response({"ok": True, "msg": f"Creating {count} JXE bots for {region}..."})
     except Exception as e:
         return aiohttp.web.json_response({"ok": False, "error": str(e)})
@@ -2926,6 +3109,9 @@ async def api_account_pause(request):
     try:
         body = await request.json()
         uid = str(body.get("uid", "")).strip()
+        session = _current_user(request)
+        if not session or (not session.get("is_admin") and not _user_owns_account(session.get("username", ""), uid)):
+            return aiohttp.web.json_response({"ok": False, "error": "Access denied"}, status=403)
         new_state = bot_state.toggle_pause(uid)
         return aiohttp.web.json_response({"status": "ok", "is_paused": new_state})
     except Exception as e:
@@ -2948,6 +3134,9 @@ async def api_account_restart(request):
     try:
         body = await request.json()
         uid = str(body.get("uid", "")).strip()
+        session = _current_user(request)
+        if not session or (not session.get("is_admin") and not _user_owns_account(session.get("username", ""), uid)):
+            return aiohttp.web.json_response({"ok": False, "error": "Access denied"}, status=403)
         if not uid:
             return aiohttp.web.json_response({"ok": False, "error": "UID required"})
         resolved_key = bot_state._resolve_uid(uid)
@@ -3120,6 +3309,7 @@ def _valid_push_subscription(subscription: Any) -> bool:
         "updates.push.services.mozilla.com",
         "push.apple.com",
         "notify.windows.com",
+        "notifications.windows.com",
         "wns.windows.com",
     )
     allowed_host = any(host == domain or host.endswith("." + domain) for domain in allowed_hosts)
@@ -3278,11 +3468,19 @@ async def api_admin_push_status(request):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
     users = load_users()
     subscriptions = _load_push_subscriptions()
-    targets = [
-        {"username": username, "devices": len(items) if isinstance(items, list) else 0}
-        for username, items in subscriptions.items()
-        if username in users and not users.get(username, {}).get("is_admin") and isinstance(items, list) and items
-    ]
+    targets = []
+    for username, items in subscriptions.items():
+        if username not in users or users.get(username, {}).get("is_admin") or not isinstance(items, list) or not items:
+            continue
+        safe_devices = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            safe_devices.append({
+                "created": float(item.get("created") or 0),
+                "user_agent": str(item.get("user_agent") or "")[:220],
+            })
+        targets.append({"username": username, "devices": len(safe_devices), "devices_info": safe_devices})
     targets.sort(key=lambda x: x["username"])
     history = sorted(_load_push_history(), key=lambda x: x.get("created", 0), reverse=True)[:30]
     return aiohttp.web.json_response({
@@ -3472,11 +3670,18 @@ async def api_admin_push_send(request):
 
 # User Auth APIs
 async def api_register(request):
-    body = await request.json()
+    ip = _get_client_ip(request)
+    retry = _rate_limit_hit("register:" + ip, 6, 3600)
+    if retry:
+        return aiohttp.web.json_response({"ok": False, "error": "Too many registration attempts. Try again later."}, status=429, headers={"Retry-After": str(retry)})
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid request body"}, status=400)
     u = str(body.get("username", "")).strip().lower()
-    p = str(body.get("password", "")).strip()
-    if not u or len(p) < 4 or u in {"admin", "__admin__"}:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid username or password"})
+    p = str(body.get("password", ""))
+    if not re.fullmatch(r"[a-z0-9_.-]{3,32}", u) or len(p) < 10 or len(p) > 256 or u in {"admin", "__admin__"}:
+        return aiohttp.web.json_response({"ok": False, "error": "Use a 3-32 character username and password with at least 10 characters."}, status=400)
     users = load_users()
     if u in users:
         return aiohttp.web.json_response({"ok": False, "error": "Username already exists"})
@@ -3492,13 +3697,28 @@ async def api_register(request):
 
 
 async def api_login(request):
-    body = await request.json()
+    ip = _get_client_ip(request)
+    retry = _rate_limit_hit("login:" + ip, 10, 900)
+    if retry:
+        return aiohttp.web.json_response({"ok": False, "error": "Too many login attempts. Try again later."}, status=429, headers={"Retry-After": str(retry)})
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid request body"}, status=400)
     u = str(body.get("username", "")).strip().lower()
-    p = str(body.get("password", "")).strip()
+    p = str(body.get("password", ""))
+    user_retry = _rate_limit_hit("login-user:" + hashlib.sha256(u.encode("utf-8")).hexdigest(), 8, 900)
+    if user_retry:
+        return aiohttp.web.json_response({"ok": False, "error": "Too many login attempts. Try again later."}, status=429, headers={"Retry-After": str(user_retry)})
     users = load_users()
     user_rec = users.get(u)
-    if not user_rec or user_rec.get("password") != _hash_password(p):
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
+    valid_password, needs_upgrade = _verify_user_password(p, user_rec.get("password", "") if user_rec else "")
+    if not user_rec or not valid_password:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"}, status=401)
+    if needs_upgrade:
+        user_rec["password"] = _hash_password(p)
+        users[u] = user_rec
+        save_users(users)
     # Legacy admin rows must not bypass the owner Gmail allow-list through
     # the public customer login endpoint.
     if user_rec.get("is_admin"):
@@ -3511,9 +3731,9 @@ async def api_login(request):
         user_rec.pop("ban", None)
         save_users(users)
     tok = _make_session_token()
-    _sessions[tok] = {"username": u, "is_admin": user_rec.get("is_admin", False)}
-    resp = aiohttp.web.json_response({"ok": True, "is_admin": user_rec.get("is_admin", False)})
-    resp.set_cookie("session", tok, max_age=86400 * 7, httponly=True)
+    _sessions[tok] = {"username": u, "is_admin": False, "created": time.time(), "auth_level": "customer_password", "agent_hash": _session_agent_hash(request)}
+    resp = aiohttp.web.json_response({"ok": True, "is_admin": False})
+    _set_user_session_cookie(resp, request, tok)
     return resp
 
 
@@ -3522,7 +3742,7 @@ async def api_logout(request):
     if tok and tok in _sessions:
         del _sessions[tok]
     resp = aiohttp.web.json_response({"ok": True})
-    resp.del_cookie("session")
+    resp.del_cookie("session", path="/")
     return resp
 
 
@@ -3578,9 +3798,9 @@ async def api_user_create_coupon(request):
     if not user or int(user.get("credits", 0)) < credits:
         return aiohttp.web.json_response({"ok": False, "error": "Not enough credits"})
     coupons = load_coupons()
-    code = "JXE-" + secrets.token_hex(4).upper()
+    code = "MTX-" + secrets.token_hex(4).upper()
     while code in coupons:
-        code = "JXE-" + secrets.token_hex(4).upper()
+        code = "MTX-" + secrets.token_hex(4).upper()
     user["credits"] = int(user.get("credits", 0)) - credits
     coupons[code] = {
         "credits": credits,
@@ -3770,12 +3990,17 @@ async def api_start_guild(request):
         "at": time.time()
     })
     save_users(users)
-    asyncio.create_task(create_four_accounts(region, guild_id, count, "MTX", owner_username=s["username"]))
+    asyncio.create_task(create_four_accounts(region, guild_id, count, _current_guest_prefix(), owner_username=s["username"]))
     return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"]})
 
 
 async def api_teams(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not authenticated"}, status=401)
     teams = load_all_team_files()
+    if not session.get("is_admin"):
+        teams = _teams_owned_by_user(teams, session.get("username", ""))
     hist = _load_clan_history()
     now = time.time()
     first_sync_clans = set()
@@ -3806,6 +4031,11 @@ async def api_teams(request):
     enriched = []
     for t in teams:
         t_copy = dict(t)
+        if not session.get("is_admin"):
+            t_copy["accounts"] = [
+                {k: a.get(k) for k in ("uid", "account_id", "nickname", "level", "exp") if k in a}
+                for a in t.get("accounts", [])
+            ]
         cid = str(t.get("clan_id") or "")
         reg = str(t.get("region") or "BD").upper()
         cached_c = _clan_info_cache.get(cid)
@@ -3938,6 +4168,7 @@ async def api_team_delete(request):
     if not group_id and not clan_id:
         return aiohttp.web.json_response({"ok": False, "error": "group_id or clan_id required"})
     paths = []
+    session = _current_user(request)
     if os.path.exists(TEAMS_DIR):
         for fname in os.listdir(TEAMS_DIR):
             if fname.startswith("group_") and fname.endswith(".json"):
@@ -3947,6 +4178,14 @@ async def api_team_delete(request):
                         d = json.load(f)
                     tgid = str(d.get("group_id") or d.get("clan_id") or "")
                     tcid = str(d.get("clan_id") or "")
+                    if session and not session.get("is_admin"):
+                        owner = str(d.get("owner_username") or "").lower()
+                        if owner:
+                            allowed = owner == str(session.get("username") or "").lower()
+                        else:
+                            allowed = _user_owns_clan(session.get("username", ""), tcid) and len([x for x in load_users().items() if any(str(g.get("clan_id") or g.get("guild_id") or "") == tcid for g in x[1].get("guilds", []))]) == 1
+                        if not allowed:
+                            continue
                     if group_id:
                         if tgid == group_id or fname == f"group_{group_id}.json":
                             paths.append(fp)
@@ -4034,7 +4273,10 @@ async def api_team_action(request):
         if action not in ("pause", "resume", "toggle_pause", "restart"):
             return aiohttp.web.json_response({"ok": False, "error": "Invalid action"})
         target_teams = []
-        for t in load_all_team_files():
+        all_available_teams = load_all_team_files()
+        if not (_current_user(request) or {}).get("is_admin"):
+            all_available_teams = _teams_owned_by_user(all_available_teams, (_current_user(request) or {}).get("username", ""))
+        for t in all_available_teams:
             tgid = str(t.get("group_id") or t.get("clan_id") or "")
             tcid = str(t.get("clan_id") or "")
             if group_id and tgid == group_id:
@@ -4078,16 +4320,25 @@ async def api_change_password(request):
     new_pw = str(body.get("new_password", "")).strip()
     if not old_pw or not new_pw:
         return aiohttp.web.json_response({"ok": False, "error": "Password required"})
-    if len(new_pw) < 4:
-        return aiohttp.web.json_response({"ok": False, "error": "New password too short (min 4)"})
+    if len(new_pw) < 10 or len(new_pw) > 256:
+        return aiohttp.web.json_response({"ok": False, "error": "New password must be 10-256 characters."}, status=400)
     users = load_users()
     u = users.get(s["username"])
-    if not u or u.get("password") != _hash_password(old_pw):
-        return aiohttp.web.json_response({"ok": False, "error": "Incorrect current password"})
+    valid_old, _ = _verify_user_password(old_pw, u.get("password", "") if u else "")
+    if not u or not valid_old:
+        return aiohttp.web.json_response({"ok": False, "error": "Incorrect current password"}, status=403)
     u["password"] = _hash_password(new_pw)
     users[s["username"]] = u
     save_users(users)
-    return aiohttp.web.json_response({"ok": True})
+    # Revoke every customer session and issue a fresh one to this browser.
+    for old_token, old_session in list(_sessions.items()):
+        if str(old_session.get("username") or "").lower() == str(s["username"]).lower():
+            _sessions.pop(old_token, None)
+    new_token = _make_session_token()
+    _sessions[new_token] = {"username": s["username"], "is_admin": False, "created": time.time(), "auth_level": "customer_password", "agent_hash": _session_agent_hash(request)}
+    response = aiohttp.web.json_response({"ok": True})
+    _set_user_session_cookie(response, request, new_token)
+    return response
 
 
 async def api_squad_info(request):
@@ -4100,7 +4351,10 @@ async def api_squad_info(request):
         return aiohttp.web.json_response({"ok": False, "error": "clan_id or group_id is required"})
     bots = []
     token_cache = _load_token_cache()
-    for t in load_all_team_files():
+    candidate_teams = load_all_team_files()
+    if not s.get("is_admin"):
+        candidate_teams = _teams_owned_by_user(candidate_teams, s.get("username", ""))
+    for t in candidate_teams:
         tgid = str(t.get("group_id") or t.get("clan_id") or "")
         tcid = str(t.get("clan_id") or "")
         if group_id:
@@ -4134,7 +4388,7 @@ async def api_history(request):
     u = users.get(s["username"], {})
     guilds = list(u.get("guilds", []))
     guilds.sort(key=lambda g: g.get("at", 0), reverse=True)
-    all_teams = load_all_team_files()
+    all_teams = _teams_owned_by_user(load_all_team_files(), s["username"])
     for g in guilds:
         gid = str(g.get("clan_id") or g.get("guild_id", ""))
         g["current_bots"] = sum(len(t["accounts"]) for t in all_teams if str(t["clan_id"]) == gid)
@@ -4495,7 +4749,12 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
 
 
 async def api_clan_info(request):
+    session = _current_user(request)
     clan_id = str(request.rel_url.query.get("clan_id", "")).strip()
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not authenticated"}, status=401)
+    if not session.get("is_admin") and not _user_owns_clan(session.get("username", ""), clan_id):
+        return aiohttp.web.json_response({"ok": False, "error": "Access denied"}, status=403)
     region = str(request.rel_url.query.get("region", "BD")).strip() or "BD"
     force = request.rel_url.query.get("refresh") in ("1", "true", "yes")
     data = await fetch_clan_info_live(clan_id, region=region, force=force)
@@ -4505,9 +4764,11 @@ async def api_clan_info(request):
 async def api_clan_reset_baseline(request):
     s = _current_user(request)
     if not s:
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
     body = await request.json()
     cid = str(body.get("clan_id") or "").strip()
+    if not s.get("is_admin") and not _user_owns_clan(s.get("username", ""), cid):
+        return aiohttp.web.json_response({"ok": False, "error": "Access denied"}, status=403)
     region = str(body.get("region") or "BD").strip() or "BD"
     if not cid or not cid.isdigit():
         return aiohttp.web.json_response({"ok": False, "error": "Invalid clan_id"})
@@ -4549,7 +4810,7 @@ async def api_admin_login(request):
         _consume_admin_totp_counter(otp_counter)
         _clear_admin_login_failures(ip)
         token = _make_session_token()
-        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp"}
+        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp", "agent_hash": _session_agent_hash(request)}
         resp = aiohttp.web.json_response({"ok": True})
         _set_admin_session_cookie(resp, request, token)
         return resp
@@ -4606,7 +4867,7 @@ async def api_admin_change_password(request):
             if data.get("is_admin"):
                 _sessions.pop(old_token, None)
         token = _make_session_token()
-        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp"}
+        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp", "agent_hash": _session_agent_hash(request)}
         resp = aiohttp.web.json_response({"ok": True, "message": "Admin password changed. The previous password is now invalid."})
         _set_admin_session_cookie(resp, request, token)
         return resp
@@ -4929,8 +5190,8 @@ async def api_admin_user_action(request):
         cr = max(0, int(body.get("credits", 0) or 0))
         if len(username) < 3 or not username.isalnum():
             return aiohttp.web.json_response({"ok": False, "error": "Username must be ≥3 alphanumeric chars"})
-        if len(pw) < 4:
-            return aiohttp.web.json_response({"ok": False, "error": "Password must be at least 4 characters"})
+        if len(pw) < 10 or len(pw) > 256:
+            return aiohttp.web.json_response({"ok": False, "error": "Password must be 10-256 characters"}, status=400)
         if username in users:
             return aiohttp.web.json_response({"ok": False, "error": "Username already exists"})
         users[username] = {"password": _hash_password(pw), "credits": cr, "created": time.time(), "guilds": [], "is_admin": False}
@@ -4945,8 +5206,8 @@ async def api_admin_user_action(request):
         return aiohttp.web.json_response({"ok": True, "new_balance": val})
     if action == "reset_password":
         pw = str(body.get("password") or "").strip()
-        if len(pw) < 4:
-            return aiohttp.web.json_response({"ok": False, "error": "Password must be at least 4 characters"})
+        if len(pw) < 10 or len(pw) > 256:
+            return aiohttp.web.json_response({"ok": False, "error": "Password must be 10-256 characters"}, status=400)
         users[username]["password"] = _hash_password(pw)
         save_users(users)
         return aiohttp.web.json_response({"ok": True})
@@ -5000,7 +5261,7 @@ async def api_admin_settings(request):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     if request.method == "POST":
         body = await request.json()
-        if any(k in body for k in ("payment_id", "enabled_regions", "whatsapp_url", "telegram_url")):
+        if any(k in body for k in ("payment_id", "enabled_regions", "whatsapp_url", "telegram_url", "guest_prefix")):
             site = load_site_settings()
             if "payment_id" in body:
                 site["payment_id"] = str(body.get("payment_id", "") or "").strip()[:100]
@@ -5011,6 +5272,11 @@ async def api_admin_settings(request):
                 site["whatsapp_url"] = _normalize_contact_url(body.get("whatsapp_url"), ("wa.me", "whatsapp.com", "api.whatsapp.com"))
             if "telegram_url" in body:
                 site["telegram_url"] = _normalize_contact_url(body.get("telegram_url"), ("t.me", "telegram.me"))
+            if "guest_prefix" in body:
+                raw_prefix = str(body.get("guest_prefix") or "").strip()
+                if not re.fullmatch(r"[A-Za-z0-9]{2,10}", raw_prefix):
+                    return aiohttp.web.json_response({"ok": False, "error": "Guest prefix must be 2-10 letters or numbers."}, status=400)
+                site["guest_prefix"] = _normalize_guest_prefix(raw_prefix)
             save_site_settings(site)
         if "max_concurrent_matches" in body:
             br_engine.MAX_CONCURRENT_MATCHES = max(0, int(body["max_concurrent_matches"]))
@@ -5036,6 +5302,7 @@ async def api_admin_settings(request):
         "payment_id": site_settings["payment_id"],
         "whatsapp_url": site_settings.get("whatsapp_url", ""),
         "telegram_url": site_settings.get("telegram_url", ""),
+        "guest_prefix": site_settings.get("guest_prefix", "MTX"),
         "regions": [
             {"code": code, "label": label, "enabled": code in site_settings["enabled_regions"]}
             for code, label in REGION_OPTIONS.items()
@@ -5151,7 +5418,7 @@ async def api_admin_database_reset(request):
         pass
     _sessions.clear()
     new_token = _make_session_token()
-    _sessions[new_token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
+    _sessions[new_token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "agent_hash": _session_agent_hash(request)}
     response = aiohttp.web.json_response({"ok": True, "backup": os.path.basename(backup_path), "backup_url": "/api/admin/database/backup/" + os.path.basename(backup_path), "message": "Application database reset. Admin access and site configuration preserved."})
     _set_admin_session_cookie(response, request, new_token)
     return response
@@ -5256,6 +5523,73 @@ async def api_admin_history(request):
 
 # ==================== WEB APPLICATION INITIALIZATION ====================
 @aiohttp.web.middleware
+async def security_headers_middleware(request, handler):
+    # SameSite cookies are the primary CSRF control; validate browser Origin as a second layer.
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        fetch_site = str(request.headers.get("Sec-Fetch-Site", "")).lower()
+        origin = str(request.headers.get("Origin", "")).strip()
+        if fetch_site == "cross-site":
+            return aiohttp.web.json_response({"ok": False, "error": "Cross-site request blocked"}, status=403)
+        if origin:
+            try:
+                origin_host = (urlparse(origin).netloc or "").lower()
+                if origin_host != str(request.host or "").lower():
+                    return aiohttp.web.json_response({"ok": False, "error": "Invalid request origin"}, status=403)
+            except Exception:
+                return aiohttp.web.json_response({"ok": False, "error": "Invalid request origin"}, status=403)
+    try:
+        response = await handler(request)
+    except aiohttp.web.HTTPException as exc:
+        response = exc
+    headers = response.headers
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+    headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+    if _request_is_secure(request):
+        headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if request.path.startswith("/api/") or request.path in ("/", "/login", "/dashboard", "/index", "/admin-panel", "/admin-panel/"):
+        headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        headers["Pragma"] = "no-cache"
+        headers["Expires"] = "0"
+    return response
+
+
+@aiohttp.web.middleware
+async def access_control_middleware(request, handler):
+    path = request.path
+    session = _current_user(request)
+    if path == "/dashboard" and not session:
+        raise aiohttp.web.HTTPFound("/login")
+    if path == "/index" and not (session and session.get("is_admin")):
+        raise aiohttp.web.HTTPFound("/admin-panel")
+    if path.startswith("/api/admin/") and path != "/api/admin/login":
+        if not (session and session.get("is_admin")):
+            return aiohttp.web.json_response({"ok": False, "error": "Admin authentication required"}, status=401)
+    if path.startswith("/api/user/"):
+        if not session or session.get("is_admin"):
+            return aiohttp.web.json_response({"ok": False, "error": "Customer authentication required"}, status=401)
+    if path in ("/api/stats", "/api/teams", "/api/progress") and not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Authentication required"}, status=401)
+    admin_only = {
+        "/api/state", "/api/logs/clear", "/api/create_team", "/api/account/add",
+        "/api/account/delete", "/api/account/refresh", "/api/account/pause_all",
+    }
+    if path in admin_only and not (session and session.get("is_admin")):
+        return aiohttp.web.json_response({"ok": False, "error": "Admin authentication required"}, status=401)
+    if path in ("/api/account/pause", "/api/account/restart", "/api/team/action", "/api/team/delete", "/api/clan/info", "/api/clan/reset_baseline") and not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Authentication required"}, status=401)
+    if path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS") and not session:
+        # Public auth/register and admin-login endpoints are intentionally anonymous.
+        if path not in ("/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/admin/login"):
+            return aiohttp.web.json_response({"ok": False, "error": "Authentication required"}, status=401)
+    return await handler(request)
+
+
+@aiohttp.web.middleware
 async def site_maintenance_middleware(request, handler):
     # Three failed owner logins permanently block the client IP on every route.
     client_ip = _get_client_ip(request)
@@ -5273,7 +5607,10 @@ async def site_maintenance_middleware(request, handler):
     return await handler(request)
 
 def create_web_app() -> aiohttp.web.Application:
-    app = aiohttp.web.Application(middlewares=[site_maintenance_middleware])
+    app = aiohttp.web.Application(
+        middlewares=[security_headers_middleware, access_control_middleware, site_maintenance_middleware],
+        client_max_size=1024 * 1024,
+    )
 
     # Route mappings
     app.router.add_get("/", serve_login)
