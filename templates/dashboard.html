@@ -832,6 +832,35 @@ div[hidden]{display:none!important}
 .avatar-menu button{min-height:54px;padding:8px 9px!important;gap:10px;border:1px solid transparent!important;border-radius:12px!important;background:transparent!important;color:#f4f0e5!important}.avatar-menu button:hover{background:rgba(216,207,188,.1)!important;border-color:rgba(216,207,188,.13)!important;color:#fff!important}.avatar-menu button>span:nth-child(2){display:flex;flex-direction:column;gap:3px;flex:1}.avatar-menu button b{font-size:11px}.avatar-menu button small{font-size:9px;color:#999587;font-weight:500}.avatar-menu-ic{width:34px;height:34px;border-radius:10px;background:rgba(216,207,188,.1);display:grid;place-items:center;color:#d8cfbc}.avatar-menu-arrow{font-size:9px;color:#77796c}.avatar-menu button.danger{color:#f0b1a8!important}.avatar-menu button.danger .avatar-menu-ic{color:#ed9b8f;background:rgba(188,93,76,.12)}
 .tb-avatar{width:38px;height:38px;border:1px solid rgba(255,251,244,.45)!important;box-shadow:0 0 0 3px rgba(216,207,188,.08),0 8px 24px rgba(0,0,0,.28)!important}
 </style>
+
+<style id="matrix-stable-user-header">
+/* Inbox badge overlays the control instead of changing the flex width of the header. */
+.topbar{flex-wrap:nowrap!important;align-items:center!important;gap:8px!important}
+.tb-left{flex:1 1 auto;min-width:0;overflow:hidden}
+.tb-brand{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tb-right{flex:0 0 auto;margin-left:auto;display:flex;flex-wrap:nowrap;align-items:center;gap:7px}
+.inbox-trigger{position:relative;flex:0 0 auto;min-width:36px}
+.inbox-unread{position:absolute;top:-6px;right:-5px;z-index:3;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.tb-right>.tb-pill,.tb-right>.tb-avatar{flex:0 0 auto}
+@media(max-width:600px){
+  .topbar{padding:9px 10px!important;gap:6px!important}
+  .tb-left{gap:6px!important}
+  .tb-right{gap:5px!important}
+  .tb-pill:not(.pro-badge){padding:6px 7px;font-size:10px}
+  .inbox-trigger{min-width:34px;padding:7px 8px!important}
+  .tb-avatar{width:34px;height:34px;flex-basis:34px}
+}
+@media(max-width:420px){
+  .topbar{padding:8px 9px!important}
+  .tb-logo{width:30px;height:30px;flex:0 0 30px}
+  .tb-brand{font-size:11px;letter-spacing:.1px;max-width:104px}
+  .tb-right{gap:5px!important}
+  .tb-pill.pro-badge{display:none!important}
+  .tb-pill:not(.pro-badge){gap:4px;padding:6px 6px;font-size:9px}
+  .tb-avatar{width:32px;height:32px;flex-basis:32px}
+}
+@media(max-width:350px){.tb-brand{max-width:76px}.tb-pill:not(.pro-badge){font-size:8px;padding:5px}.tb-right{gap:4px!important}}
+</style>
 </head>
 <body>
 
@@ -1834,11 +1863,11 @@ function renderGuildCard(team, accs, logs, statsData){
         else if (st.includes("CONNECT") || st.includes("JOIN")) { cls = "warn"; lbl = "Connecting"; }
         else if (st.includes("OFFLINE")) { cls = "err"; lbl = "Offline"; }
         else if (st.includes("ERR")) { cls = "err"; lbl = "Error"; }
-        const gloryTxt = `${bg.toLocaleString()} G · +${bGain.toLocaleString()}`;
+        const gloryTxt = `+${bGain.toLocaleString()} G`;
         const gloryCls = b.in_guild ? "bg" : "bg pending";
-        return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | Live member glory: ${bg} G | Session gain: +${bGain} G | Matches Done: ${mp}">
+        return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | Live member glory: ${bg} G | Glory gained: +${bGain} G | Matches Done: ${mp}">
             <div class="gc-bot-top"><span class="bn">${esc(b.nickname || b.uid)}</span><span class="dotpill ${cls}"><i></i>${esc(lbl)}</span></div>
-            <div class="gc-bot-btm"><span>Lv.${lv} · ${mp} matches</span><span class="${gloryCls}">${gloryTxt} G</span></div>
+            <div class="gc-bot-btm"><span>Lv.${lv} · ${mp} matches</span><span class="${gloryCls}">${gloryTxt}</span></div>
         </div>`;
     }).join("");
 
@@ -2120,7 +2149,7 @@ function showGuildDetails(groupId){
                         <span class="dtl-bot-name">${esc(b.nickname)}</span>
                         <span class="dtl-bot-st ${stCls}"><i></i>${esc(b.status)} · ${_cap}</span>
                     </div>
-                    <div class="dtl-bot-sub">UID ${esc(b.uid)} · Lv.${b.level} · <b>${Number(b.clan_glory||0).toLocaleString()} G</b>${gGain > 0 ? ` (+${gGain.toLocaleString()})` : ""} · ${Number(b.matches_played||0)} done</div>
+                    <div class="dtl-bot-sub">UID ${esc(b.uid)} · Lv.${b.level} · Live total: <b>${Number(b.clan_glory||0).toLocaleString()} G</b> · Contribution: <b>+${gGain.toLocaleString()} G</b> · ${Number(b.matches_played||0)} done</div>
                 </div>
                 <div class="dtl-bot-acts">
                     <button type="button" class="dtl-btn" onclick="_botQuickAction('${uq}','pause')">${b.is_paused ? "Resume" : "Pause"}</button>

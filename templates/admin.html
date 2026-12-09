@@ -450,6 +450,22 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 .admin-ip-row small{display:block;color:#c4c0b3;font-size:10px;margin-top:4px}
 @media(max-width:760px){.admin-security-grid{grid-template-columns:1fr}.login-card{max-width:430px!important;padding:28px 20px!important}}
 </style>
+
+<style id="matrix-admin-live-bot-monitor">
+.adm-squad-glory-meta{display:flex;flex-wrap:wrap;gap:7px 13px;margin-top:7px;color:#c4c0b3;font-size:10px;line-height:1.5}
+.adm-squad-glory-meta b{color:#f1e4c1;font-family:'JetBrains Mono',monospace}
+.adm-squad-sync{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:7px;color:#a9a697;font-size:9px}
+.adm-squad-sync .live{color:#83e6b4}.adm-squad-sync .waiting{color:#e6ca83}.adm-bot-monitor{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;width:100%;margin-top:10px}
+.adm-bot-cell{min-width:0;padding:9px 10px;border:1px solid rgba(216,207,188,.13);border-radius:10px;background:rgba(0,0,0,.18)}
+.adm-bot-cell-head{display:flex;align-items:center;justify-content:space-between;gap:7px}.adm-bot-cell-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f6edda;font-size:10px}
+.adm-bot-cell-head span{flex:0 0 auto;color:#a9d5ad;font:700 8px 'JetBrains Mono',monospace}
+.adm-bot-cell-meta{margin-top:5px;color:#aaa695;font-size:9px;line-height:1.5;overflow-wrap:anywhere}
+.adm-bot-cell-glory{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid rgba(216,207,188,.1)}
+.adm-bot-cell-glory small{color:#aaa695;font-size:8px}.adm-bot-cell-glory b{color:#e7d69c;font:900 11px 'JetBrains Mono',monospace;white-space:nowrap}
+.adm-squad-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start}
+.adm-sm.sync{background:linear-gradient(135deg,#3b493b,#232b21)!important;border-color:rgba(131,230,180,.25)!important;color:#b8e7c7!important}
+@media(max-width:540px){.adm-bot-monitor{grid-template-columns:1fr}.adm-squad-glory-meta{gap:5px 9px}}
+</style>
 </head>
 <body>
 
@@ -541,6 +557,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="overview-metric"><small>Guild Weekly Glory</small><b id="ov-guild-weekly">0 G</b></div>
             <div class="overview-metric"><small>Squad Bot Glory</small><b id="ov-bot-glory">0 G</b></div>
             <div class="overview-metric"><small>Last Glory Sync</small><b id="ov-glory-sync">Waiting</b></div>
+            <div class="overview-metric"><small>Glory Sync Health</small><b id="ov-glory-sync-health">Waiting</b></div>
         </div>
         <div class="overview-chart-head"><b><i class="fa-solid fa-chart-line"></i> Approved Revenue · Last 7 Days</b><span>Based on approved payment records</span></div>
         <svg id="revenue-chart" viewBox="0 0 720 190" role="img" aria-label="Revenue graph for the last seven days"><text x="360" y="95" text-anchor="middle" fill="#aaa695" font-size="12">Loading revenue data…</text></svg>
@@ -1033,6 +1050,9 @@ async function loadStats(){
         set("ov-bot-glory",Number(d.total_bot_glory||0).toLocaleString()+" G");
         const syncAt=Number(d.glory_updated_at||0);
         set("ov-glory-sync",syncAt?new Date(syncAt*1000).toLocaleTimeString():"Waiting");
+        const syncAge = syncAt ? Math.max(0, Math.floor(Date.now()/1000-syncAt)) : null;
+        const syncHealth = syncAge === null ? "Waiting" : (syncAge <= 90 ? `Live · ${syncAge}s` : (syncAge < 900 ? `Delayed · ${Math.floor(syncAge/60)}m` : `Stale · ${Math.floor(syncAge/60)}m`));
+        set("ov-glory-sync-health",syncHealth);
         renderRevenueChart(d.revenue_days||[]);
     }catch(e){}
 }
@@ -1101,15 +1121,38 @@ async function loadSquads(){
         if(!teams.length){ box.innerHTML = '<div class="empty"><i class="fa-solid fa-server"></i>No active squads</div>'; return; }
         box.innerHTML = teams.map(t => {
             const gid = String(t.group_id || t.clan_id || "");
-            const cName = (t.clan_info && t.clan_info.clan_name) || t.clan_name || ("Guild " + (t.clan_id||""));
-            const botBreakdown=(t.bots_live||[]).map((b,i)=>`${esc(b.nickname||("Bot "+(i+1)))}: ${Number(b.clan_glory||0).toLocaleString()} G (+${Number(b.gained_glory||0).toLocaleString()})`).join(" · ") || "Bot glory: 0 G · waiting for guild member sync";
+            const clanId = String(t.clan_id || t.guild_id || "");
+            const region = String(t.region || "BD").toUpperCase();
+            const cName = (t.clan_info && t.clan_info.clan_name) || t.clan_name || ("Guild " + clanId);
+            const bots = Array.isArray(t.bots_live) ? t.bots_live : [];
+            const squadGlory = Number(t.group_glory||0);
+            const squadGain = Number(t.group_glory_gained||0);
+            const guildTotal = Number(t.clan_total_glory || (t.clan_info && t.clan_info.total_glory) || 0);
+            const guildWeekly = Number(t.clan_weekly_glory || (t.clan_info && t.clan_info.weekly_glory) || 0);
+            const syncAt = Number(t.clan_updated_at || (t.clan_info && t.clan_info.updated_at) || 0);
+            const syncOk = Boolean(t.clan_sync_ok || (t.clan_info && t.clan_info.sync_ok));
+            const syncText = syncAt ? new Date(syncAt*1000).toLocaleString() : "No successful guild sync yet";
+            const botCards = bots.map((b,i)=>{
+                const status = String(b.status||"UNKNOWN").toUpperCase();
+                const live = !b.is_paused && /ONLINE|IN_MATCH|SEARCHING|IN_TEAM|JOINING|CONNECTING/.test(status);
+                const gTotal = Number(b.clan_glory||0);
+                const gGain = Number(b.gained_glory||0);
+                return `<div class="adm-bot-cell">
+                    <div class="adm-bot-cell-head"><b>${esc(b.nickname||("Bot "+(i+1)))}</b><span>${esc(status)}</span></div>
+                    <div class="adm-bot-cell-meta">UID ${esc(b.uid||"—")} · Lv.${Number(b.level||0)} · ${Number(b.active_matches||0)} live / ${Number(b.matches_played||0)} done · ${live?"Online":"Offline / Paused"}</div>
+                    <div class="adm-bot-cell-glory"><small>Member glory ${gTotal.toLocaleString()} G</small><b>+${gGain.toLocaleString()} G</b></div>
+                </div>`;
+            }).join("") || '<div class="adm-bot-cell"><div class="adm-bot-cell-meta">Bot details will appear after the next live status sync.</div><div class="adm-bot-cell-glory"><small>Member contribution</small><b>+0 G</b></div></div>';
             return `<div class="row" style="flex-wrap:wrap;gap:10px">
                 <div style="flex:1;min-width:180px">
-                    <div class="user-name">#${esc(gid)} · ${esc(cName)} <span style="color:#ecd084;font-size:10px">[${esc(t.region||"BD")}]</span></div>
-                    <div class="row-meta">${t.alive_bots||0}/${t.count||4} bots online · <b>${t.active_matches||0}</b> live matches · <b>${t.matches_played||0}</b> total matches · Squad Glory: <b>${Number(t.group_glory||0).toLocaleString()} G</b> · Guild Total: <b>${Number(t.clan_total_glory || (t.clan_info && t.clan_info.total_glory) || 0).toLocaleString()} G</b> · Guild Weekly: <b>${Number(t.clan_weekly_glory || (t.clan_info && t.clan_info.weekly_glory) || 0).toLocaleString()} G</b></div>
-                    <div class="row-meta" style="margin-top:5px;line-height:1.6">${botBreakdown}</div>
+                    <div class="user-name">#${esc(gid)} · ${esc(cName)} <span style="color:#ecd084;font-size:10px">[${esc(region)}]</span></div>
+                    <div class="row-meta">${Number(t.alive_bots||0)}/${Number(t.count||4)} bots online · <b>${Number(t.active_matches||0)}</b> live matches · <b>${Number(t.matches_played||0)}</b> total matches</div>
+                    <div class="adm-squad-glory-meta"><span>Squad: <b>${squadGlory.toLocaleString()} G</b> (+${squadGain.toLocaleString()} G)</span><span>Guild: <b>${guildTotal.toLocaleString()} G</b></span><span>Weekly: <b>${guildWeekly.toLocaleString()} G</b></span></div>
+                    <div class="adm-squad-sync"><i class="fa-solid fa-${syncOk?"circle-check":"clock"}"></i><span class="${syncOk?"live":"waiting"}">${syncOk?"Guild sync OK":"Waiting for guild sync"}</span><span>· ${esc(syncText)}</span></div>
+                    <div class="adm-bot-monitor">${botCards}</div>
                 </div>
-                <div class="adm-acts">
+                <div class="adm-acts adm-squad-actions">
+                    <button class="adm-sm sync" type="button" onclick="admSyncSquad('${esc(gid)}','${esc(clanId)}','${esc(region)}',this)"><i class="fa-solid fa-arrows-rotate"></i>Sync Glory</button>
                     <button class="adm-sm" type="button" onclick="admTeamAct('${esc(gid)}','toggle_pause')"><i class="fa-solid fa-pause"></i>Pause/Run</button>
                     <button class="adm-sm gold" type="button" onclick="admTeamAct('${esc(gid)}','restart')"><i class="fa-solid fa-rotate"></i>Restart</button>
                     <button class="adm-sm danger" type="button" onclick="admTeamDel('${esc(gid)}')"><i class="fa-solid fa-trash"></i>Delete</button>
@@ -1117,6 +1160,21 @@ async function loadSquads(){
             </div>`;
         }).join("");
     }catch(e){} finally { _loadingAdminSquads = false; }
+}
+
+async function admSyncSquad(groupId, clanId, region, button){
+    if(!clanId){toast("Guild ID is missing for this squad","error");return;}
+    const old = button ? button.innerHTML : "";
+    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-rotate"></i>Syncing';}
+    try{
+        const url="/api/clan/info?clan_id="+encodeURIComponent(clanId)+"&region="+encodeURIComponent(region||"BD")+"&refresh=1";
+        const r=await fetch(url,{cache:"no-store"});
+        const d=await r.json();
+        if(d.ok && d.sync_ok){toast("Guild and bot glory synced","success");}
+        else{toast(d.error||"Live guild data is not available yet; retry after a bot reconnects","info");}
+        await Promise.allSettled([loadSquads(),loadStats()]);
+    }catch(e){toast("Could not sync this guild","error");}
+    finally{if(button){button.disabled=false;button.classList.remove("refreshing");button.innerHTML=old;}}
 }
 
 async function admTeamAct(gid, action){
