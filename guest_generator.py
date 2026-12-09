@@ -264,11 +264,22 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: 
             pass
 
 
+_SMALL_CAPS = {
+    "a": "ᴀ", "b": "ʙ", "c": "ᴄ", "d": "ᴅ", "e": "ᴇ", "f": "ꜰ",
+    "g": "ɢ", "h": "ʜ", "i": "ɪ", "j": "ᴊ", "k": "ᴋ", "l": "ʟ",
+    "m": "ᴍ", "n": "ɴ", "o": "ᴏ", "p": "ᴘ", "q": "ǫ", "r": "ʀ",
+    "s": "ꜱ", "t": "ᴛ", "u": "ᴜ", "v": "ᴠ", "w": "ᴡ", "x": "x",
+    "y": "ʏ", "z": "ᴢ",
+}
+_SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
 def generate_random_name(prefix: str = "MTX") -> str:
-    clean_pfx = (prefix or "MTX").strip().rstrip("_")
-    chars = string.ascii_uppercase + string.digits
-    suffix = "".join(random.choices(chars, k=5))
-    return f"{clean_pfx}_{suffix}"
+    """Create a compact, styled guest nickname using the configured prefix."""
+    clean_pfx = re.sub(r"[^A-Za-z0-9]", "", str(prefix or "MTX")).upper()[:6] or "MTX"
+    styled_prefix = clean_pfx[0] + "".join(_SMALL_CAPS.get(ch.lower(), ch) for ch in clean_pfx[1:])
+    suffix = "".join(random.choices(string.digits, k=6)).translate(_SUPERSCRIPT_DIGITS)
+    return f"{styled_prefix}{suffix}"
 
 
 def generate_password() -> str:
@@ -534,8 +545,9 @@ class GarenaClient:
         url = f"{base}/MajorRegister"
         host_hdr = base.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
         field14 = bytes(ord(c) ^ KEYSTREAM[i % 32] for i, c in enumerate(open_id))
-        tag = (prefix or "MTX").strip().rstrip("_")
-        candidates = [name, f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}", f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
+        # Retry using the same owner-configured styled prefix if the first
+        # nickname is rejected; never silently fall back to an unrelated tag.
+        candidates = [name, generate_random_name(prefix), generate_random_name(prefix)]
         for cand in candidates:
             fields = {
                 1: cand,
@@ -1008,7 +1020,7 @@ class AccountGenerator:
                     callback(msg)
 
         mode_label = "Active" if active_mode else "Non-Active"
-        _emit(f"Initializing MTX {mode_label} Guest Generation ({count} accounts, Region: {region})...")
+        _emit(f"Initializing {prefix} {mode_label} Guest Generation ({count} accounts, Region: {region})...")
 
         def _worker(idx: int) -> Optional[Dict[str, Any]]:
             _emit(f"[Account {idx}/{count}] Generating guest credentials ({prefix}_)...")
@@ -1034,7 +1046,7 @@ class AccountGenerator:
                 except Exception:
                     pass
 
-        _emit(f"Generated {len(results)}/{count} MTX accounts successfully.")
+        _emit(f"Generated {len(results)}/{count} {prefix} accounts successfully.")
         return results
 
 
