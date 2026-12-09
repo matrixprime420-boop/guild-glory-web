@@ -84,6 +84,20 @@ CLAN_HISTORY_FILE = os.path.join(CURRENT_DIR, "clan_history.json")
 USERS_FILE = os.path.join(CURRENT_DIR, "users.json")
 COUPONS_FILE = os.path.join(CURRENT_DIR, "coupons.json")
 NOTICES_FILE = os.path.join(CURRENT_DIR, "notices.json")
+SITE_SETTINGS_FILE = os.path.join(CURRENT_DIR, "site_settings.json")
+PAYMENTS_FILE = os.path.join(CURRENT_DIR, "payments.json")
+SUPPORT_TICKETS_FILE = os.path.join(CURRENT_DIR, "support_tickets.json")
+REGION_OPTIONS = {
+    "BD": "BD - Bangladesh",
+    "IND": "IND - India",
+    "ID": "ID - Indonesia",
+    "ME": "ME - Middle East",
+    "PK": "PK - Pakistan",
+    "VN": "VN - Vietnam",
+    "TH": "TH - Thailand",
+    "BR": "BR - Brazil",
+    "NA": "NA - North America",
+}
 TEAMS_DIR = os.path.join(CURRENT_DIR, "teams")
 TEMPLATES_DIR = os.path.join(CURRENT_DIR, "templates")
 ASSETS_DIR = os.path.join(CURRENT_DIR, "assets")
@@ -492,6 +506,62 @@ def load_coupons() -> dict:
 def save_coupons(coupons: dict):
     with open(COUPONS_FILE, "w", encoding="utf-8") as f:
         json.dump(coupons, f, indent=2)
+
+
+def _load_json_file(path: str, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            value = json.load(f)
+        return value if isinstance(value, type(default)) else default
+    except (OSError, ValueError, TypeError):
+        return default
+
+
+def _save_json_file(path: str, value) -> None:
+    temp_path = path + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as f:
+        json.dump(value, f, indent=2, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp_path, path)
+
+
+def load_site_settings() -> dict:
+    data = _load_json_file(SITE_SETTINGS_FILE, {})
+    enabled = data.get("enabled_regions", list(REGION_OPTIONS.keys()))
+    if not isinstance(enabled, list):
+        enabled = list(REGION_OPTIONS.keys())
+    enabled = [str(code).upper() for code in enabled if str(code).upper() in REGION_OPTIONS]
+    return {
+        "payment_id": str(data.get("payment_id", "") or "").strip()[:100],
+        "enabled_regions": enabled,
+    }
+
+
+def save_site_settings(data: dict) -> None:
+    normalized = {
+        "payment_id": str(data.get("payment_id", "") or "").strip()[:100],
+        "enabled_regions": [str(code).upper() for code in data.get("enabled_regions", [])
+                            if str(code).upper() in REGION_OPTIONS],
+        "updated_at": time.time(),
+    }
+    _save_json_file(SITE_SETTINGS_FILE, normalized)
+
+
+def load_payments() -> list:
+    return _load_json_file(PAYMENTS_FILE, [])
+
+
+def save_payments(items: list) -> None:
+    _save_json_file(PAYMENTS_FILE, items)
+
+
+def load_support_tickets() -> list:
+    return _load_json_file(SUPPORT_TICKETS_FILE, [])
+
+
+def save_support_tickets(items: list) -> None:
+    _save_json_file(SUPPORT_TICKETS_FILE, items)
 
 
 def load_notices() -> list:
@@ -2694,7 +2764,7 @@ async def api_register(request):
     users[u] = {
         "password": _hash_password(p),
         "is_admin": False,
-        "credits": 20,
+        "credits": 0,
         "guilds": [],
         "created": time.time(),
     }
@@ -2741,6 +2811,160 @@ async def api_me(request):
     })
 
 
+async def api_public_config(request):
+    settings = load_site_settings()
+    return aiohttp.web.json_response({
+        "ok": True,
+        "payment_id": settings["payment_id"],
+        "regions": [
+            {"code": code, "label": label}
+            for code, label in REGION_OPTIONS.items()
+            if code in settings["enabled_regions"]
+        ],
+    })
+
+
+async def api_user_create_coupon(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    body = await request.json()
+    try:
+        credits = int(body.get("credits", 0))
+    except (TypeError, ValueError):
+        credits = 0
+    if credits < 1 or credits > 100:
+        return aiohttp.web.json_response({"ok": False, "error": "Choose between 1 and 100 credits"})
+    users = load_users()
+    user = users.get(s["username"])
+    if not user or int(user.get("credits", 0)) < credits:
+        return aiohttp.web.json_response({"ok": False, "error": "Not enough credits"})
+    coupons = load_coupons()
+    code = "JXE-" + secrets.token_hex(4).upper()
+    while code in coupons:
+        code = "JXE-" + secrets.token_hex(4).upper()
+    user["credits"] = int(user.get("credits", 0)) - credits
+    coupons[code] = {
+        "credits": credits,
+        "created": time.time(),
+        "created_by": s["username"],
+        "used_by": None,
+    }
+    save_users(users)
+    save_coupons(coupons)
+    return aiohttp.web.json_response({"ok": True, "code": code, "credits": credits, "new_balance": user["credits"]})
+
+
+async def api_user_payment_create(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    body = await request.json()
+    try:
+        credits = int(body.get("credits", 0))
+    except (TypeError, ValueError):
+        credits = 0
+    order_id = str(body.get("order_id", "")).strip()
+    if credits < 1 or credits > 500:
+        return aiohttp.web.json_response({"ok": False, "error": "Choose between 1 and 500 credits"})
+    if len(order_id) < 6 or len(order_id) > 100:
+        return aiohttp.web.json_response({"ok": False, "error": "Enter a valid Binance Pay order ID"})
+    settings = load_site_settings()
+    if not settings["payment_id"]:
+        return aiohttp.web.json_response({"ok": False, "error": "Binance Pay ID is not configured yet. Contact support."})
+    payments = load_payments()
+    if any(str(item.get("order_id", "")).strip().lower() == order_id.lower() for item in payments):
+        return aiohttp.web.json_response({"ok": False, "error": "This Binance order ID has already been submitted"})
+    payment = {
+        "id": secrets.token_hex(10),
+        "username": s["username"],
+        "credits": credits,
+        "amount_usdt": round(float(credits), 2),
+        "order_id": order_id,
+        "payment_id": settings["payment_id"],
+        "status": "pending",
+        "note": "Payment submitted. Waiting for admin approval.",
+        "created": time.time(),
+    }
+    payments.append(payment)
+    save_payments(payments)
+    return aiohttp.web.json_response({"ok": True, "payment": payment})
+
+
+async def api_user_transactions(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    rows = [item for item in load_payments() if item.get("username") == s["username"]]
+    rows.sort(key=lambda item: item.get("created", 0), reverse=True)
+    user = load_users().get(s["username"], {})
+    return aiohttp.web.json_response({
+        "ok": True,
+        "transactions": rows,
+        "credits_balance": int(user.get("credits", 0)),
+    })
+
+
+async def api_user_support_create(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    body = await request.json()
+    category = str(body.get("category", "other")).strip().lower()
+    subject = str(body.get("subject", "")).strip()
+    description = str(body.get("description", "")).strip()
+    if category not in ("payment", "squad", "other"):
+        return aiohttp.web.json_response({"ok": False, "error": "Choose a valid support category"})
+    if not subject or len(subject) > 120:
+        return aiohttp.web.json_response({"ok": False, "error": "Subject is required (maximum 120 characters)"})
+    if not description or len(description) > 2000:
+        return aiohttp.web.json_response({"ok": False, "error": "Describe the problem (maximum 2000 characters)"})
+    tickets = load_support_tickets()
+    if any(t.get("username") == s["username"] and t.get("status") in ("open", "in_review") for t in tickets):
+        return aiohttp.web.json_response({"ok": False, "error": "You already have an open support ticket. Wait for it to be resolved."})
+    ticket = {
+        "id": secrets.token_hex(10),
+        "username": s["username"],
+        "category": category,
+        "subject": subject,
+        "description": description,
+        "status": "open",
+        "created": time.time(),
+        "admin_reply": "",
+    }
+    if category == "payment":
+        order_id = str(body.get("order_id", "")).strip()
+        owned = any(p.get("username") == s["username"] and str(p.get("order_id", "")).lower() == order_id.lower()
+                    for p in load_payments())
+        if not order_id or not owned:
+            return aiohttp.web.json_response({"ok": False, "error": "Choose a valid Binance Pay order ID from your transactions"})
+        ticket["order_id"] = order_id
+    elif category == "squad":
+        squad_id = str(body.get("squad_id", "")).strip()
+        squad_status = str(body.get("squad_status", "")).strip().lower()
+        users = load_users()
+        user = users.get(s["username"], {})
+        owned_ids = {str(g.get("clan_id") or g.get("guild_id") or "") for g in user.get("guilds", [])}
+        if not squad_id or squad_id not in owned_ids:
+            return aiohttp.web.json_response({"ok": False, "error": "Choose one of your squads"})
+        if squad_status not in ("offline", "running", "stopped", "paused"):
+            return aiohttp.web.json_response({"ok": False, "error": "Choose the squad status"})
+        ticket["squad_id"] = squad_id
+        ticket["squad_status"] = squad_status
+    tickets.append(ticket)
+    save_support_tickets(tickets)
+    return aiohttp.web.json_response({"ok": True, "ticket": ticket})
+
+
+async def api_user_support_list(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    rows = [ticket for ticket in load_support_tickets() if ticket.get("username") == s["username"]]
+    rows.sort(key=lambda item: item.get("created", 0), reverse=True)
+    return aiohttp.web.json_response({"ok": True, "tickets": rows})
+
+
 async def api_redeem(request):
     s = _current_user(request)
     if not s:
@@ -2768,19 +2992,25 @@ async def api_start_guild(request):
     guild_id = str(body.get("clan_id") or body.get("guild_id", "")).strip()
     count = int(body.get("count", 4))
     region = str(body.get("region", "BD")).upper()
+    if count != 4:
+        return aiohttp.web.json_response({"ok": False, "error": "A launch always contains exactly 4 bots"})
+    settings = load_site_settings()
+    if region not in settings["enabled_regions"]:
+        return aiohttp.web.json_response({"ok": False, "error": "This region is currently unavailable"})
     if not guild_id:
         return aiohttp.web.json_response({"ok": False, "error": "Guild / Clan ID is required"})
     if bot_state.creating:
         return aiohttp.web.json_response({"ok": False, "error": "Another squad launch is already in progress. Wait a moment and retry."})
     users = load_users()
     u = users.get(s["username"])
-    if not u or u.get("credits", 0) < count:
-        return aiohttp.web.json_response({"ok": False, "error": f"Insufficient credits (Need {count}, Have {u.get('credits', 0)})"})
-    u["credits"] -= count
+    if not u or int(u.get("credits", 0)) < 1:
+        return aiohttp.web.json_response({"ok": False, "error": f"Insufficient credits (Need 1, Have {int((u or {}).get('credits', 0))})"})
+    u["credits"] = int(u.get("credits", 0)) - 1
     u.setdefault("guilds", []).append({
         "guild_id": guild_id,
         "clan_id": guild_id,
-        "count": count,
+        "count": 4,
+        "credit_cost": 1,
         "region": region,
         "at": time.time()
     })
@@ -3625,13 +3855,90 @@ async def api_admin_notice_dismiss(request):
     return aiohttp.web.json_response({"ok": True})
 
 
+async def api_admin_payments(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    rows = load_payments()
+    rows.sort(key=lambda item: item.get("created", 0), reverse=True)
+    return aiohttp.web.json_response({"ok": True, "payments": rows})
+
+
+async def api_admin_payment_action(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    payment_id = str(body.get("payment_id", "")).strip()
+    action = str(body.get("action", "")).strip().lower()
+    payments = load_payments()
+    payment = next((item for item in payments if item.get("id") == payment_id), None)
+    if not payment:
+        return aiohttp.web.json_response({"ok": False, "error": "Payment request not found"})
+    if payment.get("status") != "pending":
+        return aiohttp.web.json_response({"ok": False, "error": "This payment request has already been processed"})
+    if action == "approve":
+        users = load_users()
+        user = users.get(payment.get("username", ""))
+        if not user:
+            return aiohttp.web.json_response({"ok": False, "error": "The payment owner no longer exists"})
+        amount = int(payment.get("credits", 0))
+        if amount < 1:
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid credit amount"})
+        user["credits"] = int(user.get("credits", 0)) + amount
+        save_users(users)
+        payment["status"] = "approved"
+        payment["approved_at"] = time.time()
+        payment["note"] = f"Admin approved. {amount} credits added to the balance."
+    elif action == "cancel":
+        payment["status"] = "cancelled"
+        payment["cancelled_at"] = time.time()
+        payment["note"] = "Payment request cancelled by admin. No credits were added."
+    else:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid payment action"})
+    payment["processed_by"] = s.get("username", "admin")
+    save_payments(payments)
+    return aiohttp.web.json_response({"ok": True, "payment": payment})
+
+
+async def api_admin_tickets(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    rows = load_support_tickets()
+    rows.sort(key=lambda item: item.get("created", 0), reverse=True)
+    return aiohttp.web.json_response({"ok": True, "tickets": rows})
+
+
+async def api_admin_ticket_action(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    ticket_id = str(body.get("ticket_id", "")).strip()
+    status = str(body.get("status", "")).strip().lower()
+    reply = str(body.get("admin_reply", "")).strip()[:2000]
+    if status not in ("open", "in_review", "resolved"):
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid ticket status"})
+    tickets = load_support_tickets()
+    ticket = next((item for item in tickets if item.get("id") == ticket_id), None)
+    if not ticket:
+        return aiohttp.web.json_response({"ok": False, "error": "Ticket not found"})
+    ticket["status"] = status
+    ticket["updated_at"] = time.time()
+    ticket["admin_reply"] = reply
+    ticket["handled_by"] = s.get("username", "admin")
+    save_support_tickets(tickets)
+    return aiohttp.web.json_response({"ok": True, "ticket": ticket})
+
+
 async def api_admin_stats(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     users = load_users()
     coupons = load_coupons()
-    total_spent = sum(sum(int(g.get("count", 0) or 0) for g in u.get("guilds", [])) for u in users.values())
+    total_spent = sum(sum(int(g.get("credit_cost", g.get("count", 0)) or 0) for g in u.get("guilds", [])) for u in users.values())
     accs = list(bot_state.accounts.values())
     online_bots = sum(
         1 for a in accs
@@ -3735,6 +4042,14 @@ async def api_admin_settings(request):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     if request.method == "POST":
         body = await request.json()
+        if "payment_id" in body or "enabled_regions" in body:
+            site = load_site_settings()
+            if "payment_id" in body:
+                site["payment_id"] = str(body.get("payment_id", "") or "").strip()[:100]
+            if "enabled_regions" in body and isinstance(body.get("enabled_regions"), list):
+                site["enabled_regions"] = [str(code).upper() for code in body["enabled_regions"]
+                                           if str(code).upper() in REGION_OPTIONS]
+            save_site_settings(site)
         if "max_concurrent_matches" in body:
             br_engine.MAX_CONCURRENT_MATCHES = max(0, int(body["max_concurrent_matches"]))
         if "match_idle_timeout" in body:
@@ -3749,12 +4064,18 @@ async def api_admin_settings(request):
             f"[ADMIN] Engine updated: MaxConc={br_engine.MAX_CONCURRENT_MATCHES}, Idle={br_engine.MATCH_IDLE_TIMEOUT}s, Search={br_engine.MATCH_SEARCH_TIMEOUT}s",
             "info",
         )
+    site_settings = load_site_settings()
     return aiohttp.web.json_response({
         "ok": True,
         "max_concurrent_matches": int(br_engine.MAX_CONCURRENT_MATCHES),
         "match_idle_timeout": float(br_engine.MATCH_IDLE_TIMEOUT),
         "match_search_timeout": float(br_engine.MATCH_SEARCH_TIMEOUT),
         "token_cache_ttl": int(br_engine.TOKEN_CACHE_TTL),
+        "payment_id": site_settings["payment_id"],
+        "regions": [
+            {"code": code, "label": label, "enabled": code in site_settings["enabled_regions"]}
+            for code, label in REGION_OPTIONS.items()
+        ],
     })
 
 
@@ -3854,7 +4175,13 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/auth/login", api_login)
     app.router.add_post("/api/auth/logout", api_logout)
     app.router.add_get("/api/auth/me", api_me)
+    app.router.add_get("/api/public/config", api_public_config)
     app.router.add_post("/api/user/redeem", api_redeem)
+    app.router.add_post("/api/user/coupon/create", api_user_create_coupon)
+    app.router.add_post("/api/user/payment/create", api_user_payment_create)
+    app.router.add_get("/api/user/transactions", api_user_transactions)
+    app.router.add_post("/api/user/support", api_user_support_create)
+    app.router.add_get("/api/user/support", api_user_support_list)
     app.router.add_post("/api/user/start_guild", api_start_guild)
     app.router.add_post("/api/user/change_password", api_change_password)
     app.router.add_get("/api/user/squad_info", api_squad_info)
@@ -3866,6 +4193,10 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
     app.router.add_post("/api/admin/coupon/delete", api_admin_coupon_delete)
     app.router.add_get("/api/admin/coupons", api_admin_coupons)
+    app.router.add_get("/api/admin/payments", api_admin_payments)
+    app.router.add_post("/api/admin/payment/action", api_admin_payment_action)
+    app.router.add_get("/api/admin/tickets", api_admin_tickets)
+    app.router.add_post("/api/admin/ticket/action", api_admin_ticket_action)
     app.router.add_get("/api/admin/users", api_admin_users)
     app.router.add_post("/api/admin/user/action", api_admin_user_action)
     app.router.add_post("/api/admin/credits/add", api_admin_add_credits)
