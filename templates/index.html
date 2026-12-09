@@ -143,6 +143,7 @@ button,input,a{font:inherit}button{cursor:pointer}
 #refresh,button[data-action="refresh"]{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:8px 12px;border-radius:10px;border:1px solid rgba(216,207,188,.38);background:linear-gradient(135deg,#393a31,#1b1c16);color:#f7f2e7;font-weight:850;line-height:1.2;box-shadow:inset 0 1px rgba(255,255,255,.08),0 5px 14px rgba(0,0,0,.22)}
 #refresh:hover,button[data-action="refresh"]:hover{background:linear-gradient(135deg,#5a594b,#292a22);border-color:#e2d6b9;color:#fff}
 #refresh:disabled,button[data-action="refresh"]:disabled{opacity:.62;cursor:wait;transform:none}
+#refresh.refreshing i{animation:indexRefreshSpin .75s linear infinite}@keyframes indexRefreshSpin{to{transform:rotate(360deg)}}
 
 </style>
 </head>
@@ -516,7 +517,7 @@ function renderLogs(logs){
 }
 
 async function load(){
-  if(_indexLoading) return;
+  if(_indexLoading) return true;
   _indexLoading = true;
   try{
     const [d, td] = await Promise.all([request("/api/stats"), request("/api/teams")]);
@@ -544,11 +545,13 @@ async function load(){
     renderGuildIndexer();
     renderAccounts();
     renderLogs(d.logs);
+    return true;
   }catch(e){
     $("s-rate").textContent = "Connection issue";
     if(!allAccounts.length){
       $("accounts").innerHTML = `<div class="empty">Could not load dashboard data. ${esc(e.message)} <button class="btn small" onclick="load()">Try again</button></div>`;
     }
+    return false;
   } finally {
     _indexLoading = false;
   }
@@ -566,15 +569,20 @@ function idxConfirm(msg){
   });
 }
 
-async function act(action,uid,auth=""){
+async function act(action,uid,auth="",button=null){
+  if(button&&button.disabled)return;
+  let oldHtml=null;
   try{
     if(action === "delete" && !(await idxConfirm(`Remove account ${uid} and stop its worker?`))) return;
     const path = {pause:"/api/account/pause", refresh:"/api/account/refresh", delete:"/api/account/delete"}[action];
     const payload = action === "delete" ? {uid, auth_uid: auth} : {uid};
+    oldHtml=button?button.innerHTML:null;
+    if(button){button.disabled=true;button.dataset.oldHtml=oldHtml;button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Working…';}
     await request(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
     toast(action==="delete" ? "Account removed" : action==="pause" ? "Pause state changed" : "Account refresh requested");
     setTimeout(load, 350);
   }catch(e){ toast(e.message, "error"); }
+  finally{if(button){button.disabled=false;if(oldHtml!==null)button.innerHTML=oldHtml;delete button.dataset.oldHtml;}}
 }
 
 document.addEventListener("click", e => {
@@ -594,15 +602,18 @@ document.addEventListener("click", e => {
     return;
   }
   const b = e.target.closest("[data-action]");
-  if(b) act(b.dataset.action, b.dataset.uid, b.dataset.auth || "");
+  if(b) act(b.dataset.action, b.dataset.uid, b.dataset.auth || "", b);
 });
 
 $("search").addEventListener("input", renderAccounts);
 $("log-search").addEventListener("input", () => renderLogs());
 $("refresh").onclick = async () => {
-  $("refresh-label").textContent = "Syncing…";
-  await load();
-  $("refresh-label").textContent = "Refresh";
+  const button=$("refresh"),label=$("refresh-label");
+  if(button.disabled)return;
+  button.disabled=true;button.classList.add("refreshing");label.textContent="Syncing…";
+  try{const ok=await load();toast(ok?"Data refreshed":"Could not refresh data",ok?"success":"error");}
+  catch(e){toast(e.message||"Refresh failed","error");}
+  finally{button.disabled=false;button.classList.remove("refreshing");label.textContent="Refresh";}
 };
 $("pause-all").onclick = async () => { try{ await request("/api/account/pause_all", {method:"POST"}); toast("Pause state updated"); load(); }catch(e){ toast(e.message,"error"); } };
 $("clear-logs").onclick = async () => { try{ await request("/api/logs/clear", {method:"POST"}); toast("Activity log cleared"); load(); }catch(e){ toast(e.message,"error"); } };

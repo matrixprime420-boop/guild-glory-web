@@ -768,6 +768,10 @@ div[hidden]{display:none!important}
   background:linear-gradient(135deg,#565449,#292a22)!important;
   border-color:#d8cfbc!important;color:#fff!important;
 }
+.ref:disabled,.ch-sync-btn:disabled,.dtl-bar-btn:disabled{opacity:.62!important;cursor:wait!important;transform:none!important;filter:none!important}
+.ref .fa-rotate,.ch-sync-btn .fa-arrows-rotate,.dtl-bar-btn .fa-arrows-rotate{transition:transform .2s}
+.refreshing .fa-rotate,.refreshing .fa-arrows-rotate{animation:dashboardRefreshSpin .75s linear infinite}
+@keyframes dashboardRefreshSpin{to{transform:rotate(360deg)}}
 .ref:disabled,.ch-sync-btn:disabled,.dtl-bar-btn:disabled {opacity:.62;cursor:wait;transform:none!important}
 .purchase-open,.purchase-submit,.small-action {
   padding:13px 16px!important;
@@ -808,6 +812,16 @@ div[hidden]{display:none!important}
 .push-preference{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:13px;padding:14px;border:1px solid rgba(160,165,138,.3);border-radius:13px;background:linear-gradient(120deg,rgba(160,165,138,.15),rgba(216,207,188,.06))}.push-preference-copy{min-width:0;display:flex;flex-direction:column;gap:6px}.push-preference-copy b{font-size:12px}.push-preference-copy b i{color:#d8cfbc;margin-right:5px}.push-preference-copy span{font-size:10px;line-height:1.5;color:#c3bfaf}.push-actions{display:flex;gap:6px;flex-shrink:0}.push-enable-btn,.push-disable-btn{min-height:36px;padding:8px 12px;border-radius:9px;border:0;background:linear-gradient(110deg,#a0a58a,#d8cfbc);color:#161710;font-size:10px;font-weight:900;cursor:pointer;white-space:nowrap}.push-disable-btn{border:1px solid rgba(216,207,188,.22);background:rgba(255,255,255,.06);color:#f2ead8}.push-enable-btn:disabled,.push-disable-btn:disabled{opacity:.55;cursor:wait}
 .inbox-list-head{display:flex;align-items:center;justify-content:space-between;padding:5px 18px 9px;font-size:11px}.inbox-list-head button{border:0;background:none;color:#d8cfbc;font-size:10px;font-weight:800;cursor:pointer}.inbox-list{overflow:auto;min-height:90px;padding:0 13px 12px}.inbox-item{display:flex;align-items:flex-start;gap:11px;padding:12px 10px;border:1px solid rgba(216,207,188,.1);border-radius:12px;background:rgba(0,0,0,.18);margin-bottom:8px;cursor:pointer}.inbox-item.unread{border-color:rgba(216,207,188,.27);background:rgba(160,165,138,.09)}.inbox-item-icon{width:32px;height:32px;flex-shrink:0;border-radius:10px;display:grid;place-items:center;background:rgba(216,207,188,.12);color:#d8cfbc}.inbox-item-main{min-width:0;flex:1}.inbox-item-main b{display:block;font-size:11px;color:#fff8e8}.inbox-item-main p{font-size:10px;line-height:1.5;color:#bbb7a8;margin-top:4px;overflow-wrap:anywhere}.inbox-item-main small{font-size:9px;color:#888779;display:block;margin-top:5px}.inbox-unread-dot{width:7px;height:7px;flex-shrink:0;border-radius:50%;background:#d8cfbc;margin-top:5px}.inbox-empty{min-height:110px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;color:#888779;font-size:11px}.inbox-empty i{font-size:24px;color:#777868}.inbox-foot{padding:11px 17px;border-top:1px solid rgba(216,207,188,.12);font-size:9px;line-height:1.45;color:#969485}
 @media(max-width:520px){.tb-brand{font-size:12px}.tb-right{gap:5px}.tb-pill{padding:6px 8px;font-size:10px}.inbox-trigger{padding:7px 9px;min-height:32px}.inbox-trigger-label{display:none}.push-preference{align-items:flex-start;flex-direction:column}.push-actions{width:100%}.push-enable-btn,.push-disable-btn{flex:1}.inbox-modal{max-height:88vh;border-radius:16px}.inbox-head{padding:15px}}
+
+/* Refined Inbox bulk-read action */
+.inbox-list-head{gap:12px;min-height:48px;padding:7px 17px 10px}
+.inbox-list-head button{min-height:34px;padding:8px 12px!important;display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid rgba(216,207,188,.35)!important;border-radius:9px;background:linear-gradient(135deg,#4a493d,#23241d)!important;color:#f5efdf!important;font-size:10px;font-weight:850;letter-spacing:.15px;line-height:1;white-space:nowrap;box-shadow:inset 0 1px rgba(255,255,255,.07),0 5px 14px rgba(0,0,0,.2);transition:transform .18s,border-color .18s,filter .18s}
+.inbox-list-head button i{font-size:10px;color:#ded4b8}
+.inbox-list-head button:hover:not(:disabled){transform:translateY(-1px);border-color:rgba(232,220,188,.7)!important;filter:brightness(1.12)}
+.inbox-list-head button:active:not(:disabled){transform:translateY(0)}
+.inbox-list-head button:disabled{opacity:.58;cursor:wait}
+@media(max-width:360px){.inbox-list-head{padding-left:12px;padding-right:12px}.inbox-list-head button{padding:7px 9px!important;font-size:9px}}
+
 </style>
 
 </head>
@@ -917,7 +931,7 @@ div[hidden]{display:none!important}
                     <div class="card-title">My Guilds</div>
                     <span class="gh-badge" id="groups-count">0</span></div>
                 <div class="gh-r"><span id="last-updated">0s ago</span>
-                    <button type="button" class="ref" onclick="manualRefresh()"><i class="fa-solid fa-rotate"></i>Refresh</button></div>
+                    <button type="button" class="ref" onclick="manualRefresh(this)"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
             </div>
 
             <div class="squad-toolbar" id="squad-toolbar" style="display:none">
@@ -976,7 +990,7 @@ div[hidden]{display:none!important}
     <div class="tab-page" id="page-transactions">
         <div class="card">
             <div class="groups-head"><div class="gh-l"><div class="card-ic"><i class="fa-solid fa-receipt"></i></div><div class="card-title">Transaction History</div><span class="gh-badge" id="transaction-count">0</span></div>
-                <button type="button" class="ref" onclick="loadTransactions()"><i class="fa-solid fa-rotate"></i>Refresh</button></div>
+                <button type="button" class="ref" onclick="refreshDashboardAction(this,loadTransactions)"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
             <div id="transactions-list"><div class="empty-groups"><div class="box"><i class="fa-solid fa-receipt"></i></div><div class="t1">No transactions yet</div><div class="t2">Your credit purchases will appear here.</div></div></div>
         </div>
     </div>
@@ -1070,7 +1084,7 @@ div[hidden]{display:none!important}
             <div class="push-preference-copy"><b><i class="fa-solid fa-bell"></i> Browser Push Notifications</b><span id="push-permission-text">Enable notifications to receive admin updates even when the dashboard is closed.</span></div>
             <div class="push-actions"><button type="button" class="push-enable-btn" id="push-enable-btn" onclick="enablePushNotifications()">Enable Notifications</button><button type="button" class="push-disable-btn" id="push-disable-btn" onclick="disablePushNotifications()" hidden>Disable</button></div>
         </div>
-        <div class="inbox-list-head"><b>Recent notifications</b><button type="button" onclick="markAllInboxRead()">Mark all read</button></div>
+        <div class="inbox-list-head"><b>Recent notifications</b><button id="mark-inbox-read-btn" type="button" onclick="markAllInboxRead()"><i class="fa-solid fa-check-double"></i><span>Mark all read</span></button></div>
         <div class="inbox-list" id="inbox-list"><div class="inbox-empty"><i class="fa-regular fa-bell-slash"></i><span>Loading notifications…</span></div></div>
         <div class="inbox-foot" id="inbox-foot">Push notifications require HTTPS and browser permission.</div>
     </section>
@@ -1886,7 +1900,8 @@ function _findSquad(groupOrClanId){
 }
 
 async function refreshClanLive(clanId, region, btn){
-    if(btn){ btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>Syncing...'; }
+    const oldHtml=btn?btn.innerHTML:"";
+    if(btn){ btn.disabled = true; btn.classList.add("refreshing"); btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Syncing…</span>'; }
     try{
         const r = await fetch("/api/clan/info?clan_id=" + encodeURIComponent(clanId) + "&region=" + encodeURIComponent(region || "BD") + "&refresh=1");
         const d = await r.json();
@@ -1902,7 +1917,7 @@ async function refreshClanLive(clanId, region, btn){
         }
     }catch(e){ toast("Network error", "error"); }
     finally {
-        if(btn){ btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i>Sync Guild Info'; }
+        if(btn){ btn.disabled = false; btn.classList.remove("refreshing"); btn.innerHTML = oldHtml; }
     }
 }
 
@@ -2795,11 +2810,15 @@ async function loadInboxNotifications(){
     }catch(e){}finally{_inboxRefreshBusy = false;}
 }
 async function markAllInboxRead(){
+    const button=document.getElementById("mark-inbox-read-btn");
+    if(button){button.disabled=true;button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i><span>Marking…</span>'; }
     try{
         const r = await fetch("/api/user/notifications/read", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({all:true})});
         const d = await r.json();
-        if(d.ok){_inboxNotifications.forEach(x=>x.read=true);setInboxUnread(0);loadInboxNotifications();}
+        if(d.ok){_inboxNotifications.forEach(x=>x.read=true);setInboxUnread(0);await loadInboxNotifications();toast("All notifications marked as read","success");}
+        else{toast(d.error||"Could not update inbox","error");}
     }catch(e){toast("Could not update inbox", "error");}
+    finally{if(button){button.disabled=false;button.innerHTML='<i class="fa-solid fa-check-double"></i><span>Mark all read</span>';}}
 }
 async function openInboxNotification(id){
     const item = _inboxNotifications.find(x=>String(x.id)===String(id));
@@ -2908,7 +2927,17 @@ async function disablePushNotifications(){
 }
 
 
-function manualRefresh(){ loadBots(); loadMe(); toast("Refreshed", "info"); }
+async function refreshDashboardAction(button, action){
+    if(button && button.disabled)return;
+    const oldHtml=button?button.innerHTML:"";
+    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i><span>Refreshing…</span>'; }
+    try{await action();toast("Data refreshed","success");}
+    catch(e){toast("Could not refresh data","error");}
+    finally{if(button){button.disabled=false;button.classList.remove("refreshing");button.innerHTML=oldHtml;}}
+}
+async function manualRefresh(button){
+    await refreshDashboardAction(button,async()=>{await loadMe();await loadBots();});
+}
 
 async function logout(){
     await fetch("/api/auth/logout", {method:"POST"});
