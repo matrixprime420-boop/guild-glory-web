@@ -118,6 +118,9 @@ os.makedirs(ASSETS_DIR, exist_ok=True)
 
 TOKEN_CACHE_TTL = 21600
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "MATRIX")
+# Admin unlock is restricted to this one allowed Gmail address. This is an
+# email allow-list + password check, not Google OAuth identity verification.
+ADMIN_EMAIL = "matrixprime420@gmail.com"
 
 # Battle Royale Configuration (Strictly BR Mode)
 BR_MODE_ID = 1
@@ -545,7 +548,20 @@ def load_site_settings() -> dict:
     return {
         "payment_id": str(data.get("payment_id", "") or "").strip()[:100],
         "enabled_regions": enabled,
+        "whatsapp_url": str(data.get("whatsapp_url", "") or "").strip()[:300],
+        "telegram_url": str(data.get("telegram_url", "") or "").strip()[:300],
     }
+
+
+def _normalize_contact_url(value: Any, allowed_hosts: tuple) -> str:
+    raw = str(value or "").strip()[:300]
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if parsed.scheme != "https" or not any(host == h or host.endswith("." + h) for h in allowed_hosts):
+        return ""
+    return raw
 
 
 def save_site_settings(data: dict) -> None:
@@ -553,6 +569,8 @@ def save_site_settings(data: dict) -> None:
         "payment_id": str(data.get("payment_id", "") or "").strip()[:100],
         "enabled_regions": [str(code).upper() for code in data.get("enabled_regions", [])
                             if str(code).upper() in REGION_OPTIONS],
+        "whatsapp_url": _normalize_contact_url(data.get("whatsapp_url"), ("wa.me", "whatsapp.com", "api.whatsapp.com")),
+        "telegram_url": _normalize_contact_url(data.get("telegram_url"), ("t.me", "telegram.me")),
         "updated_at": time.time(),
     }
     _save_json_file(SITE_SETTINGS_FILE, normalized)
@@ -581,22 +599,29 @@ def save_site_controls(data: dict) -> dict:
     _save_json_file(SITE_CONTROLS_FILE, current)
     return current
 
-def _maintenance_response() -> aiohttp.web.Response:
+def _maintenance_response(request_path: str = "/dashboard") -> aiohttp.web.Response:
     controls = load_site_controls()
     message = (controls.get("maintenance_message") or "We are upgrading MATRIX GLORY.").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     html = f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>MATRIX GLORY · Maintenance</title><style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 20% 10%,#34352c,#11120d 55%,#090a08);color:#f7f1e4;font-family:Inter,Arial,sans-serif}}main{{width:min(560px,100%);padding:36px;border-radius:24px;border:1px solid #77735c66;background:#1c1d16e8;box-shadow:0 28px 90px #0009;text-align:center}}.ic{{width:68px;height:68px;margin:0 auto 20px;border-radius:20px;display:grid;place-items:center;background:linear-gradient(135deg,#a0a58a,#d8cfbc);color:#15160f;font-size:30px}}h1{{margin:0 0 12px;font-size:25px}}p{{margin:0;color:#c8c2b2;line-height:1.7;font-size:14px}}small{{display:block;margin-top:24px;color:#858475;letter-spacing:2px;font-weight:800}}</style></head><body><main><div class='ic'>⚙</div><h1>MATRIX GLORY is under maintenance</h1><p>{message}</p><small>WE WILL BE BACK SOON</small></main></body></html>"""
-    return aiohttp.web.Response(text=html, content_type="text/html", status=503)
+    html = html.replace("</body>", _MAINTENANCE_PAGE_LIVE_SCRIPT + "</body>")
+    return aiohttp.web.Response(text=html, content_type="text/html", status=503, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 _SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;margin:12px auto;max-width:1100px;padding:14px 16px;border:1px solid rgba(216,207,188,.28);border-radius:14px;background:linear-gradient(120deg,rgba(64,62,49,.96),rgba(29,31,24,.97));color:#f7f1e4;font:13px/1.5 Inter,Arial,sans-serif;box-shadow:0 12px 32px #0005}#matrix-site-update b{display:block;margin-bottom:3px;color:#e6d8a9}#matrix-site-update button{float:right;margin-left:12px;border:1px solid #bdb39166;border-radius:8px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-update-dismissed-'+(d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const box=document.createElement('aside');box.id='matrix-site-update';box.innerHTML='<button type="button" aria-label="Dismiss">×</button><b></b><span></span>';box.querySelector('b').textContent=(d.update_title||'New update available')+(d.update_version?' · '+d.update_version:'');box.querySelector('span').textContent=d.update_message;box.querySelector('button').addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
+
+_LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.97);backdrop-filter:blur(18px);color:#fffbf4;font-family:Inter,Arial,sans-serif}#matrix-live-maintenance .mlm-card{width:min(540px,100%);padding:32px;border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,wasMaintenance=false,busy=false;function show(message){if(!box){box=document.createElement('div');box.id='matrix-live-maintenance';box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.';wasMaintenance=true}function hide(){if(box){box.remove();box=null}wasMaintenance=false}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}check();setInterval(check,1500);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()})})();</script>"""
+
+_MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false;async function check(){if(busy)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){location.replace(location.pathname==='/'?'/':location.pathname)}}catch(e){}finally{busy=false}}check();setInterval(check,1500)})();</script>"""
 
 def _serve_user_template(path: str) -> aiohttp.web.Response:
     controls = load_site_controls()
     try:
         with open(path, "r", encoding="utf-8") as f:
             html = f.read()
+        injected = _LIVE_MAINTENANCE_SCRIPT
         if controls.get("update_message"):
-            html = html.replace("</body>", _SITE_UPDATE_SCRIPT + "</body>")
-        return aiohttp.web.Response(text=html, content_type="text/html")
+            injected += _SITE_UPDATE_SCRIPT
+        html = html.replace("</body>", injected + "</body>")
+        return aiohttp.web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
     except OSError:
         return aiohttp.web.Response(text="<h1>Page not found</h1>", status=404, content_type="text/html")
 
@@ -1823,7 +1848,7 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
                                 "uid": str(uid),
                                 "password": password or str(acc.get("password")),
                                 "account_id": str(acc.get("account_id") or uid),
-                                "nickname": acc.get("name") or f"JXE_{str(uid)[-4:]}",
+                                "nickname": acc.get("name") or f"MTX_{str(uid)[-4:]}",
                                 "region": (region_override or acc.get("region") or region).upper(),
                                 "level": int(acc.get("level", 2) or 2),
                                 "exp": int(acc.get("exp", 48) or 48),
@@ -1931,7 +1956,7 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
                     return v["data"]
                 return v if v is not None else d
 
-            nickname = _gf(4) or f"JXE_{str(uid)[-4:]}"
+            nickname = _gf(4) or f"MTX_{str(uid)[-4:]}"
             level = int(_gf(6, 1) or 1)
             exp = int(_gf(7, 0) or 0)
             likes = int(_gf(8, 0) or 0)
@@ -1982,7 +2007,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
 
     bot_state.register_account(
         uid=uid_str,
-        nickname=account_data.get("nickname", f"JXE_{uid_str[-4:]}"),
+        nickname=account_data.get("nickname", f"MTX_{uid_str[-4:]}"),
         region=region,
         level=account_data.get("level", 1),
         exp=account_data.get("exp", 0),
@@ -2305,7 +2330,7 @@ async def account_loop_guest(uid: str, password: str, region_override: Optional[
 
 
 # ==================== FOUR-ACCOUNT SQUAD CREATION ====================
-async def create_four_accounts(region: str, clan_id: str, count: int = 4, password_prefix: str = "JXE", owner_username: Optional[str] = None):
+async def create_four_accounts(region: str, clan_id: str, count: int = 4, password_prefix: str = "MTX", owner_username: Optional[str] = None):
     bot_state.creating = True
     bot_state.create_progress = []
     bot_state.create_meta = {
@@ -2347,7 +2372,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             lambda: AccountGenerator.generate_batch(
                 count=count,
                 region=region,
-                prefix="JXE",
+                prefix="MTX",
                 active_mode=True,
                 callback=_prog
             )
@@ -2408,7 +2433,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 "uid": uid_s,
                 "password": str(a["password"]),
                 "account_id": str(a.get("account_id") or uid_s),
-                "nickname": str(a.get("name") or a.get("nickname") or f"JXE_{uid_s[-4:]}"),
+                "nickname": str(a.get("name") or a.get("nickname") or f"MTX_{uid_s[-4:]}"),
                 "region": region,
                 "level": int(a.get("level", 2) or 2),
                 "exp": int(a.get("exp", 48) or 48),
@@ -2441,7 +2466,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             acc_id_s = str(a.get("account_id") or uid_s)
             bot_state.register_account(
                 uid=acc_id_s,
-                nickname=str(a.get("name") or a.get("nickname") or f"JXE_{uid_s[-4:]}"),
+                nickname=str(a.get("name") or a.get("nickname") or f"MTX_{uid_s[-4:]}"),
                 region=region,
                 level=int(a.get("level", 2) or 2),
                 exp=int(a.get("exp", 48) or 48),
@@ -2476,21 +2501,21 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
 async def serve_index(request):
     session = _current_user(request)
     if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
-        return _maintenance_response()
+        return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"))
 
 
 async def serve_dashboard(request):
     session = _current_user(request)
     if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
-        return _maintenance_response()
+        return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"))
 
 
 async def serve_login(request):
     session = _current_user(request)
     if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
-        return _maintenance_response()
+        return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"))
 
 
@@ -2671,7 +2696,7 @@ async def api_create_team(request):
         if bot_state.creating:
             return aiohttp.web.json_response({"ok": False, "error": "Creation already in progress"})
         count = max(1, min(4, count))
-        asyncio.create_task(create_four_accounts(region, clan_id, count, "JXE"))
+        asyncio.create_task(create_four_accounts(region, clan_id, count, "MTX"))
         return aiohttp.web.json_response({"ok": True, "msg": f"Creating {count} JXE bots for {region}..."})
     except Exception as e:
         return aiohttp.web.json_response({"ok": False, "error": str(e)})
@@ -3065,6 +3090,14 @@ async def api_user_notifications_read(request):
     return aiohttp.web.json_response({"ok": True})
 
 
+async def api_admin_push_admin_status(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    items = _load_push_subscriptions().get("__admin__", [])
+    return aiohttp.web.json_response({"ok": True, "available": _push_library_available(), "devices": len(items) if isinstance(items, list) else 0})
+
+
 async def api_admin_push_status(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
@@ -3104,6 +3137,53 @@ async def _send_one_web_push(subscription: dict, payload: dict, private_key_path
         response = getattr(exc, "response", None)
         status = getattr(response, "status_code", None) or getattr(response, "status", None)
         return False, status
+
+
+def _create_user_notification(username: str, title: str, message: str, url: str = "/dashboard") -> str:
+    notification_id = secrets.token_hex(12)
+    rows = _load_user_notifications()
+    rows.append({"id": notification_id, "username": str(username), "title": str(title)[:80],
+                 "message": str(message)[:500], "url": url if str(url).startswith("/") and not str(url).startswith("//") else "/dashboard",
+                 "created": time.time(), "read": False})
+    _save_user_notifications(rows)
+    return notification_id
+
+
+async def _send_push_to_account(username: str, title: str, message: str, url: str, notification_id: Optional[str] = None) -> dict:
+    """Best-effort Web Push delivery to one account/device group."""
+    subscriptions = _load_push_subscriptions()
+    entries = subscriptions.get(str(username), [])
+    if not isinstance(entries, list) or not entries or not _push_library_available():
+        return {"devices": len(entries) if isinstance(entries, list) else 0, "sent": 0, "failed": 0}
+    try:
+        config = _get_vapid_key_config()
+    except Exception:
+        return {"devices": len(entries), "sent": 0, "failed": len(entries)}
+    nid = notification_id or secrets.token_hex(12)
+    safe_url = str(url or "/dashboard")
+    if not safe_url.startswith("/") or safe_url.startswith("//") or "\\" in safe_url:
+        safe_url = "/dashboard"
+    payload = {"id": nid, "title": str(title)[:80], "body": str(message)[:240], "url": safe_url,
+               "icon": "/assets/guild-emblem.png", "badge": "/assets/guild-emblem.png",
+               "tag": "matrix-glory-" + nid, "timestamp": int(time.time() * 1000)}
+    results = await asyncio.gather(*[_send_one_web_push(item, payload, config["private_key_path"], config["subject"]) for item in entries], return_exceptions=True)
+    sent = 0
+    expired = set()
+    failed = 0
+    for item, result in zip(entries, results):
+        if isinstance(result, tuple) and result[0]:
+            sent += 1
+        else:
+            failed += 1
+            status = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+            if status in (404, 410):
+                expired.add(str(item.get("endpoint") or ""))
+    if expired:
+        subscriptions[str(username)] = [item for item in entries if str(item.get("endpoint") or "") not in expired]
+        if not subscriptions[str(username)]:
+            subscriptions.pop(str(username), None)
+        _save_push_subscriptions(subscriptions)
+    return {"devices": len(entries), "sent": sent, "failed": failed}
 
 
 async def api_admin_push_send(request):
@@ -3245,6 +3325,10 @@ async def api_login(request):
     user_rec = users.get(u)
     if not user_rec or user_rec.get("password") != _hash_password(p):
         return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
+    # Legacy admin rows must not bypass the owner Gmail allow-list through
+    # the public customer login endpoint.
+    if user_rec.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Admin accounts must use the authorized owner unlock page."}, status=403)
     ban = user_rec.get("ban") or {}
     if ban:
         if ban.get("type") == "permanent" or float(ban.get("until") or 0) > time.time():
@@ -3294,6 +3378,8 @@ async def api_public_config(request):
     return aiohttp.web.json_response({
         "ok": True,
         "payment_id": settings["payment_id"],
+        "whatsapp_url": settings.get("whatsapp_url", ""),
+        "telegram_url": settings.get("telegram_url", ""),
         "regions": [
             {"code": code, "label": label}
             for code, label in REGION_OPTIONS.items()
@@ -3380,7 +3466,10 @@ async def api_user_payment_create(request):
     }
     payments.append(payment)
     save_payments(payments)
-    return aiohttp.web.json_response({"ok": True, "payment": payment})
+    admin_message = f"@{s['username']} submitted {credits} credits ({payment['amount_usdt']:.2f} USDT). Tap to review and verify."
+    admin_push = await _send_push_to_account("__admin__", "New Payment Request", admin_message, "/admin-panel#page-payments", payment["id"])
+    payment["admin_alert_sent"] = int(admin_push.get("sent", 0))
+    return aiohttp.web.json_response({"ok": True, "payment": payment, "admin_alert": admin_push})
 
 
 async def api_user_transactions(request):
@@ -3507,7 +3596,7 @@ async def api_start_guild(request):
         "at": time.time()
     })
     save_users(users)
-    asyncio.create_task(create_four_accounts(region, guild_id, count, "JXE", owner_username=s["username"]))
+    asyncio.create_task(create_four_accounts(region, guild_id, count, "MTX", owner_username=s["username"]))
     return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"]})
 
 
@@ -3594,7 +3683,7 @@ async def api_teams(request):
             bots_live.append({
                 "uid": str(live.get("uid") or gid),
                 "auth_uid": auid,
-                "nickname": live.get("nickname") or a.get("nickname") or f"JXE_{auid[-4:]}",
+                "nickname": live.get("nickname") or a.get("nickname") or f"MTX_{auid[-4:]}",
                 "status": st,
                 "is_paused": paused,
                 "active_matches": am,
@@ -3850,7 +3939,7 @@ async def api_squad_info(request):
             account_id = str(a.get("account_id", "")).strip()
             acc_info = bot_state.get_account(auth_uid) or bot_state.get_account(account_id)
             token = acc_info.get("token") or (token_cache.get(auth_uid) or {}).get("token") or a.get("jwt_token") or a.get("token") or ""
-            nickname = acc_info.get("nickname") or a.get("nickname") or f"JXE_{auth_uid[-4:]}"
+            nickname = acc_info.get("nickname") or a.get("nickname") or f"MTX_{auth_uid[-4:]}"
             bots.append({
                 "nickname": nickname,
                 "account_id": account_id or auth_uid,
@@ -4269,8 +4358,11 @@ async def api_clan_reset_baseline(request):
 async def api_admin_login(request):
     try:
         body = await request.json()
+        email = str(body.get("email", "")).strip().lower()
+        if not email or email != ADMIN_EMAIL:
+            return aiohttp.web.json_response({"ok": False, "error": "This Gmail account is not authorized for admin access."}, status=403)
         if str(body.get("password", "")) != ADMIN_PASSWORD:
-            return aiohttp.web.json_response({"ok": False, "error": "Incorrect admin password"})
+            return aiohttp.web.json_response({"ok": False, "error": "Incorrect admin password"}, status=403)
         token = _make_session_token()
         _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
         resp = aiohttp.web.json_response({"ok": True})
@@ -4283,19 +4375,36 @@ async def api_admin_login(request):
 async def api_admin_create_coupon(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
-    body = await request.json()
-    credits = max(1, int(body.get("credits", 1)))
-    count = max(1, min(20, int(body.get("count", 1))))
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        credits = int(body.get("credits", 1))
+        count = max(1, min(20, int(body.get("count", 1))))
+    except (TypeError, ValueError):
+        return aiohttp.web.json_response({"ok": False, "error": "Credits and quantity must be whole numbers"}, status=400)
+    if credits < 1 or credits > 1_000_000_000:
+        return aiohttp.web.json_response({"ok": False, "error": "Credits must be between 1 and 1,000,000,000"}, status=400)
+    custom_code = str(body.get("code") or "").strip().upper()
+    if custom_code:
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{2,39}", custom_code):
+            return aiohttp.web.json_response({"ok": False, "error": "Custom code must be 3–40 characters (A–Z, 0–9, _ or -)"}, status=400)
+        count = 1
     coupons = load_coupons()
     codes = []
     now_t = time.time()
-    for _ in range(count):
-        code = "JXE-" + secrets.token_hex(4).upper()
-        coupons[code] = {"credits": credits, "created": now_t, "used_by": None}
+    for index in range(count):
+        code = custom_code if custom_code else "MTX-" + secrets.token_hex(4).upper()
+        while not custom_code and code in coupons:
+            code = "MTX-" + secrets.token_hex(4).upper()
+        if code in coupons:
+            return aiohttp.web.json_response({"ok": False, "error": "This redeem code already exists"}, status=409)
+        coupons[code] = {"credits": credits, "created": now_t, "created_by": s.get("username", "__admin__"), "custom": bool(custom_code), "used_by": None}
         codes.append(code)
     save_coupons(coupons)
-    return aiohttp.web.json_response({"ok": True, "code": codes[0], "codes": codes, "credits": credits, "count": len(codes)})
+    return aiohttp.web.json_response({"ok": True, "code": codes[0], "codes": codes, "credits": credits, "count": len(codes), "custom": bool(custom_code)})
 
 
 async def api_admin_coupons(request):
@@ -4388,39 +4497,47 @@ async def api_admin_payments(request):
 async def api_admin_payment_action(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
     body = await request.json()
     payment_id = str(body.get("payment_id", "")).strip()
     action = str(body.get("action", "")).strip().lower()
+    if action == "cancel":
+        action = "reject"
     payments = load_payments()
     payment = next((item for item in payments if item.get("id") == payment_id), None)
     if not payment:
-        return aiohttp.web.json_response({"ok": False, "error": "Payment request not found"})
+        return aiohttp.web.json_response({"ok": False, "error": "Payment request not found"}, status=404)
     if payment.get("status") != "pending":
-        return aiohttp.web.json_response({"ok": False, "error": "This payment request has already been processed"})
+        return aiohttp.web.json_response({"ok": False, "error": "This payment request has already been processed"}, status=409)
+    username = str(payment.get("username") or "")
+    amount = int(payment.get("credits", 0) or 0)
     if action == "approve":
         users = load_users()
-        user = users.get(payment.get("username", ""))
+        user = users.get(username)
         if not user:
-            return aiohttp.web.json_response({"ok": False, "error": "The payment owner no longer exists"})
-        amount = int(payment.get("credits", 0))
+            return aiohttp.web.json_response({"ok": False, "error": "The payment owner no longer exists"}, status=404)
         if amount < 1:
-            return aiohttp.web.json_response({"ok": False, "error": "Invalid credit amount"})
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid credit amount"}, status=400)
         user["credits"] = int(user.get("credits", 0)) + amount
         save_users(users)
         payment["status"] = "approved"
         payment["approved_at"] = time.time()
-        payment["note"] = f"Admin approved. {amount} credits added to the balance."
-    elif action == "cancel":
-        payment["status"] = "cancelled"
-        payment["cancelled_at"] = time.time()
-        payment["note"] = "Payment request cancelled by admin. No credits were added."
+        payment["note"] = f"Payment verified. {amount} credits added to your balance."
+        notification_title = "Payment Verified"
+        notification_message = f"Your payment was verified successfully. {amount} credits have been added to your account."
+    elif action == "reject":
+        payment["status"] = "rejected"
+        payment["rejected_at"] = time.time()
+        payment["note"] = "Payment was rejected by admin. No credits were added. Contact support if you need help."
+        notification_title = "Payment Not Approved"
+        notification_message = "Your payment could not be verified. No credits were added. Please contact support if you believe this is a mistake."
     else:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid payment action"})
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid payment action"}, status=400)
     payment["processed_by"] = s.get("username", "admin")
     save_payments(payments)
-    return aiohttp.web.json_response({"ok": True, "payment": payment})
-
+    nid = _create_user_notification(username, notification_title, notification_message, "/dashboard")
+    user_push = await _send_push_to_account(username, notification_title, notification_message, "/dashboard", nid)
+    return aiohttp.web.json_response({"ok": True, "payment": payment, "user_notification": {"id": nid, **user_push}})
 
 async def api_admin_tickets(request):
     s = _current_user(request)
@@ -4623,13 +4740,17 @@ async def api_admin_settings(request):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     if request.method == "POST":
         body = await request.json()
-        if "payment_id" in body or "enabled_regions" in body:
+        if any(k in body for k in ("payment_id", "enabled_regions", "whatsapp_url", "telegram_url")):
             site = load_site_settings()
             if "payment_id" in body:
                 site["payment_id"] = str(body.get("payment_id", "") or "").strip()[:100]
             if "enabled_regions" in body and isinstance(body.get("enabled_regions"), list):
                 site["enabled_regions"] = [str(code).upper() for code in body["enabled_regions"]
                                            if str(code).upper() in REGION_OPTIONS]
+            if "whatsapp_url" in body:
+                site["whatsapp_url"] = _normalize_contact_url(body.get("whatsapp_url"), ("wa.me", "whatsapp.com", "api.whatsapp.com"))
+            if "telegram_url" in body:
+                site["telegram_url"] = _normalize_contact_url(body.get("telegram_url"), ("t.me", "telegram.me"))
             save_site_settings(site)
         if "max_concurrent_matches" in body:
             br_engine.MAX_CONCURRENT_MATCHES = max(0, int(body["max_concurrent_matches"]))
@@ -4653,6 +4774,8 @@ async def api_admin_settings(request):
         "match_search_timeout": float(br_engine.MATCH_SEARCH_TIMEOUT),
         "token_cache_ttl": int(br_engine.TOKEN_CACHE_TTL),
         "payment_id": site_settings["payment_id"],
+        "whatsapp_url": site_settings.get("whatsapp_url", ""),
+        "telegram_url": site_settings.get("telegram_url", ""),
         "regions": [
             {"code": code, "label": label, "enabled": code in site_settings["enabled_regions"]}
             for code, label in REGION_OPTIONS.items()
@@ -4678,7 +4801,7 @@ async def api_admin_site_controls(request):
 
 async def api_site_status(request):
     controls = load_site_controls()
-    return aiohttp.web.json_response({"ok": True, "maintenance_enabled": controls["maintenance_enabled"], "maintenance_message": controls["maintenance_message"], "update_version": controls["update_version"], "update_title": controls["update_title"], "update_message": controls["update_message"]})
+    return aiohttp.web.json_response({"ok": True, "maintenance_enabled": controls["maintenance_enabled"], "maintenance_message": controls["maintenance_message"], "update_version": controls["update_version"], "update_title": controls["update_title"], "update_message": controls["update_message"]}, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache", "Expires": "0"})
 
 
 async def api_admin_database_reset(request):
@@ -4973,6 +5096,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/bulk", api_admin_bulk_action)
     app.router.add_get("/api/admin/logs", api_admin_logs)
     app.router.add_get("/api/admin/push/status", api_admin_push_status)
+    app.router.add_get("/api/admin/push/admin-status", api_admin_push_admin_status)
     app.router.add_post("/api/admin/push/send", api_admin_push_send)
     app.router.add_post("/api/admin/push/delete", api_admin_push_delete)
     app.router.add_get("/api/admin/site-controls", api_admin_site_controls)
@@ -5035,7 +5159,7 @@ async def main():
                         "uid": uid,
                         "password": pwd,
                         "account_id": str(a.get("account_id") or uid),
-                        "nickname": str(a.get("nickname") or f"JXE_{uid[-4:]}"),
+                        "nickname": str(a.get("nickname") or f"MTX_{uid[-4:]}"),
                         "region": reg,
                         "level": int(a.get("level", 2) or 2),
                         "exp": int(a.get("exp", 48) or 48),

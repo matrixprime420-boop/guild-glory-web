@@ -72,3 +72,12 @@ From **Push Center**, choose **All Users** or **Specific User**. A selected user
 ### Deployment note
 
 After uploading the updated files, redeploy the service so the new backend routes and `requirements.txt` dependencies are active. Keep the VAPID private key persistent using the environment-variable method above. The browser UI requires HTTPS for Push permission.
+
+## Current owner/admin and live-maintenance update
+
+- The owner email allow-list is fixed in `app.py` to `matrixprime420@gmail.com`; all other email addresses are rejected by the server even if a client changes the form value. Admin access still requires the configured `ADMIN_PASSWORD`. This is an email allow-list plus password, not Google OAuth or a Gmail ownership challenge.
+- While the public site is open, user-facing pages poll the no-cache `/api/site/status` endpoint every 1.5 seconds. Turning maintenance on displays a full-page overlay without reloading an already-open dashboard; turning it off removes the overlay. A visitor already on the maintenance page is automatically returned to the same path after maintenance ends. Admin pages/admin APIs remain accessible.
+- The maintenance status response sends explicit no-cache headers so browsers and reverse proxies do not reuse stale ON/OFF values.
+- Guest-generated nickname prefixes and account-display fallbacks use `MTX` instead of `JXE`.
+- WhatsApp and Telegram buttons below the login/sign-up form are shown only when valid HTTPS support URLs have been configured in **Admin → Maintenance & Updates → Public Support Links**.
+- Payment submission sends a Web Push alert to subscriptions belonging to the reserved admin account (`__admin__`) only. Sign in to the admin panel on the device that should receive alerts and enable **Payment Alerts**. When a payment is approved or rejected, the customer receives an Inbox item and, where enabled, a browser push notification with the outcome.
