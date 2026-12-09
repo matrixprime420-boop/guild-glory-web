@@ -9,6 +9,7 @@ import base64
 import hashlib
 import hmac
 import itertools
+import importlib.util
 import json
 import os
 import random
@@ -25,6 +26,7 @@ import uuid
 import warnings
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 if sys.platform == "win32":
     try:
@@ -87,6 +89,10 @@ NOTICES_FILE = os.path.join(CURRENT_DIR, "notices.json")
 SITE_SETTINGS_FILE = os.path.join(CURRENT_DIR, "site_settings.json")
 PAYMENTS_FILE = os.path.join(CURRENT_DIR, "payments.json")
 SUPPORT_TICKETS_FILE = os.path.join(CURRENT_DIR, "support_tickets.json")
+PUSH_SUBSCRIPTIONS_FILE = os.path.join(CURRENT_DIR, "push_subscriptions.json")
+USER_NOTIFICATIONS_FILE = os.path.join(CURRENT_DIR, "user_notifications.json")
+PUSH_HISTORY_FILE = os.path.join(CURRENT_DIR, "push_history.json")
+VAPID_PRIVATE_KEY_FILE = os.path.join(CURRENT_DIR, "vapid_private.pem")
 REGION_OPTIONS = {
     "BD": "BD - Bangladesh",
     "IND": "IND - India",
@@ -2751,6 +2757,421 @@ async def api_account_restart(request):
         return aiohttp.web.json_response({"ok": False, "error": str(e)})
 
 
+# ==================== NATIVE WEB PUSH NOTIFICATIONS ====================
+# Web Push uses standard browser Push API + Service Worker + VAPID.
+# A generated private key is stored locally on first use. For ephemeral hosts,
+# set VAPID_PRIVATE_KEY and VAPID_PUBLIC_KEY as persistent environment vars.
+
+def _push_library_available() -> bool:
+    return importlib.util.find_spec("pywebpush") is not None
+
+
+def _b64url_no_padding(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+
+def _get_vapid_key_config() -> dict:
+    """Return a stable VAPID key pair, creating a local P-256 key if needed."""
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+    except Exception as exc:
+        raise RuntimeError("cryptography is unavailable; install requirements.txt") from exc
+
+    configured_private = (os.environ.get("VAPID_PRIVATE_KEY") or "").strip()
+    configured_public = (os.environ.get("VAPID_PUBLIC_KEY") or "").strip()
+    key_path = VAPID_PRIVATE_KEY_FILE
+
+    if configured_private:
+        candidate = configured_private.replace("\\n", "\n")
+        if os.path.isfile(candidate):
+            key_path = candidate
+        elif "BEGIN" in candidate and "PRIVATE KEY" in candidate:
+            key_path = os.path.join(CURRENT_DIR, "vapid_private_env.pem")
+            if not os.path.exists(key_path) or open(key_path, "r", encoding="utf-8").read() != candidate:
+                with open(key_path, "w", encoding="utf-8") as key_file:
+                    key_file.write(candidate.rstrip() + "\n")
+                try:
+                    os.chmod(key_path, 0o600)
+                except OSError:
+                    pass
+        else:
+            raise RuntimeError("VAPID_PRIVATE_KEY must be a PEM private key or a readable PEM file path")
+    elif not os.path.exists(key_path):
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        pem = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        try:
+            fd = os.open(key_path, flags, 0o600)
+        except FileExistsError:
+            fd = None  # Another worker generated the key first.
+        if fd is not None:
+            with os.fdopen(fd, "wb") as key_file:
+                key_file.write(pem)
+    else:
+        try:
+            os.chmod(key_path, 0o600)
+        except OSError:
+            pass
+
+    try:
+        with open(key_path, "rb") as key_file:
+            private_key = serialization.load_pem_private_key(key_file.read(), password=None)
+        public_bytes = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.X962,
+            format=serialization.PublicFormat.UncompressedPoint,
+        )
+    except Exception as exc:
+        raise RuntimeError("VAPID private key is invalid; run generate_vapid_keys.py and set the Railway variables") from exc
+
+    derived_public = _b64url_no_padding(public_bytes)
+    if configured_public and configured_public.strip() != derived_public:
+        raise RuntimeError("VAPID_PUBLIC_KEY does not match VAPID_PRIVATE_KEY")
+    return {
+        "private_key_path": key_path,
+        "public_key": derived_public,
+        "subject": (os.environ.get("VAPID_SUBJECT") or "mailto:admin@matrix-cheats.xyz").strip(),
+    }
+
+
+def _load_push_subscriptions() -> dict:
+    value = _load_json_file(PUSH_SUBSCRIPTIONS_FILE, {})
+    return value if isinstance(value, dict) else {}
+
+
+def _save_push_subscriptions(value: dict) -> None:
+    _save_json_file(PUSH_SUBSCRIPTIONS_FILE, value)
+
+
+def _load_user_notifications() -> list:
+    value = _load_json_file(USER_NOTIFICATIONS_FILE, [])
+    return value if isinstance(value, list) else []
+
+
+def _save_user_notifications(value: list) -> None:
+    _save_json_file(USER_NOTIFICATIONS_FILE, value[-10000:])
+
+
+def _load_push_history() -> list:
+    value = _load_json_file(PUSH_HISTORY_FILE, [])
+    return value if isinstance(value, list) else []
+
+
+def _save_push_history(value: list) -> None:
+    _save_json_file(PUSH_HISTORY_FILE, value[-300:])
+
+
+def _valid_push_subscription(subscription: Any) -> bool:
+    if not isinstance(subscription, dict):
+        return False
+    endpoint = str(subscription.get("endpoint") or "")
+    parsed = urlparse(endpoint)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    allowed_hosts = (
+        "fcm.googleapis.com",
+        "push.services.mozilla.com",
+        "updates.push.services.mozilla.com",
+        "push.apple.com",
+        "notify.windows.com",
+        "wns.windows.com",
+    )
+    allowed_host = any(host == domain or host.endswith("." + domain) for domain in allowed_hosts)
+    keys = subscription.get("keys") if isinstance(subscription.get("keys"), dict) else {}
+    p256dh = str(keys.get("p256dh") or "")
+    auth = str(keys.get("auth") or "")
+    return (
+        parsed.scheme == "https" and allowed_host and len(endpoint) <= 3000
+        and 40 <= len(p256dh) <= 200 and 8 <= len(auth) <= 100
+    )
+
+
+async def serve_service_worker(request):
+    path = os.path.join(ASSETS_DIR, "sw.js")
+    if not os.path.isfile(path):
+        return aiohttp.web.Response(status=404, text="Service worker not found")
+    with open(path, "r", encoding="utf-8") as f:
+        body = f.read()
+    return aiohttp.web.Response(
+        text=body,
+        content_type="application/javascript",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Service-Worker-Allowed": "/"},
+    )
+
+
+async def api_push_public_key(request):
+    try:
+        config = _get_vapid_key_config()
+        return aiohttp.web.json_response({
+            "ok": True,
+            "enabled": _push_library_available(),
+            "public_key": config["public_key"],
+            "message": "Web Push is ready" if _push_library_available() else "Install dependencies with pip install -r requirements.txt",
+        })
+    except Exception as exc:
+        return aiohttp.web.json_response({"ok": False, "enabled": False, "error": str(exc)}, status=503)
+
+
+async def api_push_subscribe(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+    subscription = body.get("subscription") if isinstance(body, dict) else None
+    if not _valid_push_subscription(subscription):
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid browser push subscription"}, status=400)
+    username = str(session.get("username") or "")
+    endpoint = str(subscription.get("endpoint"))
+    subscriptions = _load_push_subscriptions()
+
+    # A browser endpoint belongs to the account that most recently enabled it.
+    for owner, entries in list(subscriptions.items()):
+        if not isinstance(entries, list):
+            subscriptions.pop(owner, None)
+            continue
+        subscriptions[owner] = [x for x in entries if isinstance(x, dict) and x.get("endpoint") != endpoint]
+        if not subscriptions[owner]:
+            subscriptions.pop(owner, None)
+
+    current = subscriptions.setdefault(username, [])
+    current.append({
+        "endpoint": endpoint,
+        "keys": {"p256dh": str(subscription["keys"]["p256dh"]), "auth": str(subscription["keys"]["auth"])},
+        "created": time.time(),
+        "user_agent": str(body.get("user_agent") or "")[:300],
+    })
+    subscriptions[username] = current[-8:]
+    _save_push_subscriptions(subscriptions)
+    return aiohttp.web.json_response({"ok": True, "devices": len(subscriptions.get(username, []))})
+
+
+async def api_push_unsubscribe(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    username = str(session.get("username") or "")
+    endpoint = str(body.get("endpoint") or "")
+    subscriptions = _load_push_subscriptions()
+    entries = subscriptions.get(username, [])
+    if endpoint:
+        entries = [x for x in entries if x.get("endpoint") != endpoint]
+    else:
+        entries = []
+    if entries:
+        subscriptions[username] = entries
+    else:
+        subscriptions.pop(username, None)
+    _save_push_subscriptions(subscriptions)
+    return aiohttp.web.json_response({"ok": True})
+
+
+async def api_user_notifications(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    username = str(session.get("username") or "")
+    rows = [item for item in _load_user_notifications() if item.get("username") == username]
+    rows.sort(key=lambda item: item.get("created", 0), reverse=True)
+    subscriptions = _load_push_subscriptions().get(username, [])
+    unread_count = sum(1 for item in rows if not item.get("read", False))
+    summary_only = request.query.get("summary") == "1"
+    return aiohttp.web.json_response({
+        "ok": True,
+        "notifications": [] if summary_only else rows[:100],
+        "unread_count": unread_count,
+        "push_devices": len(subscriptions),
+    })
+
+
+async def api_user_notifications_read(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    username = str(session.get("username") or "")
+    notification_id = str(body.get("id") or "")
+    mark_all = bool(body.get("all"))
+    rows = _load_user_notifications()
+    changed = False
+    for item in rows:
+        if item.get("username") != username:
+            continue
+        if mark_all or (notification_id and item.get("id") == notification_id):
+            item["read"] = True
+            changed = True
+    if changed:
+        _save_user_notifications(rows)
+    return aiohttp.web.json_response({"ok": True})
+
+
+async def api_admin_push_status(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    users = load_users()
+    subscriptions = _load_push_subscriptions()
+    targets = [
+        {"username": username, "devices": len(items) if isinstance(items, list) else 0}
+        for username, items in subscriptions.items()
+        if username in users and not users.get(username, {}).get("is_admin") and isinstance(items, list) and items
+    ]
+    targets.sort(key=lambda x: x["username"])
+    history = sorted(_load_push_history(), key=lambda x: x.get("created", 0), reverse=True)[:30]
+    return aiohttp.web.json_response({
+        "ok": True,
+        "available": _push_library_available(),
+        "subscribed_users": len(targets),
+        "devices": sum(item["devices"] for item in targets),
+        "users": targets,
+        "history": history,
+    })
+
+
+async def _send_one_web_push(subscription: dict, payload: dict, private_key_path: str, subject: str) -> tuple:
+    try:
+        from pywebpush import webpush_async
+        await webpush_async(
+            subscription_info=subscription,
+            data=json.dumps(payload, ensure_ascii=False),
+            vapid_private_key=private_key_path,
+            vapid_claims={"sub": subject},
+            ttl=86400,
+            timeout=12,
+        )
+        return True, None
+    except Exception as exc:
+        response = getattr(exc, "response", None)
+        status = getattr(response, "status_code", None) or getattr(response, "status", None)
+        return False, status
+
+
+async def api_admin_push_send(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    if not _push_library_available():
+        return aiohttp.web.json_response({"ok": False, "error": "Push library is not installed. Run pip install -r requirements.txt and redeploy."}, status=503)
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+    if not isinstance(body, dict):
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+    title = str(body.get("title") or "MATRIX GLORY").strip()[:60]
+    message = str(body.get("message") or "").strip()[:240]
+    target = str(body.get("target") or "all").strip().lower()
+    target_user = str(body.get("username") or "").strip().lower()
+    url = str(body.get("url") or "/dashboard").strip()[:300]
+    if not title or not message:
+        return aiohttp.web.json_response({"ok": False, "error": "Title and message are required"}, status=400)
+    # Only allow same-origin app paths to prevent arbitrary external notification redirects.
+    if not url.startswith("/") or url.startswith("//") or "\\" in url:
+        url = "/dashboard"
+    users = load_users()
+    subscriptions = _load_push_subscriptions()
+    if target == "all":
+        recipients = [u for u, record in users.items() if not record.get("is_admin")]
+        target_label = "All users"
+    else:
+        if target_user not in users or users[target_user].get("is_admin"):
+            return aiohttp.web.json_response({"ok": False, "error": "Choose a valid user"}, status=400)
+        recipients = [target_user]
+        target_label = "@" + target_user
+
+    try:
+        config = _get_vapid_key_config()
+    except Exception as exc:
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=503)
+
+    now = time.time()
+    notification_id = secrets.token_hex(12)
+    inbox_rows = _load_user_notifications()
+    payload = {
+        "id": notification_id,
+        "title": title,
+        "body": message,
+        "url": url,
+        "icon": "/assets/guild-emblem.png",
+        "badge": "/assets/guild-emblem.png",
+        "tag": "matrix-glory-" + notification_id,
+        "timestamp": int(now * 1000),
+    }
+    for username in recipients:
+        inbox_rows.append({
+            "id": notification_id,
+            "username": username,
+            "title": title,
+            "message": message,
+            "url": url,
+            "created": now,
+            "read": False,
+        })
+    _save_user_notifications(inbox_rows)
+
+    delivery_jobs = []
+    for username in recipients:
+        for subscription in subscriptions.get(username, []) if isinstance(subscriptions.get(username, []), list) else []:
+            delivery_jobs.append((username, subscription))
+
+    semaphore = asyncio.Semaphore(20)
+    async def deliver(entry):
+        username, subscription = entry
+        async with semaphore:
+            ok, status = await _send_one_web_push(subscription, payload, config["private_key_path"], config["subject"])
+            return username, subscription.get("endpoint"), ok, status
+
+    results = await asyncio.gather(*(deliver(entry) for entry in delivery_jobs), return_exceptions=False)
+    sent = sum(1 for item in results if item[2])
+    failed = len(results) - sent
+    removed_endpoints = {item[1] for item in results if not item[2] and item[3] in (404, 410)}
+    if removed_endpoints:
+        for username, entries in list(subscriptions.items()):
+            subscriptions[username] = [item for item in entries if item.get("endpoint") not in removed_endpoints]
+            if not subscriptions[username]:
+                subscriptions.pop(username, None)
+        _save_push_subscriptions(subscriptions)
+
+    history = _load_push_history()
+    history.append({
+        "id": notification_id,
+        "title": title,
+        "message": message,
+        "url": url,
+        "target": target_label,
+        "recipients": len(recipients),
+        "devices": len(delivery_jobs),
+        "sent": sent,
+        "failed": failed,
+        "created": now,
+    })
+    _save_push_history(history)
+    return aiohttp.web.json_response({
+        "ok": True,
+        "recipients": len(recipients),
+        "devices": len(delivery_jobs),
+        "sent": sent,
+        "failed": failed,
+        "inbox_saved": len(recipients),
+    })
+
+
 # User Auth APIs
 async def api_register(request):
     body = await request.json()
@@ -4189,6 +4610,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/index", serve_index)
     app.router.add_get("/admin-panel", serve_admin)
     app.router.add_get("/admin-panel/", serve_admin)
+    app.router.add_get("/sw.js", serve_service_worker)
 
     # Static assets
     if os.path.exists(ASSETS_DIR):
@@ -4220,6 +4642,11 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/auth/login", api_login)
     app.router.add_post("/api/auth/logout", api_logout)
     app.router.add_get("/api/auth/me", api_me)
+    app.router.add_get("/api/push/public-key", api_push_public_key)
+    app.router.add_post("/api/push/subscribe", api_push_subscribe)
+    app.router.add_post("/api/push/unsubscribe", api_push_unsubscribe)
+    app.router.add_get("/api/user/notifications", api_user_notifications)
+    app.router.add_post("/api/user/notifications/read", api_user_notifications_read)
     app.router.add_get("/api/public/config", api_public_config)
     app.router.add_post("/api/user/redeem", api_redeem)
     app.router.add_post("/api/user/coupon/create", api_user_create_coupon)
@@ -4256,6 +4683,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/settings", api_admin_settings)
     app.router.add_post("/api/admin/bulk", api_admin_bulk_action)
     app.router.add_get("/api/admin/logs", api_admin_logs)
+    app.router.add_get("/api/admin/push/status", api_admin_push_status)
+    app.router.add_post("/api/admin/push/send", api_admin_push_send)
 
     return app
 
