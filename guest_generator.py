@@ -36,7 +36,9 @@ except Exception:
 
 # ==================== CONFIG ====================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-ACCOUNTS_FILE = os.path.join(CURRENT_DIR, "accounts.json")
+DATA_DIR = os.path.abspath(os.environ.get("DATA_DIR") or os.path.join(CURRENT_DIR, "data"))
+os.makedirs(DATA_DIR, exist_ok=True)
+ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
 
 
 class Config:
@@ -233,7 +235,7 @@ def create_proto(fields: Dict[Any, Any]) -> bytes:
     return bytes(buf)
 
 _FIELD_102_BYTES = create_proto({8: 3602980918476556118})
-DEVICES_FILE = os.path.join(CURRENT_DIR, "devices.json")
+DEVICES_FILE = os.path.join(DATA_DIR, "devices.json")
 _FILE_LOCK = threading.Lock()
 
 def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: Optional[Tuple[str, str, str, str]] = None) -> None:
@@ -260,6 +262,11 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: 
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(devs, f, indent=2)
             os.replace(tmp, DEVICES_FILE)
+            try:
+                from persistent_store import sync_json_file
+                sync_json_file(DEVICES_FILE)
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -744,6 +751,11 @@ def _save_account_record(data: Dict[str, Any], output_filename: Optional[str] = 
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(existing, f, indent=2)
             os.replace(tmp, filename)
+            try:
+                from persistent_store import sync_json_file
+                sync_json_file(filename)
+            except Exception:
+                pass
         except Exception:
             pass
 

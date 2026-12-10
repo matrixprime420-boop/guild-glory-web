@@ -106,12 +106,15 @@ REGION_LANG = {'ME': 'ar', 'IND': 'hi', 'ID': 'id', 'VN': 'vi', 'TH': 'th', 'BD'
 WEB_HOST = '0.0.0.0'
 WEB_PORT = 20333
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-ACCOUNTS_FILE = os.path.join(CURRENT_DIR, 'accounts.json')
-TOKEN_CACHE_FILE = os.path.join(CURRENT_DIR, 'token_cache.json')
-DEVICES_FILE = os.path.join(CURRENT_DIR, 'devices.json')
-CLAN_STATE_FILE = os.path.join(CURRENT_DIR, 'clan_state.json')
-GLORY_FILE = os.path.join(CURRENT_DIR, 'glory.json')
-TEAMS_DIR = os.path.join(CURRENT_DIR, 'teams')
+DATA_DIR = os.path.abspath(os.environ.get('DATA_DIR') or os.path.join(CURRENT_DIR, 'data'))
+os.makedirs(DATA_DIR, exist_ok=True)
+ACCOUNTS_FILE = os.path.join(DATA_DIR, 'accounts.json')
+TOKEN_CACHE_FILE = os.path.join(DATA_DIR, 'token_cache.json')
+DEVICES_FILE = os.path.join(DATA_DIR, 'devices.json')
+CLAN_STATE_FILE = os.path.join(DATA_DIR, 'clan_state.json')
+GLORY_FILE = os.path.join(DATA_DIR, 'glory.json')
+TEAMS_DIR = os.path.join(DATA_DIR, 'teams')
+os.makedirs(TEAMS_DIR, exist_ok=True)
 TOKEN_CACHE_TTL = 21600
 START_MATCH_INTERVAL = 0.15
 NEW_MATCH_DELAY = 0.005
@@ -329,6 +332,11 @@ def _gen_save_account(uid, pwd):
     try:
         with open(filename, 'w', encoding='utf-8') as f:
             json.dump(accounts, f, indent=2)
+        try:
+            from persistent_store import sync_json_file
+            sync_json_file(filename)
+        except Exception:
+            pass
     except Exception as e:
         print(f'  Save error: {e}')
 
@@ -391,6 +399,11 @@ def _atomic_write_json_sync(path: str, payload_str: str) -> None:
             with open(tmp, 'w', encoding='utf-8') as f:
                 f.write(payload_str)
             os.replace(tmp, path)
+            try:
+                from persistent_store import sync_json_file
+                sync_json_file(path)
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -4403,6 +4416,11 @@ async def run_account_worker(ad, label, group_id=None, clan_id=None):
                         try:
                             with open(CLAN_STATE_FILE, 'w', encoding='utf-8') as _cf:
                                 json.dump(sorted(_done2), _cf)
+                            try:
+                                from persistent_store import sync_json_file
+                                sync_json_file(CLAN_STATE_FILE)
+                            except Exception:
+                                pass
                         except Exception:
                             pass
         if USER_GAME_UID:

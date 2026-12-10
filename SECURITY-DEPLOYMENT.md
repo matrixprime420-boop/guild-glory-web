@@ -31,3 +31,16 @@ Admin → Engine Live Tuning → Guest ID Name Prefix is saved in `site_settings
 ## Cloudflare
 
 No Cloudflare account credentials or DNS authorization were present, so the zone cannot be connected from this ZIP. Follow `cloudflare/README.md` to proxy DNS, enable Full (strict) HTTPS, add a Managed Challenge WAF rule, and protect the origin.
+
+
+## Durable data and multi-deploy safety
+
+The application database is `DATA_DIR/matrix_glory.sqlite3`. For production, mount a persistent host volume at `/data` and configure `DATA_DIR=/data` before starting the service. A deploy that replaces source files will then leave application data in the mounted volume. Do not delete or recreate this volume during routine code updates. The first startup imports legacy JSON files and team files where matching new persistent files are absent. SQLite is the primary store; JSON mirrors are retained for compatibility/recovery.
+
+Use one application instance with this SQLite database. SQLite is not a safe shared-write database for multiple horizontally scaled containers over an ordinary mounted filesystem. A multi-instance deployment needs a shared database architecture (for example PostgreSQL) and a corresponding storage migration.
+
+Only enable `TRUST_PROXY_HEADERS=1` behind a trusted reverse proxy that strips and overwrites client-supplied forwarding headers. The recorded client IP is only as accurate as the host/proxy configuration. Older root-level VAPID private-key files are migrated into `DATA_DIR` on first startup when the persistent target key does not already exist. User-Agent plus IP is used for an approximate admin browser-client fingerprint; it does not reveal a hardware device identifier. IP bans block the observed source IP and may affect other users sharing carrier NAT, VPN, office or household networks. Server-side blocking cannot erase assets already cached or downloaded by the browser.
+
+## Audit and notification notes
+
+Audit events and signed-in user-presence snapshots are stored persistently in SQLite. Online means a signed-in user was last observed within 90 seconds. Browser push permission survives normal content updates only when the same HTTPS origin and VAPID key are retained and the user has not cleared/revoked the browser permission. Chrome's Possible spam warning is controlled by Chrome and cannot be disabled by site code.

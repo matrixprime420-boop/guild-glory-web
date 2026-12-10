@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import zipfile
+import sqlite3
 import socket
 import ssl
 import string
@@ -28,6 +29,7 @@ import traceback
 import uuid
 import warnings
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -74,32 +76,44 @@ import StartMatch_pb2
 import reqClan_pb2
 import infoClan_pb2
 from message_ids import MESSAGE_ID_TO_NAME
+
+# Configure durable storage before importing helper modules that define file paths.
+_PRE_IMPORT_CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR_EXPLICIT = bool(os.environ.get("DATA_DIR"))
+_PRE_IMPORT_DATA_DIR = os.path.abspath(os.environ.get("DATA_DIR") or ("/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else os.path.join(_PRE_IMPORT_CURRENT_DIR, "data")))
+os.environ.setdefault("DATA_DIR", _PRE_IMPORT_DATA_DIR)
 from guest_generator import AccountGenerator, build_login_and_data_payloads
 
 # ==================== CONFIGURATION ====================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+# Keep mutable data outside the source tree. On Railway, attach a Volume at /data
+# and set DATA_DIR=/data. Updates to application files then leave the database intact.
+_default_data_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else os.path.join(CURRENT_DIR, "data")
+DATA_DIR = os.path.abspath(os.environ.get("DATA_DIR") or _default_data_dir)
+LEGACY_DATA_DIR = CURRENT_DIR
+DATABASE_FILE = os.path.join(DATA_DIR, "matrix_glory.sqlite3")
 WEB_HOST = "0.0.0.0"
 WEB_PORT = int(os.environ.get("PORT", 20000))
 
-ACCOUNTS_FILE = os.path.join(CURRENT_DIR, "accounts.json")
-TOKEN_CACHE_FILE = os.path.join(CURRENT_DIR, "token_cache.json")
-DEVICES_FILE = os.path.join(CURRENT_DIR, "devices.json")
-GLORY_FILE = os.path.join(CURRENT_DIR, "glory.json")
-CLAN_HISTORY_FILE = os.path.join(CURRENT_DIR, "clan_history.json")
-USERS_FILE = os.path.join(CURRENT_DIR, "users.json")
-COUPONS_FILE = os.path.join(CURRENT_DIR, "coupons.json")
-NOTICES_FILE = os.path.join(CURRENT_DIR, "notices.json")
-SITE_SETTINGS_FILE = os.path.join(CURRENT_DIR, "site_settings.json")
-PAYMENTS_FILE = os.path.join(CURRENT_DIR, "payments.json")
-SUPPORT_TICKETS_FILE = os.path.join(CURRENT_DIR, "support_tickets.json")
-PUSH_SUBSCRIPTIONS_FILE = os.path.join(CURRENT_DIR, "push_subscriptions.json")
-USER_NOTIFICATIONS_FILE = os.path.join(CURRENT_DIR, "user_notifications.json")
-PUSH_HISTORY_FILE = os.path.join(CURRENT_DIR, "push_history.json")
-SITE_CONTROLS_FILE = os.path.join(CURRENT_DIR, "site_controls.json")
-BACKUPS_DIR = os.path.join(CURRENT_DIR, "backups")
-VAPID_PRIVATE_KEY_FILE = os.path.join(CURRENT_DIR, "vapid_private.pem")
-ADMIN_SECURITY_FILE = os.path.join(CURRENT_DIR, "admin_security.json")
-ADMIN_LOGIN_GUARD_FILE = os.path.join(CURRENT_DIR, "admin_login_guard.json")
+ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
+TOKEN_CACHE_FILE = os.path.join(DATA_DIR, "token_cache.json")
+DEVICES_FILE = os.path.join(DATA_DIR, "devices.json")
+GLORY_FILE = os.path.join(DATA_DIR, "glory.json")
+CLAN_HISTORY_FILE = os.path.join(DATA_DIR, "clan_history.json")
+USERS_FILE = os.path.join(DATA_DIR, "users.json")
+COUPONS_FILE = os.path.join(DATA_DIR, "coupons.json")
+NOTICES_FILE = os.path.join(DATA_DIR, "notices.json")
+SITE_SETTINGS_FILE = os.path.join(DATA_DIR, "site_settings.json")
+PAYMENTS_FILE = os.path.join(DATA_DIR, "payments.json")
+SUPPORT_TICKETS_FILE = os.path.join(DATA_DIR, "support_tickets.json")
+PUSH_SUBSCRIPTIONS_FILE = os.path.join(DATA_DIR, "push_subscriptions.json")
+USER_NOTIFICATIONS_FILE = os.path.join(DATA_DIR, "user_notifications.json")
+PUSH_HISTORY_FILE = os.path.join(DATA_DIR, "push_history.json")
+SITE_CONTROLS_FILE = os.path.join(DATA_DIR, "site_controls.json")
+BACKUPS_DIR = os.path.join(DATA_DIR, "backups")
+VAPID_PRIVATE_KEY_FILE = os.path.join(DATA_DIR, "vapid_private.pem")
+ADMIN_SECURITY_FILE = os.path.join(DATA_DIR, "admin_security.json")
+ADMIN_LOGIN_GUARD_FILE = os.path.join(DATA_DIR, "admin_login_guard.json")
 _RAILWAY_PROXY_ENV = any(os.environ.get(name) for name in ("RAILWAY_ENVIRONMENT", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID", "RAILWAY_PUBLIC_DOMAIN"))
 TRUST_PROXY_HEADERS = str(os.environ.get("TRUST_PROXY_HEADERS", "1" if _RAILWAY_PROXY_ENV else "0")).strip().lower() in ("1", "true", "yes", "on")
 ADMIN_PASSWORD_ITERATIONS = 420000
@@ -115,10 +129,12 @@ REGION_OPTIONS = {
     "BR": "BR - Brazil",
     "NA": "NA - North America",
 }
-TEAMS_DIR = os.path.join(CURRENT_DIR, "teams")
+TEAMS_DIR = os.path.join(DATA_DIR, "teams")
 TEMPLATES_DIR = os.path.join(CURRENT_DIR, "templates")
 ASSETS_DIR = os.path.join(CURRENT_DIR, "assets")
 
+os.makedirs(DATA_DIR, exist_ok=True)
+os.makedirs(BACKUPS_DIR, exist_ok=True)
 os.makedirs(TEAMS_DIR, exist_ok=True)
 os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(ASSETS_DIR, exist_ok=True)
@@ -414,25 +430,18 @@ def _load_glory() -> int:
     global _glory_memo
     if _glory_memo is not None:
         return _glory_memo
-    if os.path.exists(GLORY_FILE):
-        try:
-            with open(GLORY_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                _glory_memo = int(data.get("glory", 0))
-                return _glory_memo
-        except Exception:
-            pass
-    return 0
+    data = _load_json_file(GLORY_FILE, {})
+    try:
+        _glory_memo = int(data.get("glory", 0)) if isinstance(data, dict) else 0
+    except (TypeError, ValueError):
+        _glory_memo = 0
+    return _glory_memo
 
 
 def _save_glory(n: int) -> None:
     global _glory_memo
     _glory_memo = int(n)
-    try:
-        with open(GLORY_FILE, "w", encoding="utf-8") as f:
-            json.dump({"glory": n, "updated_at": datetime.now().isoformat()}, f, separators=(",", ":"))
-    except Exception:
-        pass
+    _save_json_file(GLORY_FILE, {"glory": int(n), "updated_at": datetime.now().isoformat()})
 
 
 async def add_glory(n: int = 1) -> int:
@@ -470,65 +479,349 @@ async def _get_total_match_count() -> int:
 
 # ==================== USERS & COUPONS ====================
 def load_users() -> dict:
-    """Load customer accounts; owner admin authentication lives in admin_security.json."""
-    if not os.path.exists(USERS_FILE):
-        save_users({})
+    """Load customer accounts from the persistent SQLite-backed JSON store."""
+    data = _load_json_file(USERS_FILE, {})
+    if not isinstance(data, dict):
         return {}
-    try:
-        with open(USERS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
-            return {}
-        # Remove the obsolete pseudo-admin customer row so its legacy SHA-256
-        # password hash cannot remain as an alternate/weak credential artifact.
-        legacy_admin = data.get("admin")
-        if isinstance(legacy_admin, dict) and legacy_admin.get("is_admin"):
-            data.pop("admin", None)
-            save_users(data)
-        return data
-    except Exception:
-        return {}
+    # Remove the obsolete pseudo-admin customer row so its legacy SHA-256
+    # password hash cannot remain as an alternate/weak credential artifact.
+    legacy_admin = data.get("admin")
+    if isinstance(legacy_admin, dict) and legacy_admin.get("is_admin"):
+        data.pop("admin", None)
+        save_users(data)
+    return data
 
 
 def save_users(users: dict):
-    _save_json_file(USERS_FILE, users)
+    _save_json_file(USERS_FILE, users if isinstance(users, dict) else {})
 
 
 def load_coupons() -> dict:
-    if not os.path.exists(COUPONS_FILE):
-        default_coupons = {
-            "MTX-PRO-GLORY": {"credits": 500, "created": time.time(), "used_by": None},
-            "MTX-WELCOME": {"credits": 50, "created": time.time(), "used_by": None},
-        }
-        save_coupons(default_coupons)
-        return default_coupons
-    try:
-        with open(COUPONS_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    data = _load_json_file(COUPONS_FILE, None)
+    if isinstance(data, dict):
+        return data
+    default_coupons = {
+        "MTX-PRO-GLORY": {"credits": 500, "created": time.time(), "used_by": None},
+        "MTX-WELCOME": {"credits": 50, "created": time.time(), "used_by": None},
+    }
+    save_coupons(default_coupons)
+    return default_coupons
 
 
 def save_coupons(coupons: dict):
-    _save_json_file(COUPONS_FILE, coupons)
+    _save_json_file(COUPONS_FILE, coupons if isinstance(coupons, dict) else {})
+
+
+def _storage_key(path: str) -> str:
+    absolute = os.path.abspath(path)
+    try:
+        return os.path.relpath(absolute, DATA_DIR).replace(os.sep, "/")
+    except ValueError:
+        return os.path.basename(absolute)
+
+
+def _db_connect():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    conn = sqlite3.connect(DATABASE_FILE, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA synchronous=FULL")
+    return conn
+
+
+def _storage_init() -> None:
+    """Create the durable store and import JSON files from older releases once."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(BACKUPS_DIR, exist_ok=True)
+    os.makedirs(TEAMS_DIR, exist_ok=True)
+    with _db_connect() as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=FULL")
+        conn.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at REAL NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at REAL NOT NULL, actor TEXT NOT NULL, category TEXT NOT NULL, action TEXT NOT NULL, ip TEXT NOT NULL, user_agent TEXT NOT NULL, path TEXT NOT NULL, method TEXT NOT NULL, details_json TEXT NOT NULL)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(occurred_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_logs(actor, occurred_at DESC)")
+        conn.execute("CREATE TABLE IF NOT EXISTS user_presence (username TEXT PRIMARY KEY, ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_path TEXT NOT NULL DEFAULT '')")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_presence_seen ON user_presence(last_seen DESC)")
+        conn.execute("CREATE TABLE IF NOT EXISTS ip_bans (ip TEXT PRIMARY KEY, reason TEXT NOT NULL, banned_at REAL NOT NULL, banned_by TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '')")
+        conn.execute("CREATE TABLE IF NOT EXISTS known_admin_clients (client_key TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL, ip TEXT NOT NULL, user_agent TEXT NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS admin_login_page_alerts (client_key TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_alert_at REAL NOT NULL, visit_count INTEGER NOT NULL DEFAULT 1, ip TEXT NOT NULL, user_agent TEXT NOT NULL)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_admin_page_alerts_seen ON admin_login_page_alerts(last_seen DESC)")
+        conn.execute("CREATE TABLE IF NOT EXISTS launch_history (record_key TEXT PRIMARY KEY, username TEXT NOT NULL, launch_at REAL NOT NULL, updated_at REAL NOT NULL, record_json TEXT NOT NULL)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_launch_history_time ON launch_history(launch_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_launch_history_user ON launch_history(username, launch_at DESC)")
+
+    # Copy old source-root JSON data and team files into the new persistent folder.
+    known_files = ["accounts.json", "token_cache.json", "devices.json", "glory.json", "clan_state.json", "clan_history.json", "users.json", "coupons.json", "notices.json", "site_settings.json", "payments.json", "support_tickets.json", "push_subscriptions.json", "user_notifications.json", "push_history.json", "site_controls.json", "admin_security.json", "admin_login_guard.json"]
+    for filename in known_files:
+        old_path = os.path.join(LEGACY_DATA_DIR, filename)
+        new_path = os.path.join(DATA_DIR, filename)
+        if os.path.abspath(old_path) != os.path.abspath(new_path) and os.path.isfile(old_path) and not os.path.isfile(new_path):
+            try:
+                shutil.copy2(old_path, new_path)
+            except OSError:
+                pass
+    for key_file in ("vapid_private.pem", "vapid_private_env.pem"):
+        old_key = os.path.join(LEGACY_DATA_DIR, key_file)
+        new_key = os.path.join(DATA_DIR, key_file)
+        if os.path.abspath(old_key) != os.path.abspath(new_key) and os.path.isfile(old_key) and not os.path.isfile(new_key):
+            try:
+                shutil.copy2(old_key, new_key)
+                os.chmod(new_key, 0o600)
+            except OSError:
+                pass
+    old_teams = os.path.join(LEGACY_DATA_DIR, "teams")
+    if os.path.abspath(old_teams) != os.path.abspath(TEAMS_DIR) and os.path.isdir(old_teams):
+        for root, _, names in os.walk(old_teams):
+            for name in names:
+                if not name.endswith(".json"):
+                    continue
+                source = os.path.join(root, name)
+                rel = os.path.relpath(source, old_teams)
+                target = os.path.join(TEAMS_DIR, rel)
+                if not os.path.exists(target):
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    try:
+                        shutil.copy2(source, target)
+                    except OSError:
+                        pass
+
+    # Import files already in DATA_DIR into the database without overwriting newer rows.
+    candidates = []
+    for name in known_files:
+        candidate = os.path.join(DATA_DIR, name)
+        if os.path.isfile(candidate):
+            candidates.append(candidate)
+    for root, _, names in os.walk(TEAMS_DIR):
+        for name in names:
+            if name.endswith(".json"):
+                candidates.append(os.path.join(root, name))
+    with _db_connect() as conn:
+        for candidate in candidates:
+            key = _storage_key(candidate)
+            if conn.execute("SELECT 1 FROM kv_store WHERE key=?", (key,)).fetchone():
+                continue
+            try:
+                raw = Path(candidate).read_text(encoding="utf-8")
+                json.loads(raw)
+                conn.execute("INSERT OR IGNORE INTO kv_store(key,value_json,updated_at) VALUES(?,?,?)", (key, raw, time.time()))
+            except Exception:
+                # Keep the source file for manual recovery; never replace it with empty data.
+                continue
+
+    # Preserve pre-database launch history independently from customer account records.
+    try:
+        with _db_connect() as conn:
+            users_row = conn.execute("SELECT value_json FROM kv_store WHERE key=?", ("users.json",)).fetchone()
+            legacy_users = json.loads(users_row["value_json"]) if users_row else {}
+            if isinstance(legacy_users, dict):
+                for username, user_record in legacy_users.items():
+                    for index, launch in enumerate((user_record or {}).get("guilds", []) if isinstance(user_record, dict) else []):
+                        if not isinstance(launch, dict):
+                            continue
+                        launch_copy = dict(launch)
+                        launch_copy.setdefault("username", str(username))
+                        launch_id = str(launch_copy.get("launch_id") or "")
+                        identity = launch_id or ("legacy-" + hashlib.sha256((str(username) + "|" + str(index) + "|" + json.dumps(launch_copy, sort_keys=True, default=str)).encode("utf-8")).hexdigest()[:32])
+                        payload = json.dumps(launch_copy, ensure_ascii=False, default=_json_storage_default)
+                        conn.execute("INSERT OR IGNORE INTO launch_history(record_key,username,launch_at,updated_at,record_json) VALUES(?,?,?,?,?)", (identity, str(username)[:80], float(launch_copy.get("at") or 0), time.time(), payload))
+    except Exception:
+        pass
 
 
 def _load_json_file(path: str, default):
+    """Read a JSON object from SQLite, importing a legacy mirror on first access."""
+    key = _storage_key(path)
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            value = json.load(f)
-        return value if isinstance(value, type(default)) else default
-    except (OSError, ValueError, TypeError):
-        return default
+        with _db_connect() as conn:
+            row = conn.execute("SELECT value_json FROM kv_store WHERE key=?", (key,)).fetchone()
+        if row:
+            value = json.loads(row["value_json"])
+            return value if isinstance(value, type(default)) or default is None else default
+    except (sqlite3.Error, ValueError, TypeError):
+        pass
+
+    candidates = [path]
+    legacy_path = os.path.join(LEGACY_DATA_DIR, key.replace("/", os.sep))
+    if os.path.abspath(legacy_path) not in {os.path.abspath(x) for x in candidates}:
+        candidates.append(legacy_path)
+    for candidate in candidates:
+        try:
+            with open(candidate, "r", encoding="utf-8") as f:
+                value = json.load(f)
+            if default is not None and not isinstance(value, type(default)):
+                return default
+            _db_store_json(key, value)
+            return value
+        except (OSError, ValueError, TypeError):
+            continue
+    return default
+
+
+def _json_storage_default(obj):
+    serializer = globals().get("_json_serializer")
+    if serializer:
+        return serializer(obj)
+    if isinstance(obj, (bytes, bytearray)):
+        return {"__bytes__": bytes(obj).hex()}
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _db_store_json(key: str, value) -> None:
+    payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=_json_storage_default)
+    with _db_connect() as conn:
+        conn.execute("INSERT INTO kv_store(key,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at", (key, payload, time.time()))
 
 
 def _save_json_file(path: str, value) -> None:
-    temp_path = path + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(value, f, indent=2, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(temp_path, path)
+    """Commit to SQLite first, then atomically refresh a compatibility JSON mirror."""
+    key = _storage_key(path)
+    _db_store_json(key, value)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temp_path = path + ".tmp"
+        with open(temp_path, "w", encoding="utf-8") as f:
+            json.dump(value, f, indent=2, ensure_ascii=False, default=_json_storage_default)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, path)
+    except OSError:
+        # SQLite remains authoritative even when the optional JSON mirror cannot be written.
+        pass
+
+
+def _delete_json_file(path: str) -> None:
+    key = _storage_key(path)
+    try:
+        with _db_connect() as conn:
+            conn.execute("DELETE FROM kv_store WHERE key=?", (key,))
+    except sqlite3.Error:
+        pass
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _audit_event(action: str, request=None, actor: Optional[str] = None, category: str = "activity", details: Optional[dict] = None) -> None:
+    try:
+        session = _current_user(request) if request is not None else None
+        who = str(actor or (session.get("username") if session else "anonymous"))[:80]
+        ip = _get_client_ip(request) if request is not None else "system"
+        ua = str(request.headers.get("User-Agent", "") if request is not None else "")[:500]
+        path = str(request.path if request is not None else "")[:300]
+        method = str(request.method if request is not None else "")[:12]
+        payload = json.dumps(details or {}, ensure_ascii=False, default=_json_storage_default)
+        with _db_connect() as conn:
+            conn.execute("INSERT INTO audit_logs(occurred_at,actor,category,action,ip,user_agent,path,method,details_json) VALUES(?,?,?,?,?,?,?,?,?)", (time.time(), who, str(category)[:40], str(action)[:120], ip, ua, path, method, payload))
+    except Exception:
+        pass
+
+
+def _record_presence(username: str, request) -> None:
+    if not username or username == "__admin__":
+        return
+    now = time.time()
+    ip = _get_client_ip(request)
+    ua = str(request.headers.get("User-Agent", "") or "")[:500]
+    path = str(request.path or "")[:300]
+    try:
+        with _db_connect() as conn:
+            conn.execute("INSERT INTO user_presence(username,ip,user_agent,first_seen,last_seen,last_path) VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET ip=excluded.ip,user_agent=excluded.user_agent,last_seen=excluded.last_seen,last_path=excluded.last_path", (username, ip, ua, now, now, path))
+    except sqlite3.Error:
+        pass
+
+
+def _is_site_ip_banned(ip: str) -> bool:
+    if not ip or ip == "unknown":
+        return False
+    try:
+        with _db_connect() as conn:
+            return conn.execute("SELECT 1 FROM ip_bans WHERE ip=?", (ip,)).fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def _browser_label(user_agent: str) -> str:
+    ua = str(user_agent or "").lower()
+    browser = "Browser"
+    if "edg/" in ua:
+        browser = "Edge"
+    elif "opr/" in ua or "opera" in ua:
+        browser = "Opera"
+    elif "chrome/" in ua or "crios/" in ua:
+        browser = "Chrome"
+    elif "firefox/" in ua or "fxios/" in ua:
+        browser = "Firefox"
+    elif "safari/" in ua:
+        browser = "Safari"
+    device = "Desktop"
+    if "android" in ua:
+        device = "Android"
+    elif "iphone" in ua or "ipad" in ua or "ipod" in ua:
+        device = "iOS"
+    elif "mobile" in ua:
+        device = "Mobile"
+    return f"{browser} · {device}"
+
+
+def _admin_client_seen(ip: str, user_agent: str) -> bool:
+    ua = str(user_agent or "")[:500]
+    client_key = hashlib.sha256((str(ip) + "|" + ua).encode("utf-8", errors="ignore")).hexdigest()
+    now = time.time()
+    with _db_connect() as conn:
+        row = conn.execute("SELECT 1 FROM known_admin_clients WHERE client_key=?", (client_key,)).fetchone()
+        conn.execute("INSERT INTO known_admin_clients(client_key,first_seen,last_seen,ip,user_agent) VALUES(?,?,?,?,?) ON CONFLICT(client_key) DO UPDATE SET last_seen=excluded.last_seen,ip=excluded.ip,user_agent=excluded.user_agent", (client_key, now, now, str(ip), ua))
+    return row is not None
+
+
+def _admin_login_page_seen(ip: str, user_agent: str, alert_interval: int = 600) -> bool:
+    """Record an unauthenticated admin-login-page client and throttle alerts per IP/UA."""
+    ua = str(user_agent or "")[:500]
+    client_key = hashlib.sha256((str(ip) + "|" + ua).encode("utf-8", errors="ignore")).hexdigest()
+    now = time.time()
+    with _db_connect() as conn:
+        row = conn.execute("SELECT first_seen,last_alert_at FROM admin_login_page_alerts WHERE client_key=?", (client_key,)).fetchone()
+        should_alert = row is None or now - float(row["last_alert_at"] or 0) >= max(60, int(alert_interval))
+        if row is None:
+            conn.execute("INSERT INTO admin_login_page_alerts(client_key,first_seen,last_seen,last_alert_at,visit_count,ip,user_agent) VALUES(?,?,?,?,?,?,?)", (client_key, now, now, now, 1, str(ip), ua))
+        else:
+            conn.execute("UPDATE admin_login_page_alerts SET last_seen=?,last_alert_at=?,visit_count=visit_count+1,ip=?,user_agent=? WHERE client_key=?", (now, now if should_alert else float(row["last_alert_at"] or now), str(ip), ua, client_key))
+    return should_alert
+
+
+def _admin_login_page_alert_recent(ip: str, user_agent: str, within: int = 600) -> bool:
+    ua = str(user_agent or "")[:500]
+    client_key = hashlib.sha256((str(ip) + "|" + ua).encode("utf-8", errors="ignore")).hexdigest()
+    with _db_connect() as conn:
+        row = conn.execute("SELECT last_alert_at FROM admin_login_page_alerts WHERE client_key=?", (client_key,)).fetchone()
+    return bool(row and time.time() - float(row["last_alert_at"] or 0) < max(60, int(within)))
+
+
+def _audit_page_visit(request, session) -> None:
+    actor = str(session.get("username")) if session else "anonymous"
+    page_name = {"/": "Login page", "/login": "Login page", "/dashboard": "User dashboard", "/index": "Operations console", "/admin-panel": "Admin panel"}.get(request.path, request.path)
+    _audit_event("Visited " + page_name, request, actor=actor, category="visit", details={"page": page_name})
+
+
+def _parse_schedule_timestamp(value) -> Optional[float]:
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if float(value) > 0 else None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            # Browser dates are sent as ISO strings with Z; naive values are treated as UTC.
+            from datetime import timezone
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (ValueError, OverflowError):
+        return None
 
 
 def _normalize_guest_prefix(value: Any) -> str:
@@ -577,27 +870,60 @@ def save_site_settings(data: dict) -> None:
 
 def load_site_controls() -> dict:
     data = _load_json_file(SITE_CONTROLS_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    start_at = _parse_schedule_timestamp(data.get("maintenance_start_at"))
+    end_at = _parse_schedule_timestamp(data.get("maintenance_end_at"))
+    now = time.time()
+    scheduled_active = bool(start_at and end_at and start_at <= now < end_at)
+    manual_active = bool(data.get("maintenance_enabled", False))
     return {
-        "maintenance_enabled": bool(data.get("maintenance_enabled", False)),
+        "maintenance_enabled": manual_active,
+        "maintenance_active": bool(manual_active or scheduled_active),
         "maintenance_message": str(data.get("maintenance_message") or "We are upgrading MATRIX GLORY. Please check back shortly.")[:500],
+        "maintenance_start_at": start_at,
+        "maintenance_end_at": end_at,
         "update_version": str(data.get("update_version") or "")[:40],
         "update_title": str(data.get("update_title") or "")[:100],
-        "update_message": str(data.get("update_message") or "")[:1000],
+        "update_message": str(data.get("update_message") or "")[:1200],
+        "update_type": str(data.get("update_type") or "update")[:20],
+        "update_id": str(data.get("update_id") or "")[:80],
         "updated_at": float(data.get("updated_at") or 0),
     }
 
+
 def save_site_controls(data: dict) -> dict:
-    current = load_site_controls()
+    current = _load_json_file(SITE_CONTROLS_FILE, {})
+    if not isinstance(current, dict):
+        current = {}
+    new_message = str(data.get("update_message", current.get("update_message", "")) or "")[:1200]
+    new_title = str(data.get("update_title", current.get("update_title", "")) or "")[:100]
+    old_announcement = (str(current.get("update_title") or ""), str(current.get("update_message") or ""), str(current.get("update_type") or "update"))
+    new_type = str(data.get("update_type", current.get("update_type", "update")) or "update").lower()
+    if new_type not in {"update", "discount", "benefit", "warning", "info"}:
+        new_type = "update"
+    new_announcement = (new_title, new_message, new_type)
     current.update({
-        "maintenance_enabled": bool(data.get("maintenance_enabled", current["maintenance_enabled"])),
-        "maintenance_message": str(data.get("maintenance_message", current["maintenance_message"]) or "")[:500],
-        "update_version": str(data.get("update_version", current["update_version"]) or "")[:40],
-        "update_title": str(data.get("update_title", current["update_title"]) or "")[:100],
-        "update_message": str(data.get("update_message", current["update_message"]) or "")[:1000],
+        "maintenance_enabled": bool(data.get("maintenance_enabled", current.get("maintenance_enabled", False))),
+        "maintenance_message": str(data.get("maintenance_message", current.get("maintenance_message", "We are upgrading MATRIX GLORY. Please check back shortly.")) or "")[:500],
+        "maintenance_start_at": _parse_schedule_timestamp(data.get("maintenance_start_at", current.get("maintenance_start_at"))),
+        "maintenance_end_at": _parse_schedule_timestamp(data.get("maintenance_end_at", current.get("maintenance_end_at"))),
+        "update_version": str(data.get("update_version", current.get("update_version", "")) or "")[:40],
+        "update_title": new_title,
+        "update_message": new_message,
+        "update_type": new_type,
         "updated_at": time.time(),
     })
+    if new_announcement != old_announcement or not current.get("update_id"):
+        current["update_id"] = secrets.token_hex(12)
     _save_json_file(SITE_CONTROLS_FILE, current)
-    return current
+    return load_site_controls()
+
+
+def _maintenance_is_active(controls: Optional[dict] = None) -> bool:
+    item = controls or load_site_controls()
+    return bool(item.get("maintenance_active", item.get("maintenance_enabled", False)))
+
 
 def _maintenance_response(request_path: str = "/dashboard") -> aiohttp.web.Response:
     controls = load_site_controls()
@@ -606,7 +932,7 @@ def _maintenance_response(request_path: str = "/dashboard") -> aiohttp.web.Respo
     html = html.replace("</body>", _MAINTENANCE_PAGE_LIVE_SCRIPT + "</body>")
     return aiohttp.web.Response(text=html, content_type="text/html", status=503, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
-_SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;margin:12px auto;max-width:1100px;padding:14px 16px;border:1px solid rgba(216,207,188,.28);border-radius:14px;background:linear-gradient(120deg,rgba(64,62,49,.96),rgba(29,31,24,.97));color:#f7f1e4;font:13px/1.5 Inter,Arial,sans-serif;box-shadow:0 12px 32px #0005}#matrix-site-update b{display:block;margin-bottom:3px;color:#e6d8a9}#matrix-site-update button{float:right;margin-left:12px;border:1px solid #bdb39166;border-radius:8px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-update-dismissed-'+(d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const box=document.createElement('aside');box.id='matrix-site-update';box.innerHTML='<button type="button" aria-label="Dismiss">×</button><b></b><span></span>';box.querySelector('b').textContent=(d.update_title||'New update available')+(d.update_version?' · '+d.update_version:'');box.querySelector('span').textContent=d.update_message;box.querySelector('button').addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
+_SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;display:flex;gap:14px;align-items:flex-start;margin:14px auto;max-width:1100px;padding:17px 18px;border:1px solid rgba(216,207,188,.25);border-radius:18px;background:linear-gradient(125deg,rgba(44,45,36,.98),rgba(19,21,17,.98));color:#f7f1e4;font:13px/1.55 Inter,Arial,sans-serif;box-shadow:0 18px 48px #0007;overflow:hidden}#matrix-site-update:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#d8cfbc,#7cd7b0)}#matrix-site-update .msu-icon{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border:1px solid #d8cfbc33;border-radius:13px;background:#d8cfbc13;color:#e8dec6;font-size:17px}#matrix-site-update .msu-copy{min-width:0;flex:1}#matrix-site-update .msu-type{display:block;margin-bottom:3px;color:#c9c1a9;font-size:9px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase}#matrix-site-update b{display:block;margin-bottom:4px;color:#fffbf4;font-size:15px}#matrix-site-update .msu-version{display:inline-block;margin-left:7px;padding:2px 7px;border:1px solid #d8cfbc2b;border-radius:99px;color:#d8cfbc;font-size:9px;font-weight:800}#matrix-site-update p{margin:0;color:#d0ccbe;white-space:pre-wrap;overflow-wrap:anywhere}#matrix-site-update button{flex:0 0 auto;border:1px solid #bdb39155;border-radius:9px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800;cursor:pointer}#matrix-site-update[data-type="warning"]{border-color:#c98e7166}#matrix-site-update[data-type="warning"]:before{background:#dc9274}#matrix-site-update[data-type="discount"]:before{background:#75d5ad}#matrix-site-update[data-type="benefit"]:before{background:#82c8e8}@media(max-width:560px){#matrix-site-update{margin:10px 10px;padding:14px;gap:10px}#matrix-site-update .msu-icon{width:34px;height:34px;flex-basis:34px}}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-announcement-dismissed-'+(d.update_id||d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const themes={update:['fa-cloud-arrow-up','WEBSITE UPDATE'],discount:['fa-tags','SPECIAL DISCOUNT'],benefit:['fa-gift','EXTRA BENEFIT'],warning:['fa-triangle-exclamation','IMPORTANT WARNING'],info:['fa-circle-info','ANNOUNCEMENT']};const [icon,label]=themes[d.update_type]||themes.update;const box=document.createElement('aside');box.id='matrix-site-update';box.dataset.type=d.update_type||'update';const ic=document.createElement('div');ic.className='msu-icon';ic.innerHTML='<i class="fa-solid '+icon+'"></i>';const copy=document.createElement('div');copy.className='msu-copy';const type=document.createElement('small');type.className='msu-type';type.textContent=label;const title=document.createElement('b');title.textContent=d.update_title||label; if(d.update_version){const version=document.createElement('span');version.className='msu-version';version.textContent=d.update_version;title.appendChild(version)}const message=document.createElement('p');message.textContent=d.update_message;copy.append(type,title,message);const close=document.createElement('button');close.type='button';close.setAttribute('aria-label','Dismiss announcement');close.textContent='×';close.addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});box.append(ic,copy,close);document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
 
 _LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.97);backdrop-filter:blur(18px);color:#fffbf4;font-family:Inter,Arial,sans-serif}#matrix-live-maintenance .mlm-card{width:min(540px,100%);padding:32px;border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,wasMaintenance=false,busy=false;function show(message){if(!box){box=document.createElement('div');box.id='matrix-live-maintenance';box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.';wasMaintenance=true}function hide(){if(box){box.remove();box=null}wasMaintenance=false}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}check();setInterval(check,1500);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()})})();</script>"""
 
@@ -643,18 +969,12 @@ def save_support_tickets(items: list) -> None:
 
 
 def load_notices() -> list:
-    if not os.path.exists(NOTICES_FILE):
-        return []
-    try:
-        with open(NOTICES_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return []
+    value = _load_json_file(NOTICES_FILE, [])
+    return value if isinstance(value, list) else []
 
 
 def save_notices(notices: list):
-    with open(NOTICES_FILE, "w", encoding="utf-8") as f:
-        json.dump(notices, f, indent=2)
+    _save_json_file(NOTICES_FILE, notices if isinstance(notices, list) else [])
 
 
 def _hash_password(pw: str) -> str:
@@ -680,12 +1000,12 @@ def _current_user(request):
 
 def _admin_password_record() -> dict:
     """Read the persisted owner password hash; bootstrap once from ADMIN_PASSWORD."""
-    if os.path.exists(ADMIN_SECURITY_FILE):
+    stored_record = _load_json_file(ADMIN_SECURITY_FILE, None)
+    if stored_record is not None:
         try:
-            with open(ADMIN_SECURITY_FILE, "r", encoding="utf-8") as handle:
-                record = json.load(handle)
+            record = stored_record
             if not isinstance(record, dict) or record.get("scheme") != "pbkdf2_sha256" or not record.get("password_hash") or not record.get("salt"):
-                raise RuntimeError("admin_security.json is invalid; restore the file or remove it to bootstrap from ADMIN_PASSWORD")
+                raise RuntimeError("admin_security.json is invalid; restore the persistent database backup before owner login")
             return record
         except (OSError, ValueError) as exc:
             raise RuntimeError("Cannot read admin_security.json; admin login is disabled until it is repaired") from exc
@@ -789,8 +1109,9 @@ def _get_client_ip(request) -> str:
             candidates.append(cf_ip)
         forwarded = request.headers.get("X-Forwarded-For", "").strip()
         if forwarded:
-            # Reverse proxies append their observed client address to the right.
-            candidates.append(forwarded.split(",")[-1].strip())
+            # In the standard X-Forwarded-For chain, the original client is leftmost.
+            # Only trust this header when the configured proxy strips/overwrites spoofed input.
+            candidates.append(forwarded.split(",")[0].strip())
         real_ip = request.headers.get("X-Real-IP", "").strip()
         if real_ip:
             candidates.append(real_ip)
@@ -886,12 +1207,7 @@ def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional
         "created_at": time.time(),
         "accounts": accounts,
     }
-    temp_path = path + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(temp_path, path)
+    _save_json_file(path, data)
     _invalidate_teams_memo()
     return gid
 
@@ -907,8 +1223,8 @@ def load_all_team_files() -> list:
     for f in os.listdir(TEAMS_DIR):
         if f.startswith("group_") and f.endswith(".json"):
             try:
-                with open(os.path.join(TEAMS_DIR, f), "r", encoding="utf-8") as fp:
-                    d = json.load(fp)
+                d = _load_json_file(os.path.join(TEAMS_DIR, f), {})
+                if isinstance(d, dict):
                     accs = d.get("accounts", [])
                     if accs:
                         d["uids"] = [str(a.get("uid")) for a in accs if a.get("uid")]
@@ -949,28 +1265,22 @@ def _load_token_cache() -> dict:
     now = time.time()
     if _token_cache_memo and (now - _token_cache_memo_time) < _TOKEN_CACHE_MEMO_TTL:
         return _token_cache_memo
-    if os.path.exists(TOKEN_CACHE_FILE):
-        try:
-            with open(TOKEN_CACHE_FILE, "r", encoding="utf-8") as f:
-                content = f.read().strip()
-            if content:
-                parsed = _json_deserializer(json.loads(content))
-                if isinstance(parsed, dict):
-                    _token_cache_memo = parsed
-                    _token_cache_memo_time = now
-                    return parsed
-        except Exception:
-            pass
+    stored = _load_json_file(TOKEN_CACHE_FILE, {})
+    try:
+        parsed = _json_deserializer(stored) if isinstance(stored, dict) else {}
+        if isinstance(parsed, dict):
+            _token_cache_memo = parsed
+            _token_cache_memo_time = now
+            return parsed
+    except Exception:
+        pass
     return {}
 
 
 def _save_token_cache(cache: dict) -> None:
     global _token_cache_memo, _token_cache_memo_time
     try:
-        tmp = TOKEN_CACHE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cache, f, separators=(",", ":"), default=_json_serializer)
-        os.replace(tmp, TOKEN_CACHE_FILE)
+        _save_json_file(TOKEN_CACHE_FILE, cache)
         _token_cache_memo = cache
         _token_cache_memo_time = time.time()
     except Exception:
@@ -1015,45 +1325,22 @@ def cache_invalidate(uid: str) -> None:
 
 
 def _get_device_for_uid(uid: str) -> dict:
-    devs = {}
-    if os.path.exists(DEVICES_FILE):
-        try:
-            with open(DEVICES_FILE, "r", encoding="utf-8") as f:
-                d = json.load(f)
-                if isinstance(d, dict):
-                    devs = d
-        except Exception:
-            devs = {}
+    # These are game-client emulation headers, not website visitor details.
+    devs = _load_json_file(DEVICES_FILE, {})
+    if not isinstance(devs, dict):
+        devs = {}
     k = str(uid)
     if k in devs and isinstance(devs[k], dict) and devs[k].get("unique_device_id"):
-        if not devs[k].get("client_ip"):
-            devs[k]["client_ip"] = random.choice([
-                f"103.{random.randint(4,15)}.{random.randint(0,255)}.{random.randint(1,254)}",
-                f"27.{random.randint(123,147)}.{random.randint(0,255)}.{random.randint(1,254)}",
-                f"202.{random.randint(134,140)}.{random.randint(0,255)}.{random.randint(1,254)}",
-            ])
         return devs[k]
     nd = {
         "unique_device_id": f"Google|{uuid.uuid4()}",
-        "client_ip": random.choice([
-            f"103.{random.randint(4,15)}.{random.randint(0,255)}.{random.randint(1,254)}",
-            f"27.{random.randint(123,147)}.{random.randint(0,255)}.{random.randint(1,254)}",
-            f"202.{random.randint(134,140)}.{random.randint(0,255)}.{random.randint(1,254)}",
-            f"110.{random.randint(232,235)}.{random.randint(0,255)}.{random.randint(1,254)}",
-        ]),
-        "brand": "Xiaomi",
-        "model": "Xiaomi POCO X3",
-        "gpu_renderer": "Adreno (TM) 618",
-        "system_software": "Android OS 10 / API-29 (QQ3A.200805.001/135998ea76)",
+        "brand": "Android",
+        "model": "Android Device",
+        "gpu_renderer": "Unknown",
+        "system_software": "Android OS",
     }
     devs[k] = nd
-    try:
-        tmp = DEVICES_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(devs, f, indent=2)
-        os.replace(tmp, DEVICES_FILE)
-    except Exception:
-        pass
+    _save_json_file(DEVICES_FILE, devs)
     return nd
 
 
@@ -2008,48 +2295,50 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
 
     region = (region_override or "BD").upper()
 
-    # Fast-path: Check accounts.json for freshly generated account token
-    if os.path.exists(ACCOUNTS_FILE):
-        try:
-            with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
-                acc_list = json.load(f)
-                if isinstance(acc_list, list):
-                    for acc in acc_list:
-                        if str(acc.get("uid")) == str(uid) and acc.get("jwt_token"):
-                            ak = acc.get("aes_ak")
-                            if isinstance(ak, str) and ak:
-                                try: ak = bytes.fromhex(ak)
-                                except Exception: ak = AES_KEY
-                            elif not isinstance(ak, (bytes, bytearray)):
-                                ak = AES_KEY
-                            iv = acc.get("iv_i")
-                            if isinstance(iv, str) and iv:
-                                try: iv = bytes.fromhex(iv)
-                                except Exception: iv = AES_IV
-                            elif not isinstance(iv, (bytes, bytearray)):
-                                iv = AES_IV
-                            account_data = {
-                                "uid": str(uid),
-                                "password": password or str(acc.get("password")),
-                                "account_id": str(acc.get("account_id") or uid),
-                                "nickname": acc.get("name") or f"MTX_{str(uid)[-4:]}",
-                                "region": (region_override or acc.get("region") or region).upper(),
-                                "level": int(acc.get("level", 2) or 2),
-                                "exp": int(acc.get("exp", 48) or 48),
-                                "likes": int(acc.get("likes", 0) or 0),
-                                "token": acc["jwt_token"],
-                                "server_url": acc.get("server_url") or "https://clientbp.ppmainecoonghj.com",
-                                "functional_addrs": acc.get("functional_addrs") or "202.81.106.94:39699",
-                                "informational_addrs": acc.get("informational_addrs") or "202.81.106.13:39801",
-                                "access_token": acc.get("access_token", ""),
-                                "aes_ak": ak,
-                                "iv_i": iv,
-                                "server_time": int(acc.get("server_time") or time.time()),
-                            }
-                            cache_set(str(uid), account_data)
-                            return account_data
-        except Exception:
-            pass
+    # Fast-path: Check the persistent account store for freshly generated tokens.
+    try:
+        acc_list = _load_json_file(ACCOUNTS_FILE, [])
+        if isinstance(acc_list, list):
+            for acc in acc_list:
+                if str(acc.get("uid")) == str(uid) and acc.get("jwt_token"):
+                    ak = acc.get("aes_ak")
+                    if isinstance(ak, str) and ak:
+                        try:
+                            ak = bytes.fromhex(ak)
+                        except Exception:
+                            ak = AES_KEY
+                    elif not isinstance(ak, (bytes, bytearray)):
+                        ak = AES_KEY
+                    iv = acc.get("iv_i")
+                    if isinstance(iv, str) and iv:
+                        try:
+                            iv = bytes.fromhex(iv)
+                        except Exception:
+                            iv = AES_IV
+                    elif not isinstance(iv, (bytes, bytearray)):
+                        iv = AES_IV
+                    account_data = {
+                        "uid": str(uid),
+                        "password": password or str(acc.get("password")),
+                        "account_id": str(acc.get("account_id") or uid),
+                        "nickname": acc.get("name") or f"MTX_{str(uid)[-4:]}",
+                        "region": (region_override or acc.get("region") or region).upper(),
+                        "level": int(acc.get("level", 2) or 2),
+                        "exp": int(acc.get("exp", 48) or 48),
+                        "likes": int(acc.get("likes", 0) or 0),
+                        "token": acc["jwt_token"],
+                        "server_url": acc.get("server_url") or "https://clientbp.ppmainecoonghj.com",
+                        "functional_addrs": acc.get("functional_addrs") or "202.81.106.94:39699",
+                        "informational_addrs": acc.get("informational_addrs") or "202.81.106.13:39801",
+                        "access_token": acc.get("access_token", ""),
+                        "aes_ak": ak,
+                        "iv_i": iv,
+                        "server_time": int(acc.get("server_time") or time.time()),
+                    }
+                    cache_set(str(uid), account_data)
+                    return account_data
+    except Exception:
+        pass
 
     release_v, app_version, login_url = await _get_version_config_cached()
     _BAN_CODES = {1013, 1014, 1015, 10013, 10014, 10015, 4026531857}
@@ -2514,7 +2803,60 @@ async def account_loop_guest(uid: str, password: str, region_override: Optional[
 
 
 # ==================== FOUR-ACCOUNT SQUAD CREATION ====================
-async def create_four_accounts(region: str, clan_id: str, count: int = 4, password_prefix: str = "MTX", owner_username: Optional[str] = None):
+def _persist_launch_history(username: str, launch: dict) -> None:
+    """Keep launch history independently of the customer account JSON record."""
+    try:
+        record = dict(launch or {})
+        record.setdefault("username", str(username))
+        launch_id = str(record.get("launch_id") or "")
+        record_key = launch_id or ("legacy-" + hashlib.sha256((str(username) + "|" + json.dumps(record, sort_keys=True, default=str)).encode("utf-8")).hexdigest()[:32])
+        now = time.time()
+        payload = json.dumps(record, ensure_ascii=False, default=_json_storage_default)
+        with _db_connect() as conn:
+            conn.execute("INSERT INTO launch_history(record_key,username,launch_at,updated_at,record_json) VALUES(?,?,?,?,?) ON CONFLICT(record_key) DO UPDATE SET username=excluded.username,launch_at=excluded.launch_at,updated_at=excluded.updated_at,record_json=excluded.record_json", (record_key, str(username)[:80], float(record.get("at") or now), now, payload))
+    except Exception:
+        pass
+
+
+def _update_launch_history(owner_username: Optional[str], launch_id: Optional[str], status: str, **fields) -> None:
+    """Persist the final outcome against the original launch request."""
+    if not owner_username or not launch_id:
+        return
+    try:
+        users = load_users()
+        user = users.get(str(owner_username))
+        updated_launch = None
+        if isinstance(user, dict):
+            for launch in reversed(user.get("guilds", [])):
+                if str(launch.get("launch_id") or "") == str(launch_id):
+                    launch.update(fields)
+                    launch["status"] = str(status)
+                    launch["finished_at"] = time.time()
+                    updated_launch = dict(launch)
+                    save_users(users)
+                    break
+        # Update by launch ID even if the customer account was removed in the meantime.
+        if updated_launch is None:
+            with _db_connect() as conn:
+                row = conn.execute("SELECT record_json FROM launch_history WHERE record_key=?", (str(launch_id),)).fetchone()
+            if row:
+                updated_launch = json.loads(row["record_json"])
+                updated_launch.update(fields)
+                updated_launch["status"] = str(status)
+                updated_launch["finished_at"] = time.time()
+        if updated_launch is not None:
+            _persist_launch_history(str(owner_username), updated_launch)
+            _audit_event(
+                "Guild launch " + str(status),
+                actor=str(owner_username),
+                category="launch",
+                details={"launch_id": str(launch_id), "guild_id": updated_launch.get("guild_id"), **fields},
+            )
+    except Exception:
+        pass
+
+
+async def create_four_accounts(region: str, clan_id: str, count: int = 4, password_prefix: str = "MTX", owner_username: Optional[str] = None, launch_id: Optional[str] = None):
     bot_state.creating = True
     bot_state.create_progress = []
     bot_state.create_meta = {
@@ -2567,6 +2909,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         if not accounts:
             _prog("[ERR] Account generation failed. Please try again.")
             bot_state.create_meta["active"] = False
+            _update_launch_history(owner_username, launch_id, "failed", failure_reason="Account generation failed")
             return []
 
         bot_state.create_meta["done"] = len(accounts)
@@ -2591,6 +2934,11 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             for a in accounts
         ]
         gid = save_team_file(clan_id, region, team_accounts)
+        _update_launch_history(
+            owner_username, launch_id, "completed",
+            group_id=str(gid), account_count=len(accounts),
+            account_ids=[str(a.get("account_id") or a.get("uid") or "") for a in accounts],
+        )
         _prog(f"[TEAM SAVED] Created Group {gid} ({len(accounts)} bots)")
 
         # Pre-seed session cache with active tokens and real session keys (only when JWT exists)
@@ -2677,6 +3025,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
 
     except Exception as e:
         _prog(f"[ERR] Error during squad creation: {e}")
+        _update_launch_history(owner_username, launch_id, "failed", failure_reason=str(e)[:500])
         return []
     finally:
         bot_state.creating = False
@@ -2686,21 +3035,21 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
 # ==================== WEB HANDLERS & ROUTING ====================
 async def serve_index(request):
     session = _current_user(request)
-    if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
+    if _maintenance_is_active() and not (session and session.get("is_admin")):
         return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"))
 
 
 async def serve_dashboard(request):
     session = _current_user(request)
-    if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
+    if _maintenance_is_active() and not (session and session.get("is_admin")):
         return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"))
 
 
 async def serve_login(request):
     session = _current_user(request)
-    if load_site_controls().get("maintenance_enabled") and not (session and session.get("is_admin")):
+    if _maintenance_is_active() and not (session and session.get("is_admin")):
         return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"))
 
@@ -3046,7 +3395,7 @@ def _get_vapid_key_config() -> dict:
         if os.path.isfile(candidate):
             key_path = candidate
         elif "BEGIN" in candidate and "PRIVATE KEY" in candidate:
-            key_path = os.path.join(CURRENT_DIR, "vapid_private_env.pem")
+            key_path = os.path.join(DATA_DIR, "vapid_private_env.pem")
             if not os.path.exists(key_path) or open(key_path, "r", encoding="utf-8").read() != candidate:
                 with open(key_path, "w", encoding="utf-8") as key_file:
                     key_file.write(candidate.rstrip() + "\n")
@@ -3329,6 +3678,20 @@ async def _send_one_web_push(subscription: dict, payload: dict, private_key_path
         return False, status
 
 
+def _schedule_admin_push_notification(title: str, message: str, url: str, notification_id: str) -> None:
+    """Dispatch admin security push after the page response path has continued."""
+    async def _send():
+        try:
+            await _send_push_to_account("__admin__", title, message, url, notification_id)
+        except Exception as exc:
+            print(f"[Security] Admin push delivery failed: {exc}")
+    try:
+        asyncio.get_running_loop().create_task(_send())
+    except RuntimeError:
+        # There is normally an active aiohttp loop; retain the Inbox record if not.
+        pass
+
+
 def _create_user_notification(username: str, title: str, message: str, url: str = "/dashboard") -> str:
     notification_id = secrets.token_hex(12)
     rows = _load_user_notifications()
@@ -3380,8 +3743,6 @@ async def api_admin_push_send(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    if not _push_library_available():
-        return aiohttp.web.json_response({"ok": False, "error": "Push library is not installed. Run pip install -r requirements.txt and redeploy."}, status=503)
     try:
         body = await request.json()
     except Exception:
@@ -3395,7 +3756,6 @@ async def api_admin_push_send(request):
     url = str(body.get("url") or "/dashboard").strip()[:300]
     if not title or not message:
         return aiohttp.web.json_response({"ok": False, "error": "Title and message are required"}, status=400)
-    # Only allow same-origin app paths to prevent arbitrary external notification redirects.
     if not url.startswith("/") or url.startswith("//") or "\\" in url:
         url = "/dashboard"
     users = load_users()
@@ -3409,40 +3769,39 @@ async def api_admin_push_send(request):
         recipients = [target_user]
         target_label = "@" + target_user
 
-    try:
-        config = _get_vapid_key_config()
-    except Exception as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=503)
-
+    # Persist every announcement to the in-app inbox even when the optional
+    # pywebpush dependency or VAPID configuration is unavailable.
     now = time.time()
     notification_id = secrets.token_hex(12)
     inbox_rows = _load_user_notifications()
     payload = {
-        "id": notification_id,
-        "title": title,
-        "body": message,
-        "url": url,
-        "icon": "/assets/guild-emblem.png",
-        "badge": "/assets/guild-emblem.png",
-        "tag": "matrix-glory-" + notification_id,
-        "timestamp": int(now * 1000),
+        "id": notification_id, "title": title, "body": message, "url": url,
+        "icon": "/assets/guild-emblem.png", "badge": "/assets/guild-emblem.png",
+        # One stable tag per admin announcement stream helps browsers replace
+        # stale notifications instead of accumulating a burst in the tray.
+        "tag": "matrix-glory-admin-announcement", "timestamp": int(now * 1000),
     }
     for username in recipients:
-        inbox_rows.append({
-            "id": notification_id,
-            "username": username,
-            "title": title,
-            "message": message,
-            "url": url,
-            "created": now,
-            "read": False,
-        })
+        inbox_rows.append({"id": notification_id, "username": username, "title": title,
+                           "message": message, "url": url, "created": now, "read": False})
     _save_user_notifications(inbox_rows)
 
+    config = None
+    push_error = ""
+    if _push_library_available():
+        try:
+            config = _get_vapid_key_config()
+        except Exception as exc:
+            push_error = str(exc)[:200]
+    else:
+        push_error = "Web Push dependency is not installed; announcement was saved to the in-app inbox."
+
     delivery_jobs = []
-    for username in recipients:
-        for subscription in subscriptions.get(username, []) if isinstance(subscriptions.get(username, []), list) else []:
-            delivery_jobs.append((username, subscription))
+    if config:
+        for username in recipients:
+            entries = subscriptions.get(username, [])
+            if isinstance(entries, list):
+                delivery_jobs.extend((username, item) for item in entries if isinstance(item, dict))
 
     semaphore = asyncio.Semaphore(20)
     async def deliver(entry):
@@ -3451,7 +3810,7 @@ async def api_admin_push_send(request):
             ok, status = await _send_one_web_push(subscription, payload, config["private_key_path"], config["subject"])
             return username, subscription.get("endpoint"), ok, status
 
-    results = await asyncio.gather(*(deliver(entry) for entry in delivery_jobs), return_exceptions=False)
+    results = await asyncio.gather(*(deliver(entry) for entry in delivery_jobs), return_exceptions=False) if delivery_jobs else []
     sent = sum(1 for item in results if item[2])
     failed = len(results) - sent
     removed_endpoints = {item[1] for item in results if not item[2] and item[3] in (404, 410)}
@@ -3463,35 +3822,30 @@ async def api_admin_push_send(request):
         _save_push_subscriptions(subscriptions)
 
     history = _load_push_history()
-    history.append({
-        "id": notification_id,
-        "title": title,
-        "message": message,
-        "url": url,
-        "target": target_label,
-        "recipients": len(recipients),
-        "devices": len(delivery_jobs),
-        "sent": sent,
-        "failed": failed,
-        "created": now,
-    })
+    history.append({"id": notification_id, "title": title, "message": message, "url": url,
+                    "target": target_label, "recipients": len(recipients), "devices": len(delivery_jobs),
+                    "sent": sent, "failed": failed, "created": now, "inbox_saved": len(recipients),
+                    "push_error": push_error})
     _save_push_history(history)
-    return aiohttp.web.json_response({
-        "ok": True,
-        "recipients": len(recipients),
-        "devices": len(delivery_jobs),
-        "sent": sent,
-        "failed": failed,
-        "inbox_saved": len(recipients),
-    })
+    _audit_event("Admin announcement sent", request, actor="__admin__", category="admin_action",
+                 details={"target": target_label, "recipients": len(recipients), "push_sent": sent, "push_failed": failed})
+    return aiohttp.web.json_response({"ok": True, "recipients": len(recipients), "devices": len(delivery_jobs),
+                                      "sent": sent, "failed": failed, "inbox_saved": len(recipients),
+                                      "push_error": push_error})
 
 
 # User Auth APIs
 async def api_register(request):
-    body = await request.json()
+    ip = _get_client_ip(request)
+    if _is_site_ip_banned(ip):
+        return aiohttp.web.json_response({"ok": False, "error": "This network address is blocked from creating or accessing accounts."}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid request"}, status=400)
     u = str(body.get("username", "")).strip().lower()
     p = str(body.get("password", "")).strip()
-    if not u or len(p) < 4 or u in {"admin", "__admin__"}:
+    if not u or len(u) < 3 or len(u) > 32 or not re.fullmatch(r"[a-z0-9_.-]+", u) or len(p) < 4 or u in {"admin", "__admin__"}:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid username or password"})
     users = load_users()
     if u in users:
@@ -3502,35 +3856,48 @@ async def api_register(request):
         "credits": 0,
         "guilds": [],
         "created": time.time(),
+        "registered_ip": ip,
+        "last_login": time.time(),
     }
     save_users(users)
+    _audit_event("Account registered", request, actor=u, category="authentication", details={"username": u})
     return aiohttp.web.json_response({"ok": True})
 
 
 async def api_login(request):
-    body = await request.json()
+    ip = _get_client_ip(request)
+    if _is_site_ip_banned(ip):
+        return aiohttp.web.json_response({"ok": False, "error": "This IP address is blocked from accessing MATRIX GLORY."}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid request"}, status=400)
     u = str(body.get("username", "")).strip().lower()
     p = str(body.get("password", "")).strip()
     users = load_users()
     user_rec = users.get(u)
     if not user_rec or user_rec.get("password") != _hash_password(p):
+        _audit_event("Failed customer sign-in", request, actor=u or "anonymous", category="authentication", details={"username": u})
         return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
-    # Legacy admin rows must not bypass the owner Gmail allow-list through
-    # the public customer login endpoint.
     if user_rec.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Admin accounts must use the authorized owner unlock page."}, status=403)
     ban = user_rec.get("ban") or {}
     if ban:
         if ban.get("type") == "permanent" or float(ban.get("until") or 0) > time.time():
             until = "permanently" if ban.get("type") == "permanent" else datetime.fromtimestamp(float(ban.get("until") or 0)).strftime("%Y-%m-%d %H:%M")
+            _audit_event("Blocked sign-in: account ban", request, actor=u, category="security", details={"reason": str(ban.get("reason") or "")[:200]})
             return aiohttp.web.json_response({"ok": False, "error": f"This account is suspended {until}. Reason: {str(ban.get('reason') or 'No reason provided')[:200]}"}, status=403)
         user_rec.pop("ban", None)
-        save_users(users)
+    user_rec["last_login"] = time.time()
+    user_rec["last_login_ip"] = ip
+    save_users(users)
     tok = _make_session_token()
-    _sessions[tok] = {"username": u, "is_admin": user_rec.get("is_admin", False)}
-    resp = aiohttp.web.json_response({"ok": True, "is_admin": user_rec.get("is_admin", False)})
-    resp.set_cookie("session", tok, max_age=86400 * 7, httponly=True)
-    return resp
+    _sessions[tok] = {"username": u, "is_admin": False, "created": time.time()}
+    _record_presence(u, request)
+    _audit_event("Customer signed in", request, actor=u, category="authentication", details={"username": u})
+    response = aiohttp.web.json_response({"ok": True})
+    _set_admin_session_cookie(response, request, tok)
+    return response
 
 
 async def api_logout(request):
@@ -3776,17 +4143,31 @@ async def api_start_guild(request):
     u = users.get(s["username"])
     if not u or int(u.get("credits", 0)) < 1:
         return aiohttp.web.json_response({"ok": False, "error": f"Insufficient credits (Need 1, Have {int((u or {}).get('credits', 0))})"})
-    u["credits"] = int(u.get("credits", 0)) - 1
+    credits_before = int(u.get("credits", 0))
+    u["credits"] = credits_before - 1
+    launch_time = time.time()
+    launch_ip = _get_client_ip(request)
+    launch_ua = str(request.headers.get("User-Agent", "") or "")[:500]
+    launch_id = secrets.token_hex(8)
     u.setdefault("guilds", []).append({
+        "launch_id": launch_id,
         "guild_id": guild_id,
         "clan_id": guild_id,
+        "guild_name": str(body.get("guild_name") or "")[:80],
         "count": 4,
         "credit_cost": 1,
+        "credits_before": credits_before,
+        "credits_after": u["credits"],
         "region": region,
-        "at": time.time()
+        "status": "started",
+        "at": launch_time,
+        "source_ip": launch_ip,
+        "user_agent": launch_ua,
     })
     save_users(users)
-    asyncio.create_task(create_four_accounts(region, guild_id, count, "MTX", owner_username=s["username"]))
+    _persist_launch_history(s["username"], u["guilds"][-1])
+    _audit_event("Guild launch requested", request, actor=s["username"], category="launch", details={"launch_id": launch_id, "guild_id": guild_id, "region": region, "bot_count": 4, "credit_cost": 1})
+    asyncio.create_task(create_four_accounts(region, guild_id, count, "MTX", owner_username=s["username"], launch_id=launch_id))
     return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"]})
 
 
@@ -4002,7 +4383,7 @@ async def api_team_delete(request):
                                 pass
                             bot_state.account_workers.pop(k, None)
                         bot_state.accounts.pop(k, None)
-                os.remove(path)
+                _delete_json_file(path)
                 _invalidate_teams_memo()
             except Exception:
                 pass
@@ -4195,34 +4576,13 @@ bot_state.on_match_complete_cb = _fast_refresh_clan_for_uid
 
 
 def _load_clan_history() -> dict:
-    global _clan_history_memo, _clan_history_memo_time
-    now = time.time()
-    if _clan_history_memo is not None and (now - _clan_history_memo_time) < _CLAN_HISTORY_MEMO_TTL:
-        return _clan_history_memo
-    if os.path.exists(CLAN_HISTORY_FILE):
-        try:
-            with open(CLAN_HISTORY_FILE, "r", encoding="utf-8") as f:
-                d = json.load(f)
-                if isinstance(d, dict):
-                    _clan_history_memo = d
-                    _clan_history_memo_time = now
-                    return d
-        except Exception:
-            pass
-    return {}
+    value = _load_json_file(CLAN_HISTORY_FILE, {})
+    return value if isinstance(value, dict) else {}
 
 
 def _save_clan_history(data: dict) -> None:
-    global _clan_history_memo, _clan_history_memo_time
-    _clan_history_memo = data
-    _clan_history_memo_time = time.time()
-    try:
-        tmp = CLAN_HISTORY_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, separators=(",", ":"))
-        os.replace(tmp, CLAN_HISTORY_FILE)
-    except Exception:
-        pass
+    _save_json_file(CLAN_HISTORY_FILE, data if isinstance(data, dict) else {})
+
 
 
 def _jwt_is_fresh(tok: str, server_time: Any = None, cached_at: Any = None) -> Tuple[bool, str]:
@@ -4562,14 +4922,23 @@ async def api_admin_login(request):
         otp_counter = _verify_admin_totp(otp) if password_ok else None
         if not password_ok or otp_counter is None:
             attempts, banned = _record_admin_login_failure(ip)
+            _audit_event("Admin login failed", request, actor="anonymous", category="security", details={"attempt": attempts, "ip_blocked": banned, "device": _browser_label(str(request.headers.get("User-Agent", "") or ""))})
             message = ("This IP is permanently blocked after three failed attempts." if banned
                        else f"Incorrect password or security code. Attempt {attempts}/3.")
             return aiohttp.web.json_response({"ok": False, "banned": banned, "error": message}, status=403 if banned else 401)
         _consume_admin_totp_counter(otp_counter)
         _clear_admin_login_failures(ip)
+        ua = str(request.headers.get("User-Agent", "") or "")[:500]
+        known_client = _admin_client_seen(ip, ua)
+        _audit_event("Owner admin signed in" if known_client else "Owner admin signed in from a new IP/device", request, actor="__admin__", category="security", details={"ip": ip, "device": _browser_label(ua), "new_client": not known_client})
+        if not known_client and not _admin_login_page_alert_recent(ip, ua):
+            title = "New admin login detected"
+            message = f"Admin panel login from {ip} · {_browser_label(ua)}. Review Security and Audit Logs."
+            notification_id = _create_user_notification("__admin__", title, message, "/admin-panel#page-security")
+            await _send_push_to_account("__admin__", title, message, "/admin-panel#page-security", notification_id)
         token = _make_session_token()
         _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp"}
-        resp = aiohttp.web.json_response({"ok": True})
+        resp = aiohttp.web.json_response({"ok": True, "new_client": not known_client})
         _set_admin_session_cookie(resp, request, token)
         return resp
     except Exception:
@@ -4587,9 +4956,20 @@ async def api_admin_security_status(request):
                      "attempts": int(item.get("attempts") or 3), "reason": str(item.get("reason") or "Admin login protection")})
     bans.sort(key=lambda row: row["banned_at"], reverse=True)
     record = _admin_password_record()
+    with _db_connect() as conn:
+        site_bans = [dict(row) for row in conn.execute("SELECT ip,reason,banned_at,banned_by,username,user_agent FROM ip_bans ORDER BY banned_at DESC LIMIT 300").fetchall()]
+        known_clients = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen FROM known_admin_clients ORDER BY last_seen DESC LIMIT 30").fetchall()]
+        page_alerts = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen,last_alert_at,visit_count FROM admin_login_page_alerts ORDER BY last_seen DESC LIMIT 50").fetchall()]
+    for item in known_clients:
+        item["device"] = _browser_label(item.get("user_agent", ""))
+    for item in page_alerts:
+        item["device"] = _browser_label(item.get("user_agent", ""))
     return aiohttp.web.json_response({"ok": True, "two_factor": _admin_security_ready(),
                                       "password_changed_at": float(record.get("password_changed_at") or 0),
-                                      "permanent_ip_bans": bans[:200]})
+                                      "permanent_ip_bans": bans[:200],
+                                      "site_ip_bans": site_bans,
+                                      "known_admin_clients": known_clients,
+                                      "admin_login_page_visits": page_alerts})
 
 
 async def api_admin_change_password(request):
@@ -4651,6 +5031,105 @@ async def api_admin_unban_ip(request):
     return aiohttp.web.json_response({"ok": True, "removed": existed})
 
 
+async def api_admin_ip_ban(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        ip = str(ipaddress.ip_address(str(body.get("ip") or "").strip()))
+    except ValueError:
+        return aiohttp.web.json_response({"ok": False, "error": "A valid IPv4 or IPv6 address is required"}, status=400)
+    if ip == _get_client_ip(request):
+        return aiohttp.web.json_response({"ok": False, "error": "You cannot block the IP address used by your current admin session."}, status=400)
+    reason = str(body.get("reason") or "Blocked by site administrator").strip()[:300]
+    username = str(body.get("username") or "")[:80]
+    with _db_connect() as conn:
+        conn.execute("INSERT INTO ip_bans(ip,reason,banned_at,banned_by,username,user_agent) VALUES(?,?,?,?,?,?) ON CONFLICT(ip) DO UPDATE SET reason=excluded.reason,banned_at=excluded.banned_at,banned_by=excluded.banned_by,username=excluded.username,user_agent=excluded.user_agent", (ip, reason, time.time(), "__admin__", username, str(body.get("user_agent") or "")[:500]))
+    _audit_event("IP address blocked", request, actor="__admin__", category="security", details={"ip": ip, "username": username, "reason": reason})
+    return aiohttp.web.json_response({"ok": True, "ip": ip})
+
+
+async def api_admin_ip_unban(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+        ip = str(ipaddress.ip_address(str(body.get("ip") or "").strip()))
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "A valid IP address is required"}, status=400)
+    with _db_connect() as conn:
+        result = conn.execute("DELETE FROM ip_bans WHERE ip=?", (ip,))
+        removed = result.rowcount > 0
+    _audit_event("IP address unblocked", request, actor="__admin__", category="security", details={"ip": ip, "removed": removed})
+    return aiohttp.web.json_response({"ok": True, "removed": removed})
+
+
+async def api_admin_audit_logs(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        limit = max(25, min(500, int(request.query.get("limit", "250"))))
+    except ValueError:
+        limit = 250
+    try:
+        offset = max(0, min(10_000_000, int(request.query.get("offset", "0"))))
+    except ValueError:
+        offset = 0
+    category = str(request.query.get("category") or "all").lower()
+    search = str(request.query.get("q") or "").strip().lower()[:120]
+    query = "SELECT id,occurred_at,actor,category,action,ip,user_agent,path,method,details_json FROM audit_logs"
+    clauses, args = [], []
+    if category != "all":
+        clauses.append("category=?"); args.append(category)
+    if search:
+        clauses.append("(lower(actor) LIKE ? OR lower(action) LIKE ? OR lower(ip) LIKE ? OR lower(path) LIKE ? OR lower(user_agent) LIKE ? OR lower(details_json) LIKE ?)")
+        term = f"%{search}%"; args.extend([term,term,term,term,term,term])
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
+    matched_query = "SELECT COUNT(*) FROM audit_logs" + (" WHERE " + " AND ".join(clauses) if clauses else "")
+    query += " ORDER BY id DESC LIMIT ? OFFSET ?"; args.extend([limit, offset])
+    with _db_connect() as conn:
+        rows = [dict(row) for row in conn.execute(query, args).fetchall()]
+        presence = [dict(row) for row in conn.execute("SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence ORDER BY last_seen DESC LIMIT 500").fetchall()]
+        totals = conn.execute("SELECT COUNT(*) AS total FROM audit_logs").fetchone()
+        matched_total = int(conn.execute(matched_query, args[:-2]).fetchone()[0])
+    for row in rows:
+        try: row["details"] = json.loads(row.pop("details_json") or "{}")
+        except ValueError: row["details"] = {}
+        row["device"] = _browser_label(row.get("user_agent", ""))
+    now = time.time()
+    for item in presence:
+        item["online"] = now - float(item.get("last_seen") or 0) <= 90
+        item["device"] = _browser_label(item.get("user_agent", ""))
+    return aiohttp.web.json_response({"ok": True, "logs": rows, "presence": presence, "total": int(totals["total"] if totals else 0), "matched_total": matched_total, "offset": offset, "next_offset": offset + len(rows), "has_more": offset + len(rows) < matched_total, "online_users": sum(1 for x in presence if x["online"])}, headers={"Cache-Control": "no-store"})
+
+
+async def api_admin_database_status(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        with _db_connect() as conn:
+            kv_count = conn.execute("SELECT COUNT(*) FROM kv_store").fetchone()[0]
+            audit_count = conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0]
+            presence_count = conn.execute("SELECT COUNT(*) FROM user_presence").fetchone()[0]
+            ip_ban_count = conn.execute("SELECT COUNT(*) FROM ip_bans").fetchone()[0]
+            launch_count = conn.execute("SELECT COUNT(*) FROM launch_history").fetchone()[0]
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        size = os.path.getsize(DATABASE_FILE) if os.path.isfile(DATABASE_FILE) else 0
+        backups = [os.path.join(BACKUPS_DIR, name) for name in os.listdir(BACKUPS_DIR) if name.endswith(".zip")]
+        last_backup = max((os.path.getmtime(x) for x in backups), default=0)
+        return aiohttp.web.json_response({"ok": True, "engine": "SQLite · WAL · synchronous FULL", "database_file": os.path.basename(DATABASE_FILE), "data_directory": DATA_DIR, "database_bytes": size, "stored_records": int(kv_count), "audit_events": int(audit_count), "known_users": int(presence_count), "ip_blocks": int(ip_ban_count), "launch_records": int(launch_count), "last_backup": last_backup, "persistent_volume_configured": bool(DATA_DIR_EXPLICIT)})
+    except Exception as exc:
+        return aiohttp.web.json_response({"ok": False, "error": f"Database status unavailable: {str(exc)[:200]}"}, status=500)
+
+
 async def api_admin_create_coupon(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
@@ -4699,10 +5178,16 @@ async def api_admin_users(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
-    out = [
-        {"username": k, "credits": v.get("credits", 0), "guilds": v.get("guilds", []), "created": v.get("created", 0), "is_admin": bool(v.get("is_admin")), "ban": v.get("ban") or None}
-        for k, v in load_users().items()
-    ]
+    now = time.time()
+    with _db_connect() as conn:
+        presence_rows = {row["username"]: dict(row) for row in conn.execute("SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence").fetchall()}
+        banned_ips = {row["ip"] for row in conn.execute("SELECT ip FROM ip_bans").fetchall()}
+    out = []
+    for username, record in load_users().items():
+        presence = presence_rows.get(username, {})
+        last_seen = float(presence.get("last_seen") or 0)
+        ip = str(presence.get("ip") or record.get("last_login_ip") or record.get("registered_ip") or "")
+        out.append({"username": username, "credits": record.get("credits", 0), "guilds": record.get("guilds", []), "created": record.get("created", 0), "is_admin": bool(record.get("is_admin")), "ban": record.get("ban") or None, "ip": ip, "ip_banned": bool(ip and ip in banned_ips), "last_seen": last_seen, "last_path": presence.get("last_path") or "", "user_agent": presence.get("user_agent") or "", "device": _browser_label(presence.get("user_agent") or ""), "online": bool(last_seen and now - last_seen <= 90), "last_login": float(record.get("last_login") or 0)})
     out.sort(key=lambda x: x.get("created", 0), reverse=True)
     return aiohttp.web.json_response({"ok": True, "users": out})
 
@@ -5107,7 +5592,13 @@ async def api_admin_site_controls(request):
             body = await request.json()
         except Exception:
             return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
-        controls = save_site_controls(body if isinstance(body, dict) else {})
+        body = body if isinstance(body, dict) else {}
+        start_at = _parse_schedule_timestamp(body.get("maintenance_start_at"))
+        end_at = _parse_schedule_timestamp(body.get("maintenance_end_at"))
+        if bool(start_at) != bool(end_at) or (start_at and end_at and end_at <= start_at):
+            return aiohttp.web.json_response({"ok": False, "error": "Choose both a valid maintenance start and end time; the end must be after the start."}, status=400)
+        controls = save_site_controls(body)
+        _audit_event("Updated maintenance schedule and announcements", request, category="settings", details={"maintenance_enabled": controls["maintenance_enabled"], "maintenance_start_at": controls["maintenance_start_at"], "maintenance_end_at": controls["maintenance_end_at"], "update_type": controls["update_type"]})
         bot_state.log("[ADMIN] Site controls updated", "info")
     else:
         controls = load_site_controls()
@@ -5116,7 +5607,18 @@ async def api_admin_site_controls(request):
 
 async def api_site_status(request):
     controls = load_site_controls()
-    return aiohttp.web.json_response({"ok": True, "maintenance_enabled": controls["maintenance_enabled"], "maintenance_message": controls["maintenance_message"], "update_version": controls["update_version"], "update_title": controls["update_title"], "update_message": controls["update_message"]}, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache", "Expires": "0"})
+    return aiohttp.web.json_response({
+        "ok": True,
+        "maintenance_enabled": controls["maintenance_active"],
+        "maintenance_message": controls["maintenance_message"],
+        "maintenance_start_at": controls["maintenance_start_at"],
+        "maintenance_end_at": controls["maintenance_end_at"],
+        "update_version": controls["update_version"],
+        "update_title": controls["update_title"],
+        "update_message": controls["update_message"],
+        "update_type": controls["update_type"],
+        "update_id": controls["update_id"],
+    }, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache", "Expires": "0"})
 
 
 async def api_admin_database_reset(request):
@@ -5129,43 +5631,71 @@ async def api_admin_database_reset(request):
         body = {}
     if str(body.get("confirmation") or "") != "RESET ALL DATA":
         return aiohttp.web.json_response({"ok": False, "error": "Type RESET ALL DATA exactly to confirm"}, status=400)
+    if bot_state.creating:
+        return aiohttp.web.json_response({"ok": False, "error": "A squad generation is still running. Wait for it to finish before resetting the database so no new records are written during the backup/reset."}, status=409)
 
     os.makedirs(BACKUPS_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    backup_path = os.path.join(BACKUPS_DIR, f"database-backup-before-reset-{stamp}.zip")
-    tracked_files = [ACCOUNTS_FILE, TOKEN_CACHE_FILE, DEVICES_FILE, GLORY_FILE, CLAN_HISTORY_FILE, USERS_FILE, COUPONS_FILE, NOTICES_FILE, SITE_SETTINGS_FILE, SITE_CONTROLS_FILE, PAYMENTS_FILE, SUPPORT_TICKETS_FILE, PUSH_SUBSCRIPTIONS_FILE, USER_NOTIFICATIONS_FILE, PUSH_HISTORY_FILE]
-    with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for file_path in tracked_files:
-            if os.path.isfile(file_path):
-                archive.write(file_path, os.path.relpath(file_path, CURRENT_DIR))
-        if os.path.isdir(TEAMS_DIR):
-            for root, _, files in os.walk(TEAMS_DIR):
+    backup_name = f"database-backup-before-reset-{stamp}.zip"
+    backup_path = os.path.join(BACKUPS_DIR, backup_name)
+    staged_db = backup_path + ".sqlite3.tmp"
+    try:
+        # SQLite's online backup API captures a consistent snapshot even in WAL mode.
+        with _db_connect() as source, sqlite3.connect(staged_db) as destination:
+            source.backup(destination)
+        with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            if os.path.isfile(staged_db):
+                archive.write(staged_db, "database/matrix_glory.sqlite3")
+            # Include readable mirrors, teams, owner configuration and VAPID material too.
+            for root, dirs, files in os.walk(DATA_DIR):
+                dirs[:] = [d for d in dirs if os.path.join(root, d) != BACKUPS_DIR]
                 for filename in files:
                     full_path = os.path.join(root, filename)
-                    archive.write(full_path, os.path.relpath(full_path, CURRENT_DIR))
+                    if full_path in (backup_path, staged_db) or filename.endswith((".tmp", "-wal", "-shm")):
+                        continue
+                    try:
+                        archive.write(full_path, os.path.relpath(full_path, DATA_DIR))
+                    except OSError:
+                        pass
+    except Exception as exc:
+        try:
+            os.remove(staged_db)
+        except OSError:
+            pass
+        return aiohttp.web.json_response({"ok": False, "error": f"Could not create the pre-reset backup: {str(exc)[:180]}"}, status=500)
+    finally:
+        try:
+            os.remove(staged_db)
+        except OSError:
+            pass
 
-    # Owner authentication is stored separately in admin_security.json; customer
-    # database reset therefore clears every customer account without touching it.
-    save_users({})
-    save_coupons({})
-    save_notices([])
-    save_payments([])
-    save_support_tickets([])
-    _save_push_subscriptions({})
-    _save_user_notifications([])
-    _save_push_history([])
-    _save_json_file(ACCOUNTS_FILE, {})
+    # Keep owner authentication/security, VAPID keys, public site settings and
+    # maintenance schedules. Remove all customer operational records/history.
+    for path in (USERS_FILE, COUPONS_FILE, NOTICES_FILE, PAYMENTS_FILE, SUPPORT_TICKETS_FILE,
+                 PUSH_SUBSCRIPTIONS_FILE, USER_NOTIFICATIONS_FILE, PUSH_HISTORY_FILE,
+                 ACCOUNTS_FILE, TOKEN_CACHE_FILE, DEVICES_FILE, CLAN_HISTORY_FILE, GLORY_FILE,
+                 os.path.join(DATA_DIR, "clan_state.json")):
+        _delete_json_file(path)
+    _save_json_file(USERS_FILE, {})
+    _save_json_file(COUPONS_FILE, {})
+    _save_json_file(NOTICES_FILE, [])
+    _save_json_file(PAYMENTS_FILE, [])
+    _save_json_file(SUPPORT_TICKETS_FILE, [])
+    _save_json_file(PUSH_SUBSCRIPTIONS_FILE, {})
+    _save_json_file(USER_NOTIFICATIONS_FILE, [])
+    _save_json_file(PUSH_HISTORY_FILE, [])
+    _save_json_file(ACCOUNTS_FILE, [])
     _save_json_file(TOKEN_CACHE_FILE, {})
     _save_json_file(DEVICES_FILE, {})
     _save_json_file(CLAN_HISTORY_FILE, {})
+    _save_json_file(ADMIN_LOGIN_GUARD_FILE, {"failures": {}, "banned": {}})
     _save_glory(0)
     if os.path.isdir(TEAMS_DIR):
-        for filename in os.listdir(TEAMS_DIR):
-            file_path = os.path.join(TEAMS_DIR, filename)
-            if os.path.isfile(file_path) and filename.lower().endswith(".json"):
-                try: os.remove(file_path)
-                except OSError: pass
-    for uid, writer_list in list(bot_state.writers.items()):
+        for root, _, filenames in os.walk(TEAMS_DIR):
+            for filename in filenames:
+                if filename.lower().endswith(".json"):
+                    _delete_json_file(os.path.join(root, filename))
+    for uid in list(bot_state.writers):
         bot_state.close_writers_for_account(uid)
     pending_workers = []
     for task in list(bot_state.account_workers.values()):
@@ -5193,21 +5723,29 @@ async def api_admin_database_reset(request):
     bot_state.start_time = time.time()
     try:
         _global_match_counter.clear()
-    except Exception:
-        pass
-    try:
         globals()["_token_cache_memo"] = {}
         globals()["_token_cache_memo_time"] = 0
         globals()["_teams_memo"] = None
         globals()["_teams_memo_time"] = 0
         globals()["_clan_info_cache"].clear()
         globals()["_glory_memo"] = 0
+        br_engine.GLORY_COUNT = 0
+        br_engine._DEVICES_MEMORY_CACHE = {}
+        br_engine._DEVICES_CACHE_LOADED = False
+        with _db_connect() as conn:
+            conn.execute("DELETE FROM audit_logs")
+            conn.execute("DELETE FROM user_presence")
+            conn.execute("DELETE FROM launch_history")
+            conn.execute("DELETE FROM ip_bans")
+            conn.execute("DELETE FROM known_admin_clients")
+            conn.execute("DELETE FROM admin_login_page_alerts")
     except Exception:
         pass
+    _audit_event("Application database reset", request, actor="__admin__", category="database", details={"backup": backup_name})
     _sessions.clear()
     new_token = _make_session_token()
-    _sessions[new_token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
-    response = aiohttp.web.json_response({"ok": True, "backup": os.path.basename(backup_path), "backup_url": "/api/admin/database/backup/" + os.path.basename(backup_path), "message": "Application database reset. Admin access and site configuration preserved."})
+    _sessions[new_token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp"}
+    response = aiohttp.web.json_response({"ok": True, "backup": backup_name, "backup_url": "/api/admin/database/backup/" + backup_name, "message": "Application data reset. Owner credentials, site settings, scheduled maintenance and VAPID keys were preserved; customer and visitor history/security blocks were cleared."})
     _set_admin_session_cookie(response, request, new_token)
     return response
 
@@ -5293,41 +5831,97 @@ async def api_admin_logs(request):
 async def api_admin_history(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
-    users = load_users()
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        limit = max(25, min(500, int(request.query.get("limit", "250"))))
+        offset = max(0, min(10_000_000, int(request.query.get("offset", "0"))))
+    except (TypeError, ValueError):
+        limit, offset = 250, 0
+    with _db_connect() as conn:
+        total = int(conn.execute("SELECT COUNT(*) FROM launch_history").fetchone()[0])
+        stored = conn.execute("SELECT record_json FROM launch_history ORDER BY launch_at DESC, rowid DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
     rows = []
-    for uname, u in users.items():
-        for g in u.get("guilds", []):
-            rows.append({
-                "username": uname,
-                "guild_id": g.get("clan_id") or g.get("guild_id"),
-                "count": g.get("count"),
-                "region": g.get("region", "BD"),
-                "at": g.get("at", 0),
-            })
-    rows.sort(key=lambda x: x.get("at", 0), reverse=True)
-    return aiohttp.web.json_response({"ok": True, "history": rows[:500]})
+    for item in stored:
+        try:
+            g = json.loads(item["record_json"])
+        except (ValueError, TypeError):
+            continue
+        ua = str(g.get("user_agent") or "")
+        rows.append({
+            "username": g.get("username") or "unknown",
+            "launch_id": g.get("launch_id") or "legacy",
+            "guild_id": g.get("clan_id") or g.get("guild_id"),
+            "guild_name": g.get("guild_name") or "",
+            "count": g.get("count", 4),
+            "region": g.get("region", "BD"),
+            "credits_spent": g.get("credit_cost", 1),
+            "credits_before": g.get("credits_before"),
+            "credits_after": g.get("credits_after"),
+            "group_id": g.get("group_id") or "",
+            "account_count": g.get("account_count", g.get("count", 4)),
+            "account_ids": g.get("account_ids") or [],
+            "finished_at": g.get("finished_at"),
+            "failure_reason": g.get("failure_reason") or "",
+            "status": g.get("status", "recorded"),
+            "ip": g.get("source_ip") or "",
+            "user_agent": ua,
+            "device": _browser_label(ua),
+            "at": g.get("at", 0),
+        })
+    return aiohttp.web.json_response({"ok": True, "history": rows, "total": total, "offset": offset, "next_offset": offset + len(rows), "has_more": offset + len(rows) < total}, headers={"Cache-Control": "no-store"})
 
 
 # ==================== WEB APPLICATION INITIALIZATION ====================
 @aiohttp.web.middleware
 async def site_maintenance_middleware(request, handler):
-    # Three failed owner logins permanently block the client IP on every route.
+    # IP blocks reject every application route server-side. This prevents loading
+    # fresh pages/APIs, but cannot erase source already delivered to a browser.
     client_ip = _get_client_ip(request)
-    if _is_admin_ip_banned(client_ip):
-        return aiohttp.web.Response(status=403, text="Access denied: this IP is permanently blocked by admin login protection.", headers={"Cache-Control": "no-store"})
-    # Keep admin endpoints and the public status endpoint reachable while the site is closed.
-    if request.path.startswith("/api/") and not request.path.startswith("/api/admin/") and request.path != "/api/site/status":
+    admin_ip_blocked = _is_admin_ip_banned(client_ip)
+    site_ip_blocked = _is_site_ip_banned(client_ip)
+    if admin_ip_blocked or site_ip_blocked:
+        if request.path in ("/api/auth/register", "/api/auth/login"):
+            return aiohttp.web.json_response({"ok": False, "banned": True, "error": "This IP address is permanently blocked from this website. Contact the site administrator if this is a mistake."}, status=403, headers={"Cache-Control": "no-store"})
+        return aiohttp.web.Response(status=404, text="Not found", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
+
+    session = _current_user(request)
+    if session:
+        _record_presence(str(session.get("username") or ""), request)
+    if request.method == "GET" and request.path in ("/", "/login", "/dashboard", "/index", "/admin-panel", "/admin-panel/"):
+        _audit_page_visit(request, session)
+    if request.method == "GET" and request.path in ("/admin-panel", "/admin-panel/") and not (session and session.get("is_admin")):
+        ua = str(request.headers.get("User-Agent", "") or "")[:500]
         try:
-            controls = load_site_controls()
-            session = _current_user(request)
-            if controls.get("maintenance_enabled") and not (session and session.get("is_admin")):
-                return aiohttp.web.json_response({"ok": False, "maintenance": True, "error": controls.get("maintenance_message") or "Website is under maintenance"}, status=503)
-        except Exception:
-            pass
-    return await handler(request)
+            if _admin_login_page_seen(client_ip, ua):
+                _audit_event("Admin login page opened from a new IP/device", request, actor="anonymous", category="security", details={"device": _browser_label(ua), "requires_authentication": True})
+                title = "Admin panel access attempt"
+                message = f"Admin login page opened from {client_ip} · {_browser_label(ua)}. No successful login is implied; review Security and Audit Logs."
+                notification_id = _create_user_notification("__admin__", title, message, "/admin-panel#page-security")
+                _schedule_admin_push_notification(title, message, "/admin-panel#page-security", notification_id)
+        except Exception as exc:
+            print(f"[Security] Could not record admin login page alert: {exc}")
+
+    # Keep admin endpoints and public maintenance status reachable while the site is closed.
+    if request.path.startswith("/api/") and not request.path.startswith("/api/admin/") and request.path != "/api/site/status":
+        controls = load_site_controls()
+        if _maintenance_is_active(controls) and not (session and session.get("is_admin")):
+            return aiohttp.web.json_response({"ok": False, "maintenance": True, "error": controls.get("maintenance_message") or "Website is under maintenance"}, status=503)
+    response = await handler(request)
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status < 400 and request.path.startswith("/api/"):
+        ignored = {"/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/admin/login", "/api/admin/database/reset"}
+        if request.path not in ignored:
+            actor = str(session.get("username") or "anonymous") if session else "anonymous"
+            category = "admin_action" if request.path.startswith("/api/admin/") else "user_action"
+            _audit_event("Successful API action: " + request.path, request, actor=actor, category=category, details={"status": response.status})
+    return response
+
 
 def create_web_app() -> aiohttp.web.Application:
+    _storage_init()
+    try:
+        br_engine.GLORY_COUNT = int(_load_glory())
+    except Exception:
+        pass
     app = aiohttp.web.Application(middlewares=[site_maintenance_middleware])
 
     # Route mappings
@@ -5393,6 +5987,10 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/security/status", api_admin_security_status)
     app.router.add_post("/api/admin/security/password", api_admin_change_password)
     app.router.add_post("/api/admin/security/unban-ip", api_admin_unban_ip)
+    app.router.add_post("/api/admin/security/ip-ban", api_admin_ip_ban)
+    app.router.add_post("/api/admin/security/ip-unban", api_admin_ip_unban)
+    app.router.add_get("/api/admin/audit", api_admin_audit_logs)
+    app.router.add_get("/api/admin/database/status", api_admin_database_status)
     app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
     app.router.add_post("/api/admin/coupon/delete", api_admin_coupon_delete)
     app.router.add_get("/api/admin/coupons", api_admin_coupons)

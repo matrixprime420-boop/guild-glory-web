@@ -2,7 +2,7 @@
 
 ## Native Browser Push Notifications (Free)
 
-This project includes a native Web Push system using the browser Push API, a root-scope Service Worker (`/sw.js`), VAPID authentication, and the existing JSON storage. It does not require Firebase Cloud Messaging, OneSignal, or a paid notification provider. Browser push delivery itself is free; it still uses your web host's CPU/network quota.
+This project includes a native Web Push system using the browser Push API, a root-scope Service Worker (`/sw.js`), VAPID authentication, and persistent SQLite storage with JSON compatibility mirrors. It does not require Firebase Cloud Messaging, OneSignal, or a paid notification provider. Browser push delivery itself is free; it still uses your web host's CPU/network quota.
 
 ### How users enable it
 
@@ -28,7 +28,7 @@ pip install -r requirements.txt
 
 ### Keep VAPID keys stable across redeploys (recommended on Railway)
 
-The application can auto-generate a local `vapid_private.pem` file on first use. That works on a persistent filesystem. Some free hosting instances use an ephemeral filesystem, so the generated key may disappear on redeploy; changing the VAPID key invalidates old browser subscriptions. To keep the key stable:
+The application stores its generated `vapid_private.pem` inside `DATA_DIR`. On a persistent volume, this key stays stable. Some free hosting instances use an ephemeral filesystem, so the generated key may disappear on redeploy; changing the VAPID key invalidates old browser subscriptions. To keep the key stable:
 
 1. Run `python generate_vapid_keys.py` locally once.
 2. Copy the complete contents of the generated `vapid_private.pem` file.
@@ -59,7 +59,7 @@ The admin area is organized into separate navigation pages instead of one long s
 - **Payments & Revenue**: review pending payment requests and approved transactions.
 - **Live Squads, Support Inbox, Push Center, Coupons, Notices, Engine Settings, Live Logs, and Launch History**: each is its own navigation page with a page-level refresh control.
 - **Maintenance & Updates**: maintenance mode blocks public website pages and user APIs while keeping admin pages/admin APIs reachable. The update announcement is displayed as a dismissible banner on user-facing pages.
-- **Database & System Reset**: requires the exact phrase `RESET ALL DATA`. Before clearing customer accounts, squad/team records, bot account/token/device data, glory and clan history, coupons, payment/support/push records, and in-memory activity logs, the server creates a timestamped backup ZIP in `backups/`. Admin access, operational payment/region settings, maintenance/update settings, and VAPID configuration are preserved. The admin page provides an authenticated download link for the backup.
+- **Database & System Reset**: requires the exact phrase `RESET ALL DATA`. Before clearing customer accounts, squad/team records, bot account/token/device data, glory and clan history, coupons, payment/support/push records, and audit/presence activity, the server creates a timestamped backup ZIP in `DATA_DIR/backups/`. Owner admin authentication, operational payment/region settings, maintenance/update settings, and VAPID configuration are preserved. Customer/visitor history, audit/presence records, IP blocks, failed-admin-login blocks, known admin browser clients, and launch history are cleared. The admin page provides an authenticated download link for the backup.
 
 ### Custom credits
 
@@ -100,7 +100,7 @@ The initial admin password is bootstrapped from the existing `ADMIN_PASSWORD` Ra
 
 Open Admin → Security. Enter the current password, a new password, confirmation, and a fresh authenticator code. Each six-digit code is accepted only once; if you just used the current code to sign in, wait for the next 30-second code before changing the password. New passwords must be at least 12 characters and include uppercase, lowercase, a number and a symbol. The app stores a salted PBKDF2-SHA256 hash (420,000 rounds), revokes every other admin session, and renews only the current session. Admin sessions expire after six hours.
 
-**Persistence requirement:** `admin_security.json` and `admin_login_guard.json` must survive redeploys. Attach a persistent Railway Volume to the application directory (the same directory that stores the JSON application data), otherwise a fresh ephemeral deployment may recreate the bootstrap password record and reset permanent IP blocks. Back up these files securely; neither is included in the ZIP.
+**Persistence requirement:** `admin_security.json` and `admin_login_guard.json` are now stored under `DATA_DIR` and mirrored in SQLite. Attach a persistent Railway Volume at `/data` and set `DATA_DIR=/data`; otherwise a fresh ephemeral deployment can lose the whole database, admin security record, and push key. Back up the persistent volume securely; live data and secrets are not included in the source ZIP.
 
 ### Permanent IP protection
 
@@ -109,3 +109,44 @@ Three incorrect admin password or authenticator attempts permanently block that 
 ### Push-notification warning on Chrome Android
 
 The service worker now provides consistent notification metadata and non-interruptive display options. However, Chrome's **Possible spam** warning is generated by Chrome's own notification-abuse detection; website JavaScript cannot force-disable or override it. Chrome's help says a recipient can choose **Show notification → Always show → Mark as safe to Chrome** after a warning. Site owners should also review Search Console's Security Issues report and Google Safe Browsing site status, remove unwanted/deceptive content or unexpected redirects, and request review if Google reports a site issue. Keep pushes relevant and low-frequency. Admin payment alerts remain routed only to the `__admin__` subscription; sign in on the target device and enable **Payment Alerts** there.
+
+
+## Persistent database, audit and security system (December 2026)
+
+### Required host configuration — do this before relying on durable data
+
+This release stores application data in `matrix_glory.sqlite3` (SQLite WAL mode) inside `DATA_DIR`. On Railway or another container host:
+
+1. Create/attach a **persistent volume mounted at `/data`**.
+2. Set the environment variable `DATA_DIR=/data`.
+3. Keep the service at **one application instance** while using this SQLite file. Do not attach the same SQLite file to multiple concurrently writing replicas. For multi-instance deployments, use a shared database service such as PostgreSQL and migrate the storage layer first.
+4. Deploy code updates without deleting the mounted volume. Never remove `/data` unless you intend to remove the site's saved data.
+5. Set `TRUST_PROXY_HEADERS=1` only when the app is behind your trusted host proxy (for Railway, the platform proxy is expected); leave it disabled if clients can reach the app directly and spoof forwarding headers.
+
+The app imports legacy root-level JSON files and team files into `DATA_DIR` during initialization when the target does not already exist, then imports those JSON records into SQLite. The database becomes the authoritative store. JSON files remain compatibility/recovery mirrors. Bot-worker account, device, glory, token and team file changes also sync into the same SQLite key/value store. The source ZIP intentionally does **not** contain production user records, admin secrets, VAPID private keys, or a live database.
+
+`DATA_DIR` is deliberately outside the application source folder so replacing application files does not replace the database. A source ZIP alone cannot guarantee persistence on a host whose filesystem is ephemeral: the mounted volume and `DATA_DIR` setting are mandatory.
+
+### What the admin observability/security pages show
+
+- **Audit Logs** persist page visits, sign-in/registration, admin logins, IP blocks, successful API actions, launch outcomes, settings changes and database resets. Search/filter and **Load Older Events** read back older records; recent activity refreshes while the page is open.
+- **Visitor presence** records the most recently observed customer IP, browser/user-agent, last page and last-seen timestamp. The Online indicator means a signed-in browser contacted the server in the last 90 seconds; it is not a guaranteed WebSocket presence signal.
+- **Admin access alerts** notify the reserved `__admin__` account when an unauthenticated browser opens the admin login page from a new IP/User-Agent fingerprint; alerts are throttled per fingerprint. A successful admin login from an unseen client also triggers an alert if the page-visit alert did not already fire. Security displays recent login-page visits plus recognized successful admin clients. This is a browser/network fingerprint, not a hardware serial number or guaranteed physical-device identity.
+- **IP blocks** are enforced by the server before route handling, so a blocked source IP receives a 404 response for public pages, admin pages, static resources and APIs. An admin can unblock the IP from Security. IP bans can also affect unrelated people behind the same household, office, VPN or mobile-carrier NAT address.
+- A server cannot erase HTML, JavaScript, images or other source that has already been downloaded or cached by a visitor's browser. The block prevents future server access; it cannot remotely remove already-delivered source from the device.
+
+### Scheduled maintenance and announcements
+
+The maintenance start/end timestamps are saved in the database and checked on the server for every relevant request. The schedule therefore takes effect and ends at the configured times even if the admin panel is closed. An open page also polls the site status so the overlay changes without a manual refresh. Set both date/time values and ensure the host's system clock is synchronized.
+
+Announcement types include update, discount, benefit, warning and information. A browser dismisses a specific announcement ID; publishing changed content creates a new ID so users can see the new message.
+
+### Notification behavior and limitations
+
+A browser's notification permission belongs to its browser profile and site origin. Keeping the same HTTPS domain and VAPID key lets an already-granted permission and subscription continue after front-end updates; on startup the dashboard resynchronizes an existing subscription without asking for permission again. The browser may still require the user to re-enable notifications after clearing site data, changing browser/profile/device, revoking permission, changing origin, or changing the VAPID key.
+
+The dashboard Inbox stores messages even when the browser push service is unavailable. Actual system notifications depend on browser permission, active subscriptions, OS settings, connectivity and push-service delivery. Chrome's **Possible spam** classification is browser-controlled and cannot be overridden by website code. Keep messages relevant and low frequency; use the Inbox as the durable in-site notification record.
+
+### Database reset
+
+The admin's **Reset All Database** action asks for the exact confirmation `RESET ALL DATA`, creates a pre-reset backup ZIP in `DATA_DIR/backups/`, then clears customer accounts, account/team data, glory and clan history, coupons, payment/support records, push subscriptions/inbox/history, audit logs and visitor presence. Owner authentication, core site settings, maintenance/announcement settings, and the VAPID key are retained. Customer and visitor audit/presence/history, IP blocks, failed-login blocks, and known admin-browser records are cleared. Keep a separate off-host copy of backups for disaster recovery.

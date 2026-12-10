@@ -3,3 +3,12 @@ vapid_private_env.pem
 admin_security.json
 admin_login_guard.json
 __pycache__/
+
+# Runtime persistence and private deployment secrets
+/data/
+/backups/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+vapid_private.pem
+vapid_private_env.pem
