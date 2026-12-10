@@ -4560,11 +4560,19 @@ async def api_user_transactions(request):
     rows = [item for item in load_payments() if item.get("username") == s["username"]]
     rows.sort(key=lambda item: item.get("created", 0), reverse=True)
     user = load_users().get(s["username"], {})
-    return aiohttp.web.json_response({
-        "ok": True,
-        "transactions": rows,
-        "credits_balance": int(user.get("credits", 0)),
-    })
+    return aiohttp.web.json_response(
+        {
+            "ok": True,
+            "transactions": rows,
+            "credits_balance": int(user.get("credits", 0)),
+            "server_time": time.time(),
+        },
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 async def api_user_support_create(request):
