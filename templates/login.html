@@ -155,6 +155,7 @@ body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
         <div class="field" id="confirm-field"><i class="fa-solid fa-lock"></i>
             <input id="confirm" type="password" placeholder="Confirm Password" autocomplete="off">
         </div>
+        <div id="login-turnstile-wrap" class="matrix-turnstile-wrap" hidden><div id="login-turnstile-widget"></div><small>Cloudflare human verification</small></div>
         <div id="err" class="err"></div>
         <button class="btn" type="submit" id="submit-btn">
             <i class="fa-solid fa-right-to-bracket"></i> Sign In
@@ -170,6 +171,8 @@ body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
 
 <script>
 let mode = "login";
+let matrixTurnstileToken = "";
+let matrixTurnstileWidgetId = null;
 
 function switchTab(m, btn){
     mode = m;
@@ -201,25 +204,23 @@ async function submitForm(e){
     try{
         const r = await fetch("/api/auth/" + mode, {
             method:"POST", headers:{"Content-Type":"application/json"},
-            body: JSON.stringify({username, password})
+            body: JSON.stringify({username, password, turnstile_token:matrixTurnstileToken})
         });
         const d = await r.json();
-        if(d.ok){
-            if(mode === "register"){
-                const r2 = await fetch("/api/auth/login", {
-                    method:"POST", headers:{"Content-Type":"application/json"},
-                    body: JSON.stringify({username, password})
-                });
-                const d2 = await r2.json();
-                if(d2.ok){ location.href = "/dashboard"; return; }
-            } else {
-                location.href = "/dashboard"; return;
-            }
-        }
+        if(d.ok){ location.href = "/dashboard"; return; }
         err.innerText = d.error || "Failed";
-    }catch(ex){ err.innerText = "Network error"; }
+        matrixTurnstileToken = "";
+        if(matrixTurnstileWidgetId!==null && window.turnstile){try{window.turnstile.reset(matrixTurnstileWidgetId)}catch(e){}}
+    }catch(ex){ err.innerText = "Network error"; matrixTurnstileToken=""; if(matrixTurnstileWidgetId!==null && window.turnstile){try{window.turnstile.reset(matrixTurnstileWidgetId)}catch(resetError){}} }
 }
 </script>
+<script>
+window.matrixLoginTurnstileReady=()=>{try{if(!window.turnstile||matrixTurnstileWidgetId!==null)return;const cfg=window.__matrixPublicConfig||{};if(!cfg.turnstile_enabled||!cfg.turnstile_site_key)return;matrixTurnstileWidgetId=window.turnstile.render("#login-turnstile-widget",{sitekey:cfg.turnstile_site_key,action:"auth",theme:"dark",callback:token=>{matrixTurnstileToken=token;},"expired-callback":()=>{matrixTurnstileToken="";},"error-callback":()=>{matrixTurnstileToken="";}});}catch(e){}};
+(async()=>{try{const r=await fetch("/api/public/config",{cache:"no-store"});const d=await r.json();window.__matrixPublicConfig=d;if(!d.turnstile_enabled||!d.turnstile_site_key)return;document.getElementById("login-turnstile-wrap").hidden=false;const script=document.createElement("script");script.src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=matrixLoginTurnstileReady&render=explicit";script.async=true;script.defer=true;document.head.appendChild(script);}catch(e){}})();
+</script>
+<style>
+.matrix-turnstile-wrap{margin:10px 0 12px;padding:12px;border:1px solid rgba(216,207,188,.18);border-radius:12px;background:rgba(17,18,13,.65);display:grid;justify-items:center;gap:7px}.matrix-turnstile-wrap[hidden]{display:none}.matrix-turnstile-wrap small{color:#b7b3a5;font-size:9px;font-weight:700;letter-spacing:.4px}
+</style>
 <script>
 (async()=>{try{const r=await fetch("/api/public/config",{cache:"no-store"});const d=await r.json();if(!d.ok)return;const wrap=document.getElementById("login-support-links");const wa=document.getElementById("login-whatsapp");const tg=document.getElementById("login-telegram");if(d.whatsapp_url){wa.href=d.whatsapp_url;wa.hidden=false;}else wa.hidden=true;if(d.telegram_url){tg.href=d.telegram_url;tg.hidden=false;}else tg.hidden=true;wrap.hidden=!(d.whatsapp_url||d.telegram_url);}catch(e){}})();
 </script>
