@@ -18,11 +18,12 @@ self.addEventListener("push", (event) => {
   }
 
   const title = String(payload.title || "MATRIX GLORY").slice(0, 80);
+  const notificationId = String(payload.id || payload.tag || "").slice(0, 120);
   const options = {
     body: String(payload.body || "You have a new update.").slice(0, 240),
     icon: payload.icon || "/assets/guild-emblem.png",
     badge: payload.badge || "/assets/guild-emblem.png",
-    tag: String(payload.tag || "matrix-glory-general").slice(0, 100),
+    tag: String(payload.tag || (notificationId ? "matrix-glory-" + notificationId : "matrix-glory-general")).slice(0, 100),
     renotify: false,
     requireInteraction: false,
     silent: false,
@@ -31,7 +32,16 @@ self.addEventListener("push", (event) => {
     timestamp: Number(payload.timestamp || Date.now()),
     data: { url: payload.url || "/dashboard", id: payload.id || "", source: "matrix-cheats.xyz" },
   };
-  event.waitUntil(self.registration.showNotification(title, options).catch(() => undefined));
+  // De-duplicate the same push event if a provider/browser retries delivery.
+  event.waitUntil((async () => {
+    try {
+      if (notificationId && self.registration.getNotifications) {
+        const active = await self.registration.getNotifications();
+        if (active.some(item => item.data && String(item.data.id || "") === notificationId)) return;
+      }
+      await self.registration.showNotification(title, options);
+    } catch (_) { /* delivery remains best-effort; the in-app inbox is durable */ }
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {
