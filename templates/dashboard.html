@@ -391,6 +391,7 @@ html,body{background:radial-gradient(ellipse at 12% 0%,rgba(226,192,109,.07),tra
 .ch-rstat .l{font-size:9px;color:#878c80;text-transform:uppercase;letter-spacing:.7px;font-weight:800}
 .ch-rstat .v{font:800 13px/1.3 JetBrains Mono,monospace;color:#fffbf4;margin-top:2px}
 .ch-rstat .v.gold{color:#e2c06d;font-size:18px;font-weight:900}
+.ch-rstat-sub{font:600 8px/1.4 JetBrains Mono,monospace;color:#8d9486;margin-top:3px}
 .clan-map-wrap{border-radius:14px;padding:14px;margin-bottom:12px;background:#10110e;border:1px solid rgba(255,255,255,.08)}
 .clan-map-head{display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:800;letter-spacing:.9px;color:#878c80;text-transform:uppercase;margin-bottom:12px}
 .clan-map-grid{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 74px minmax(0,1.25fr);align-items:center;gap:0}
@@ -415,12 +416,13 @@ html,body{background:radial-gradient(ellipse at 12% 0%,rgba(226,192,109,.07),tra
 .gcc-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .gcc-title{font-size:12px;font-weight:800;color:#fffbf4;display:flex;align-items:center;gap:7px}
 .gcc-title i{color:#e2c06d}
-.gcc-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:11px}
+.gcc-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:11px}
 .gcc-kpi{padding:8px 10px;border-radius:10px;background:#0c0d0a;border:1px solid rgba(255,255,255,.07)}
 .gcc-kpi .l{font-size:9px;color:#878c80;text-transform:uppercase;letter-spacing:.6px;font-weight:800}
 .gcc-kpi .v{font:900 14px/1.3 JetBrains Mono,monospace;color:#fffbf4;margin-top:2px}
 .gcc-kpi .v.up{color:#34d399}
 .gcc-kpi .v.gold{color:#e2c06d}
+.gcc-kpi .s{font:700 8px/1.3 JetBrains Mono,monospace;color:#34d399;margin-top:2px;text-transform:uppercase;letter-spacing:.4px}
 .gcc-bars{display:grid;gap:7px;margin-bottom:12px}
 .gcc-bar-row{display:grid;grid-template-columns:96px 1fr 88px;align-items:center;gap:10px;font-size:10.5px}
 .gcc-bar-row .lbl{color:#9ca396;font-weight:700;letter-spacing:.2px}
@@ -428,6 +430,7 @@ html,body{background:radial-gradient(ellipse at 12% 0%,rgba(226,192,109,.07),tra
 .gcc-bar-fill{height:100%;border-radius:inherit;transition:width .5s cubic-bezier(.4,0,.2,1)}
 .gcc-bar-row .num{text-align:right;font:700 11px/1.2 JetBrains Mono,monospace;color:#fffbf4}
 .gcc-svg-box{background:#0b0c09;border:1px solid rgba(255,255,255,.06);border-radius:10px;padding:8px 10px 4px}
+@media(max-width:620px){.gcc-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.gc-bot-tile{padding:8px}.gc-bot-top .bn{font-size:10px}.gc-bot-top .dotpill{font-size:8px}.ch-rstat-sub{max-width:160px}}
 .gcc-svg-box svg{width:100%;height:96px;display:block}
 .launch-modal-box{width:min(410px,100%);padding:22px;border-radius:20px;background:linear-gradient(160deg,#181914,#10110d)!important;border:1px solid rgba(255,255,255,.12)!important;box-shadow:0 32px 90px rgba(0,0,0,.78)!important;text-align:left!important;position:relative}
 .lm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
@@ -494,7 +497,7 @@ html,body{background:radial-gradient(ellipse at 12% 0%,rgba(226,192,109,.07),tra
   .sq-search{max-width:none}
   .gc-bots-row{grid-template-columns:1fr 1fr;gap:5px}
   .gc-bot-chip{padding:6px 7px;font-size:9.5px}
-  .gcc-kpis{grid-template-columns:repeat(3,1fr);gap:5px}
+  .gcc-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
   .gcc-kpi{padding:7px 6px}.gcc-kpi .v{font-size:12px}
   .gcc-bar-row{grid-template-columns:72px 1fr 62px;font-size:9.5px}
   .modal-bg{align-items:flex-end;padding:0}
@@ -591,9 +594,14 @@ html,body{
 .gc-bot-top .dotpill{display:inline-flex;align-items:center;gap:5px;font:700 9.5px/1.2 JetBrains Mono,monospace;white-space:nowrap;flex-shrink:0}
 .gc-bot-top .dotpill i{width:5.5px;height:5.5px;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor}
 .gc-bot-top .dotpill.ok{color:#34d399}.gc-bot-top .dotpill.match{color:#5eead4}.gc-bot-top .dotpill.warn{color:#fbbf24}.gc-bot-top .dotpill.err{color:#f87171}
-.gc-bot-btm{display:flex;align-items:center;justify-content:space-between;gap:6px;font:600 9.5px/1.2 JetBrains Mono,monospace;color:#858b7f;font-variant-numeric:tabular-nums}
+.gc-bot-btm{display:flex;align-items:center;justify-content:space-between;gap:8px;font:600 9.5px/1.2 JetBrains Mono,monospace;color:#858b7f;font-variant-numeric:tabular-nums}
+.gc-bot-level{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gc-bot-live{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:0 0 auto;text-align:right}
+.gc-bot-live>b{font:850 9.5px/1.2 JetBrains Mono,monospace;color:#5eead4;white-space:nowrap}
+.gc-bot-live>small{font:850 9px/1.2 JetBrains Mono,monospace;color:#ecd084;white-space:nowrap}
+.gc-bot-live>small.pending{color:#8a8f83}
 .gc-bot-btm .bg{color:#ecd084;font-weight:700}
-.gc-bot-btm .bg.pending{color:#666c61}
+.gc-bot-btm .bg.pending{color:#8a8f83}
 .gc-feed-line{display:flex;align-items:center;gap:7px;font:500 10px/1.3 JetBrains Mono,monospace;color:#9ea498;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
 .gc-feed-line i{width:5px;height:5px;border-radius:50%;background:#34d399;flex-shrink:0}
 .gc-bar-actions{display:grid;grid-template-columns:1fr 1fr 1fr 1fr 36px;gap:6px;padding-top:2px}
@@ -912,7 +920,7 @@ button, a, [role="button"], input, select, textarea {
 .lh-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid rgba(216,207,188,.1)}
 .lh-title-wrap{display:flex;align-items:center;gap:10px;min-width:0}.lh-icon{width:37px;height:37px;flex:0 0 37px;display:grid;place-items:center;border:1px solid rgba(216,207,188,.18);border-radius:11px;background:rgba(216,207,188,.08);color:#e1d3ad}.lh-title-copy{min-width:0}.lh-title-copy>b{display:block;color:#fff8e9;font-size:13px;font-weight:900;overflow-wrap:anywhere}.lh-title-copy>small{display:block;margin-top:5px;color:#a9a695;font-size:9px;line-height:1.45}
 .lh-status{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:6px 9px;border:1px solid;border-radius:999px;font-size:8px;font-weight:950;letter-spacing:.65px;text-transform:uppercase;white-space:nowrap}.lh-status.completed{color:#9ce8ba;border-color:rgba(52,211,153,.28);background:rgba(16,185,129,.1)}.lh-status.failed,.lh-status.cancelled{color:#ffaaa0;border-color:rgba(248,113,113,.28);background:rgba(239,68,68,.09)}.lh-status.running{color:#f5d88e;border-color:rgba(234,179,8,.3);background:rgba(234,179,8,.09)}
-.lh-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px 0}.lh-stats>div{min-width:0;padding:9px;border:1px solid rgba(216,207,188,.09);border-radius:10px;background:rgba(0,0,0,.18)}.lh-stats small{display:block;color:#8f907f;font-size:8px;font-weight:900;letter-spacing:.65px}.lh-stats b{display:block;margin-top:5px;color:#f1e7cd;font-size:10px;font-weight:850;line-height:1.45;overflow-wrap:anywhere}
+.lh-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px 0}.lh-stats>div{min-width:0;padding:9px;border:1px solid rgba(216,207,188,.09);border-radius:10px;background:rgba(0,0,0,.18)}.lh-stats small{display:block;color:#8f907f;font-size:8px;font-weight:900;letter-spacing:.65px}.lh-stats b{display:block;margin-top:5px;color:#f1e7cd;font-size:10px;font-weight:850;line-height:1.45;overflow-wrap:anywhere}.lh-stats em{display:block;margin-top:3px;color:#8e9886;font-size:8px;font-style:normal;font-weight:700;line-height:1.35}.history-card-head .ref{margin-left:auto;flex-shrink:0}
 .lh-ids{padding:10px;border:1px solid rgba(216,207,188,.1);border-radius:10px;background:rgba(0,0,0,.17)}.lh-ids>span{display:block;margin-bottom:7px;color:#a0a58a;font-size:8px;font-weight:950;letter-spacing:1px}.lh-ids>div{display:flex;gap:6px;flex-wrap:wrap}.lh-ids code,.lh-foot code{padding:4px 6px;border-radius:6px;background:rgba(216,207,188,.08);color:#e8d7aa;font:700 9px ui-monospace,monospace;overflow-wrap:anywhere}.lh-error{display:flex;gap:7px;margin-top:9px;padding:10px;border:1px solid rgba(248,113,113,.22);border-radius:9px;background:rgba(127,29,29,.14);color:#ffb4a9;font-size:10px;line-height:1.5;overflow-wrap:anywhere}.lh-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#969687;font-size:8px;font-weight:850;letter-spacing:.35px}.lh-foot>span{min-width:0;overflow-wrap:anywhere}.lh-foot button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:6px 9px;border:1px solid rgba(216,207,188,.18);border-radius:8px;background:rgba(216,207,188,.07);color:#e8dfc9;font-size:9px;font-weight:850;white-space:nowrap}
 @media(max-width:620px){.launch-history-card{padding:12px}.lh-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.lh-top{align-items:flex-start}.lh-status{font-size:7px;padding:6px 7px}.lh-stats>div{padding:8px}.lh-foot{align-items:flex-start;flex-direction:column}}
 </style>
@@ -1111,7 +1119,7 @@ button, a, [role="button"], input, select, textarea {
     <!-- HISTORY -->
     <div class="tab-page" id="page-history">
         <div class="card">
-            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-clock-rotate-left"></i></div>
+            <div class="card-head history-card-head"><div class="card-ic"><i class="fa-solid fa-clock-rotate-left"></i></div>
                 <div class="card-title">Launch History</div><button type="button" class="ref" onclick="refreshDashboardAction(this,loadHistory)"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
             <div id="history-list"><div class="empty-groups"><div class="box"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="t1">No history yet</div></div></div>
         </div>
@@ -1587,6 +1595,7 @@ function _calcWeeklyInit(cInfo, curT, curW, histPts){
 
 function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeMatchesSum){
     const m = _resolveGloryMetrics(cInfo);
+    const guildSyncOk = Boolean(cInfo && cInfo.sync_ok && cInfo.updated_at);
     const weekCutoff = Math.floor(Date.now() / 1000) - (7 * 24 * 60 * 60);
     const histPts = (Array.isArray(cInfo && cInfo.history) ? cInfo.history : [])
         .filter(p => !p.t || Number(p.t) >= weekCutoff)
@@ -1621,14 +1630,15 @@ function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeM
         <div class="gcc-head">
             <div class="gcc-title"><i class="fa-solid fa-chart-line"></i>${m.chartTitle}</div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                <span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:#9ca396">Total: ${m.curT.toLocaleString()} ${m.initT > 0 ? `(Was ${m.initT.toLocaleString()})` : ""}</span>
-                ${m.curW > 0 ? `<span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(234,179,8,.1);border:1px solid rgba(234,179,8,.2);color:#eab308">Weekly: ${m.curW.toLocaleString()}</span>` : ""}
+                <span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:#9ca396">Total: ${guildSyncOk ? m.curT.toLocaleString() : "Sync pending"} ${guildSyncOk && m.initT > 0 ? `(Was ${m.initT.toLocaleString()})` : ""}</span>
+                ${guildSyncOk && m.curW > 0 ? `<span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(234,179,8,.1);border:1px solid rgba(234,179,8,.2);color:#eab308">Weekly: ${m.curW.toLocaleString()}</span>` : ""}
             </div>
         </div>
         <div class="gcc-kpis">
             <div class="gcc-kpi"><div class="l">Started Glory</div><div class="v">${m.dispInit.toLocaleString()}</div></div>
             <div class="gcc-kpi"><div class="l">${m.curLabel}</div><div class="v gold">${m.dispCur.toLocaleString()}</div></div>
             <div class="gcc-kpi"><div class="l">${m.gainLabel}</div><div class="v up">+${m.dispGain.toLocaleString()}</div></div>
+            <div class="gcc-kpi gcc-live-guild-kpi"><div class="l">GLORY</div><div class="v gold">${guildSyncOk ? m.curT.toLocaleString() : "Sync pending"}</div><div class="s">${guildSyncOk ? "Live Guild" : "Sync pending"}</div></div>
         </div>
         <div class="gcc-bars">
             <div class="gcc-bar-row">
@@ -1688,6 +1698,9 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
 
     let groupGlorySum = 0;
     let groupGainedSum = 0;
+    let groupGlorySyncedCount = 0;
+    let groupGloryGainSyncedCount = 0;
+    let managedBotCount = 0;
     let matchesDoneSum = 0;
     let activeMatchesSum = 0;
     let maxUptimeSec = 1;
@@ -1695,12 +1708,18 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
         const gid = String(t.group_id || t.clan_id || cid);
         const gg = Number(t.group_glory || 0);
         const gGain = Number(t.group_glory_gained || 0);
+        const botCount = Number(t.group_glory_bot_count || t.count || (t.accounts || []).length || 4);
+        const syncedCount = Number(t.group_glory_available_count || 0);
+        const gainSyncedCount = Number(t.group_glory_gain_available_count || 0);
         groupGlorySum += gg;
         groupGainedSum += gGain;
+        groupGlorySyncedCount += syncedCount;
+        groupGloryGainSyncedCount += gainSyncedCount;
+        managedBotCount += botCount;
         matchesDoneSum += Number(t.matches_played || 0);
         activeMatchesSum += Number(t.active_matches || 0);
         maxUptimeSec = Math.max(maxUptimeSec, Number(t.uptime_seconds || 1));
-        return { gid, gg, gGain, team: t };
+        return { gid, gg, gGain, botCount, syncedCount, gainSyncedCount, team: t };
     });
     const gloryPerHour = groupGainedSum > 0 ? Math.round(groupGainedSum / Math.max(0.05, maxUptimeSec / 3600)) : 0;
     const syncTimeStr = (cInfo.sync_ok && cInfo.updated_at)
@@ -1722,8 +1741,8 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
         return `<div class="map-grp-node" onclick="document.getElementById('clan-${escAttr(g.gid)}').scrollIntoView({behavior:'smooth',block:'center'})">
             <div class="st"><i></i><span>${esc(stTxt)}</span></div>
             <div class="gid">SQUAD #${esc(g.gid)} · ${esc(String(t.region || region).toUpperCase())}</div>
-            <div class="glv">${g.gg.toLocaleString()} G</div>
-            <div class="vw">${Number(t.matches_played||0).toLocaleString()} total matches · ${Number(t.active_matches||0)} live${g.gGain > 0 ? ` · +${g.gGain.toLocaleString()} gained` : ""}</div>
+            <div class="glv">${g.botCount > 0 && g.syncedCount >= g.botCount ? `${g.gg.toLocaleString()} G` : "Sync pending"}</div>
+            <div class="vw">${g.syncedCount}/${g.botCount} bot glory synced · ${Number(t.matches_played||0).toLocaleString()} done · ${Number(t.active_matches||0)} live${g.gainSyncedCount > 0 ? ` · +${g.gGain.toLocaleString()} G gained` : ""}</div>
         </div>`;
     }).join("");
 
@@ -1750,13 +1769,13 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
             <div class="ch-bot-metrics">
                 <div class="ch-big-glory">
                     <div class="lbl">Clan total glory (live guild)</div>
-                    <div class="val">${clanTotalGlory.toLocaleString()}</div>
-                    <div class="sub">Weekly: ${clanWeeklyGlory.toLocaleString()} · Week gain +${weeklyGained.toLocaleString()}${gloryPerHour > 0 ? ` · ${gloryPerHour.toLocaleString()}/h` : ""}</div>
+                    <div class="val">${cInfo.sync_ok && cInfo.updated_at ? clanTotalGlory.toLocaleString() : "Sync pending"}</div>
+                    <div class="sub">${cInfo.sync_ok && cInfo.updated_at ? `Weekly: ${clanWeeklyGlory.toLocaleString()} · Week gain +${weeklyGained.toLocaleString()}${gloryPerHour > 0 ? ` · ${gloryPerHour.toLocaleString()}/h` : ""}` : "Waiting for a successful live guild sync"}</div>
                 </div>
                 <div class="ch-right-stats">
                     <div class="ch-rstat"><div class="l"><i class="fa-solid fa-users"></i> Members</div><div class="v">${membersNum}/${capacity}</div></div>
                     <div class="ch-rstat"><div class="l"><i class="fa-solid fa-crown"></i> Captain</div><div class="v">${esc(captainUid)}</div></div>
-                    <div class="ch-rstat"><div class="l"><i class="fa-solid fa-trophy"></i> 4-Bot Glory (Live)</div><div class="v gold">${groupGlorySum.toLocaleString()}</div></div>
+                    <div class="ch-rstat"><div class="l"><i class="fa-solid fa-trophy"></i> ${managedBotCount}-Bot Glory (Live)</div><div class="v gold">${managedBotCount > 0 && groupGlorySyncedCount >= managedBotCount ? groupGlorySum.toLocaleString() : "Sync pending"}</div><div class="ch-rstat-sub">${groupGlorySyncedCount}/${managedBotCount} bot contributions synced${groupGloryGainSyncedCount === managedBotCount && managedBotCount > 0 ? ` · +${groupGainedSum.toLocaleString()} gained` : ""}</div></div>
                 </div>
             </div>
         </div>`;
@@ -1770,14 +1789,14 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
                     <div class="nm">${esc(clanName)}</div>
                     <div class="id">ID: ${esc(cid)}</div>
                     <div class="wl">Weekly glory</div>
-                    <div class="wv">${clanWeeklyGlory.toLocaleString()}</div>
+                    <div class="wv">${cInfo.sync_ok && cInfo.updated_at ? clanWeeklyGlory.toLocaleString() : "Sync pending"}</div>
                 </div>
                 <svg class="map-svg" viewBox="0 0 68 ${svgH}" preserveAspectRatio="none">${svgPaths}</svg>
                 <div class="map-groups-col">${mapNodesHtml}</div>
             </div>
         </div>`;
 
-    const mapSig = `${clanName}|${clanWeeklyGlory}|${activeMatchesSum}|` + grpNodes.map(g => `${g.gid}:${g.gg}:${Number(g.team.active_matches||0)}`).join(",");
+    const mapSig = `${clanName}|${clanWeeklyGlory}|${activeMatchesSum}|${groupGlorySyncedCount}|` + grpNodes.map(g => `${g.gid}:${g.gg}:${g.syncedCount}:${g.gGain}:${Number(g.team.active_matches||0)}`).join(",");
     const chart = renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeMatchesSum);
     return { hero, map, mapSig, chart, cards: cardsHtml };
 }
@@ -1822,6 +1841,7 @@ function renderGuildCard(team, accs, logs, statsData){
     });
 
     const totalBots = team.count || bots.length || 0;
+    const squadGloryComplete = totalBots > 0 && Number(team.group_glory_available_count || 0) >= totalBots;
     const onlineBots = bots.filter(b => {
         const st = String(b.status || "").toUpperCase();
         return !b.is_paused && _isBotAliveStatus(st);
@@ -1899,11 +1919,12 @@ function renderGuildCard(team, accs, logs, statsData){
         else if (st.includes("CONNECT") || st.includes("JOIN")) { cls = "warn"; lbl = "Connecting"; }
         else if (st.includes("OFFLINE")) { cls = "err"; lbl = "Offline"; }
         else if (st.includes("ERR")) { cls = "err"; lbl = "Error"; }
-        const gloryTxt = `+${bGain.toLocaleString()} G`;
-        const gloryCls = b.in_guild ? "bg" : "bg pending";
-        return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | Live member glory: ${bg} G | Glory gained: +${bGain} G | Matches Done: ${mp}">
+        const gloryTxt = b.glory_gain_available ? `+${bGain.toLocaleString()} G` : "Gain pending";
+        const gloryCls = b.glory_gain_available ? "bg" : "bg pending";
+        const currentGloryTxt = b.glory_available ? `${bg.toLocaleString()} G member total` : "Member glory unavailable";
+        return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | ${currentGloryTxt} | Glory gained: ${b.glory_gain_available ? `+${bGain} G` : "pending"} | Matches Done: ${mp}">
             <div class="gc-bot-top"><span class="bn">${esc(b.nickname || b.uid)}</span><span class="dotpill ${cls}"><i></i>${esc(lbl)}</span></div>
-            <div class="gc-bot-btm"><span>Lv.${lv} · ${mp} matches</span><span class="${gloryCls}">${gloryTxt}</span></div>
+            <div class="gc-bot-btm"><span class="gc-bot-level">Lv.${lv} · ${mp} done</span><span class="gc-bot-live"><b>${am.toLocaleString()} Live Match${am === 1 ? "" : "es"}</b><small class="${gloryCls}">${gloryTxt}</small></span></div>
         </div>`;
     }).join("");
 
@@ -1934,8 +1955,8 @@ function renderGuildCard(team, accs, logs, statsData){
             </div>
             <div class="gc-kpi-cell">
                 <div class="k">Glory</div>
-                <div class="v gold glory-anim" data-from="${prevSum}" data-to="${displaySquadGlory}">${displaySquadGlory.toLocaleString()}</div>
-                <div class="s">${displaySquadGained > 0 ? `+${displaySquadGained.toLocaleString()} today` : "Live guild"}</div>
+                <div class="v gold glory-anim" data-from="${prevSum}" data-to="${displaySquadGlory}">${squadGloryComplete ? displaySquadGlory.toLocaleString() : "Sync pending"}</div>
+                <div class="s">${squadGloryComplete ? (displaySquadGained > 0 ? `+${displaySquadGained.toLocaleString()} gained` : "Live guild") : `${Number(team.group_glory_available_count||0)}/${totalBots} bots synced`}</div>
             </div>
             <div class="gc-kpi-cell">
                 <div class="k">Uptime</div>
@@ -2479,6 +2500,12 @@ async function copyText(text, successMessage){
     }catch(e){ toast("Could not copy. Please copy it manually.", "error"); return false; }
 }
 
+function copyHistoryLaunchId(button){
+    const value = String(button && button.dataset ? button.dataset.copyId || "" : "").trim();
+    if(!value){ toast("Launch ID is unavailable", "error"); return; }
+    copyText(value, "Launch ID copied");
+}
+
 function copyBinancePayId(){
     if(!siteConfig.payment_id){ toast("Binance ID (BUID) is not configured", "error"); return; }
     copyText(siteConfig.payment_id, "Binance ID (BUID) copied");
@@ -2751,12 +2778,16 @@ async function loadHistory(){
             const creditsAfter = Number(h.credits_after ?? 0);
             const spent = Number(h.credit_cost ?? (creditsBefore - creditsAfter) ?? 0);
             const launchId = String(h.launch_id || "");
+            const gloryTotal = h.bot_glory_total === null || h.bot_glory_total === undefined ? null : Number(h.bot_glory_total || 0);
+            const glorySynced = Number(h.bot_glory_synced_count || 0);
+            const gloryExpected = Number(h.bot_glory_expected_count || botCount || 4);
+            const gloryText = gloryExpected > 0 && glorySynced >= gloryExpected && gloryTotal !== null ? `${gloryTotal.toLocaleString()} G` : "Sync pending";
+            const glorySub = `${glorySynced}/${gloryExpected} bots synced`;
             const accountIds = Array.isArray(h.account_ids) ? h.account_ids : [];
             const idsHtml = accountIds.length
                 ? `<div class="lh-ids"><span>BOT ACCOUNT IDS</span><div>${accountIds.map(id => `<code>${esc(id)}</code>`).join("")}</div></div>`
                 : "";
             const failure = h.failure_reason ? `<div class="lh-error"><i class="fa-solid fa-triangle-exclamation"></i>${esc(h.failure_reason)}</div>` : "";
-            const groupText = h.group_id ? esc(h.group_id) : "Pending";
             return `<article class="launch-history-card">
                 <div class="lh-top">
                     <div class="lh-title-wrap"><span class="lh-icon"><i class="fa-solid fa-users-rectangle"></i></span><div class="lh-title-copy"><b>${esc(h.guild_name || ("Guild " + (h.guild_id || h.clan_id || "—")))}</b><small>${esc(String(h.region || "BD").toUpperCase())} · ${ts}</small></div></div>
@@ -2764,7 +2795,7 @@ async function loadHistory(){
                 </div>
                 <div class="lh-stats">
                     <div><small>GUILD ID</small><b>${esc(h.guild_id || h.clan_id || "—")}</b></div>
-                    <div><small>SQUAD GROUP</small><b>${groupText}</b></div>
+                    <div><small>TOTAL GLORY</small><b>${esc(gloryText)}</b><em>${esc(glorySub)}</em></div>
                     <div><small>BOTS CREATED</small><b>${currentBots || botCount}/${botCount || 4}</b></div>
                     <div><small>CREDIT COST</small><b>${spent.toLocaleString()} credit${spent === 1 ? "" : "s"}</b></div>
                     <div><small>BALANCE BEFORE</small><b>${creditsBefore.toLocaleString()}</b></div>
@@ -2773,7 +2804,7 @@ async function loadHistory(){
                     <div><small>FINISHED AT</small><b>${finished}</b></div>
                 </div>
                 ${idsHtml}${failure}
-                ${launchId ? `<div class="lh-foot"><span>LAUNCH ID · <code>${esc(launchId)}</code></span><button type="button" onclick="copyText(${JSON.stringify(launchId)},'Launch ID copied')"><i class="fa-regular fa-copy"></i> Copy ID</button></div>` : ""}
+                ${launchId ? `<div class="lh-foot"><span>LAUNCH ID · <code>${esc(launchId)}</code></span><button type="button" data-copy-id="${escAttr(launchId)}" onclick="copyHistoryLaunchId(this)"><i class="fa-regular fa-copy"></i> Copy ID</button></div>` : ""}
             </article>`;
         }).join("");
     }catch(e){
