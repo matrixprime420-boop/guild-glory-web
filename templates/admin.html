@@ -519,6 +519,8 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
       <a href="#page-engine" data-admin-page="engine"><i class="fa-solid fa-sliders"></i>Engine Settings</a>
       <a href="#page-logs" data-admin-page="logs"><i class="fa-solid fa-terminal"></i>Live Logs</a>
       <a href="#page-history" data-admin-page="history"><i class="fa-solid fa-clock-rotate-left"></i>Launch History</a>
+      <div class="admin-nav-label">OBSERVABILITY</div>
+      <a href="#page-audit" data-admin-page="audit"><i class="fa-solid fa-clipboard-list"></i>Audit Logs</a>
       <a href="#page-database" data-admin-page="database"><i class="fa-solid fa-database"></i>Database</a>
       <div class="admin-nav-label">OWNER SECURITY</div>
       <a href="#page-security" data-admin-page="security"><i class="fa-solid fa-shield-halved"></i>Security</a>
@@ -557,7 +559,6 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="overview-metric"><small>Guild Weekly Glory</small><b id="ov-guild-weekly">0 G</b></div>
             <div class="overview-metric"><small>Squad Bot Glory</small><b id="ov-bot-glory">0 G</b></div>
             <div class="overview-metric"><small>Last Glory Sync</small><b id="ov-glory-sync">Waiting</b></div>
-            <div class="overview-metric"><small>Glory Sync Health</small><b id="ov-glory-sync-health">Waiting</b></div>
         </div>
         <div class="overview-chart-head"><b><i class="fa-solid fa-chart-line"></i> Approved Revenue · Last 7 Days</b><span>Based on approved payment records</span></div>
         <svg id="revenue-chart" viewBox="0 0 720 190" role="img" aria-label="Revenue graph for the last seven days"><text x="360" y="95" text-anchor="middle" fill="#aaa695" font-size="12">Loading revenue data…</text></svg>
@@ -754,6 +755,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
     <div class="card section-card" id="history">
         <div class="card-head"><div class="card-ic"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="card-title">Launch History (all users)</div></div>
         <div class="scroll" id="history-box"><div class="empty"><i class="fa-solid fa-clock-rotate-left"></i>Loading...</div></div>
+        <div style="display:flex;justify-content:center;padding:12px"><button class="adm-chip-btn" id="history-load-more" type="button" onclick="loadHistory(true)" hidden>Load Older Launches</button></div>
     </div>
 
     <div class="card section-card" id="site-controls-card">
@@ -764,11 +766,15 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <h3><i class="fa-solid fa-screwdriver-wrench"></i> Maintenance Control</h3>
             <label class="toggle-row"><span><b>Enable Website Maintenance</b><small>Blocks public login and dashboard pages. Admin panel remains accessible.</small></span><input type="checkbox" id="maintenance-enabled"></label>
             <div class="field"><label>Maintenance Message</label><textarea id="maintenance-message" placeholder="We are upgrading MATRIX GLORY. Please check back shortly." maxlength="500"></textarea></div>
+            <div class="field"><label>Scheduled Start (optional)</label><input id="maintenance-start-at" type="datetime-local"></div>
+            <div class="field"><label>Scheduled End (optional)</label><input id="maintenance-end-at" type="datetime-local"></div>
+            <div class="info"><i class="fa-solid fa-clock"></i><div>Set both dates to let the server automatically enable maintenance at the start and disable the scheduled window at the end. The manual toggle remains independent.</div></div>
             <button class="btn btn-gold" type="button" onclick="saveSiteControls()"><i class="fa-solid fa-floppy-disk"></i> Save Maintenance Settings</button>
           </section>
           <section class="control-panel">
             <h3><i class="fa-solid fa-cloud-arrow-up"></i> Website Update Announcement</h3>
-            <div class="field"><label>Version</label><input id="update-version" type="text" maxlength="40" placeholder="e.g. v3.2.0"></div>
+            <div class="field"><label>Announcement Type</label><select id="update-type"><option value="update">Website Update</option><option value="discount">Special Discount</option><option value="benefit">Extra Benefit</option><option value="warning">Important Warning</option><option value="info">General Announcement</option></select></div>
+            <div class="field"><label>Version (optional)</label><input id="update-version" type="text" maxlength="40" placeholder="e.g. v3.2.0"></div>
             <div class="field"><label>Announcement Title</label><input id="update-title" type="text" maxlength="100" placeholder="New update available"></div>
             <div class="field"><label>Update Details</label><textarea id="update-message" maxlength="1000" placeholder="Write what changed in this release…"></textarea></div>
             <button class="btn btn-gold" type="button" onclick="saveSiteControls()"><i class="fa-solid fa-paper-plane"></i> Publish Update</button>
@@ -777,6 +783,14 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
         </div>
         <div id="site-controls-msg" class="msg" aria-live="polite"></div>
       </div>
+    </div>
+
+    <div class="card section-card" id="audit-logs-card">
+      <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-clipboard-list"></i></div><div class="card-title">Persistent Audit Trail</div></div><button class="adm-chip-btn gold" type="button" onclick="loadAuditLogs()"><i class="fa-solid fa-rotate"></i> Refresh Live Logs</button></div>
+      <div class="stat-strip"><div class="stat-box"><div class="lbl">Total Events</div><div class="val" id="audit-total">0</div></div><div class="stat-box"><div class="lbl">Online Users</div><div class="val" id="audit-online">0</div></div><div class="stat-box"><div class="lbl">Tracked Visitors</div><div class="val" id="audit-presence-total">0</div></div></div>
+      <div class="credit-assign" style="grid-template-columns:minmax(140px,220px) 1fr auto"><div class="field"><label>Event Category</label><select id="audit-filter"><option value="all">All Events</option><option value="visit">Page Visits</option><option value="authentication">Authentication / Logins</option><option value="launch">Squad Launches</option><option value="security">Security</option><option value="admin_action">Admin Actions</option><option value="user_action">User Actions</option><option value="settings">Settings</option><option value="database">Database Actions</option></select></div><div class="field"><label>Search IP, account, action, URL or device</label><input id="audit-search" type="search" placeholder="Search audit records…"></div><button class="btn btn-gold" type="button" onclick="loadAuditLogs()"><i class="fa-solid fa-filter"></i> Apply</button></div>
+      <div class="card-head"><div class="card-title">Live Visitor Presence</div></div><div id="audit-presence-box" class="scroll" style="max-height:270px"><div class="empty">Loading visitor activity…</div></div>
+      <div class="card-head"><div class="card-title">Detailed Audit Events</div></div><div id="audit-logs-box" class="scroll" style="max-height:560px"><div class="empty">Loading audit events…</div></div><div style="display:flex;justify-content:center;padding:12px"><button class="adm-chip-btn" id="audit-load-more" type="button" onclick="loadAuditLogs(true)" hidden>Load Older Events</button></div>
     </div>
 
     <div class="card section-card" id="admin-security-card">
@@ -813,10 +827,24 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
       </div>
     </div>
 
+    <div class="card section-card" id="admin-site-ip-bans-card">
+      <div class="card-head"><div class="card-ic"><i class="fa-solid fa-network-wired"></i></div><div class="card-title">Website IP & Device Access Blocks</div></div>
+      <div class="card-body">
+        <div class="info"><i class="fa-solid fa-circle-info"></i><div>Manually blocked IPs are denied server-side on login, registration, dashboards, admin pages and APIs. IPs can be shared by households, mobile carriers or VPN users. A block cannot erase files already cached or delivered to a browser.</div></div>
+        <div id="site-ip-bans-list" class="scroll"><div class="empty">Loading website IP blocks…</div></div>
+        <div class="info" style="margin-top:12px"><i class="fa-solid fa-laptop"></i><div>Recognized admin devices are listed here for review. The fingerprint is a hash of IP and browser user-agent; it is not a hardware identifier.</div></div>
+        <div id="known-admin-clients-list" class="scroll"><div class="empty">Loading trusted admin access history…</div></div>
+        <div class="info" style="margin-top:12px"><i class="fa-solid fa-bell"></i><div>Unauthenticated admin login-page visits from a new IP/browser are alerted to the owner and retained below. Repeated refreshes from the same IP/browser are rate-limited.</div></div>
+        <div id="admin-login-page-visits-list" class="scroll"><div class="empty">Loading admin login-page access attempts…</div></div>
+      </div>
+    </div>
+
     <div class="card section-card" id="database-card">
       <div class="card-head"><div class="card-ic"><i class="fa-solid fa-database"></i></div><div class="card-title">Database & System Reset</div></div>
       <div class="card-body">
         <div class="info"><i class="fa-solid fa-shield-halved"></i><div>A complete operational-data reset creates a backup ZIP first. Your admin login, site payment/region configuration, maintenance/update settings and VAPID key are preserved.</div></div>
+        <div id="database-health" class="info"><i class="fa-solid fa-spinner fa-spin"></i><div>Loading persistent database health…</div></div>
+        <button class="btn" type="button" onclick="loadDatabaseStatus()"><i class="fa-solid fa-rotate"></i> Refresh Database Health</button>
         <div class="database-warning"><b>Warning — irreversible data reset:</b> all customer accounts except the admin account, user credits, guild/squad records, bot account credentials, token/device caches, glory totals/history, coupons, payment records, support tickets, push subscriptions, notification inboxes and live logs will be cleared. Running squads will be stopped. A backup ZIP is created before deletion.</div>
         <button class="btn btn-danger" type="button" onclick="resetApplicationDatabase()"><i class="fa-solid fa-triangle-exclamation"></i> Reset All Application Data</button>
         <div id="database-reset-result" class="msg" aria-live="polite"></div>
@@ -854,7 +882,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 </div>
 
 <script>
-function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");}
 function toast(msg, type="info"){
     const w = document.getElementById("toast-wrap");
     const t = document.createElement("div");
@@ -899,9 +927,10 @@ const ADMIN_PAGE_INFO = {
   "site-control":{title:"Maintenance & Updates",sub:"Control website availability, public support links and release announcements.",nodes:["regions","contact-links-card","site-controls-card"]},
   engine:{title:"Engine Settings",sub:"Tune concurrency, timeouts and token cache behaviour.",nodes:["engine"]},
   logs:{title:"Live Console Logs",sub:"Inspect live activity, errors and operational events.",nodes:["logs"]},
-  history:{title:"Launch History",sub:"Review guild and squad launch records across customer accounts.",nodes:["history"]},
-  database:{title:"Database & System Reset",sub:"Create a safety backup and reset application records when starting fresh.",nodes:["database-card"]},
-  security:{title:"Owner Security",sub:"Change the admin password, review the permanent IP protection list and secure owner sessions.",nodes:["admin-security-card","admin-ip-bans-card"]}
+  history:{title:"Launch History",sub:"Review complete launch provenance, credit impact, source IP, client details and status across customer accounts.",nodes:["history"]},
+  audit:{title:"Audit Logs & Visitor Activity",sub:"Persistent, searchable event history and near-real-time visitor presence with IP, browser and page context.",nodes:["audit-logs-card"]},
+  database:{title:"Database & System Reset",sub:"Inspect the persistent SQLite store, backup status and reset application records only when explicitly requested.",nodes:["database-card"]},
+  security:{title:"Owner Security",sub:"Change the admin password, review new admin access, block or unblock visitor IPs and secure owner sessions.",nodes:["admin-security-card","admin-ip-bans-card","admin-site-ip-bans-card"]}
 };
 let _adminPagesBuilt = false;
 let _currentAdminPage = "overview";
@@ -946,12 +975,17 @@ function showAdminPage(key,updateHash=true){
   try{window.scrollTo({top:0,behavior:"smooth"});}catch(e){}
   if(key==="users") loadUsers();
   if(key==="overview") loadStats();
+  if(key==="audit") loadAuditLogs();
+  if(key==="security") loadSecurityStatus();
+  if(key==="database") loadDatabaseStatus();
+  if(key==="history") loadHistory();
+  if(key==="site-control"){loadSiteSettings();loadSiteControls();}
 }
 async function refreshAdminPage(key,button){
   const tasks={
     overview:[loadStats,loadUsers],users:[loadUsers,loadStats],payments:[loadPayments,loadStats],squads:[loadSquads,loadStats],
     support:[loadSupportTickets],push:[loadAdminPushCenter],coupons:[loadCoupons,loadStats],notices:[loadNotices],
-    "site-control":[loadSiteSettings,loadSiteControls],engine:[loadEngineSettings],logs:[loadLogs],history:[loadHistory],database:[loadStats],security:[loadSecurityStatus]
+    "site-control":[loadSiteSettings,loadSiteControls],engine:[loadEngineSettings],logs:[loadLogs],history:[loadHistory],audit:[loadAuditLogs],database:[loadStats,loadDatabaseStatus],security:[loadSecurityStatus]
   }[key]||[];
   if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-rotate"></i> Refreshing';}
   try{const results=await Promise.allSettled(tasks.map(fn=>fn()));const failed=results.some(x=>x.status==="rejected");toast(failed?"Some data could not be refreshed":((ADMIN_PAGE_INFO[key]?.title||"Page")+" refreshed"),failed?"error":"success");}
@@ -1012,11 +1046,13 @@ function showAdminContent(){
         loadPayments();
         loadSquads();
         loadAdminPushCenter();
-    }, 2500);
+        if(_currentAdminPage==="audit" && _auditOffset===0) loadAuditLogs();
+        if(_currentAdminPage==="users") loadUsers();
+    }, 5000);
 }
 
 async function refreshAll(){
-    await Promise.allSettled([loadStats(),loadSquads(),loadLogs(),loadEngineSettings(),loadCoupons(),loadUsers(),loadNotices(),loadHistory(),loadSiteSettings(),loadPayments(),loadSupportTickets(),loadAdminPushCenter(),loadSiteControls(),loadSecurityStatus()]);
+    await Promise.allSettled([loadStats(),loadSquads(),loadLogs(),loadEngineSettings(),loadCoupons(),loadUsers(),loadNotices(),loadHistory(),loadSiteSettings(),loadPayments(),loadSupportTickets(),loadAdminPushCenter(),loadSiteControls(),loadSecurityStatus(),loadAuditLogs(),loadDatabaseStatus()]);
 }
 
 async function checkSession(){
@@ -1050,9 +1086,6 @@ async function loadStats(){
         set("ov-bot-glory",Number(d.total_bot_glory||0).toLocaleString()+" G");
         const syncAt=Number(d.glory_updated_at||0);
         set("ov-glory-sync",syncAt?new Date(syncAt*1000).toLocaleTimeString():"Waiting");
-        const syncAge = syncAt ? Math.max(0, Math.floor(Date.now()/1000-syncAt)) : null;
-        const syncHealth = syncAge === null ? "Waiting" : (syncAge <= 90 ? `Live · ${syncAge}s` : (syncAge < 900 ? `Delayed · ${Math.floor(syncAge/60)}m` : `Stale · ${Math.floor(syncAge/60)}m`));
-        set("ov-glory-sync-health",syncHealth);
         renderRevenueChart(d.revenue_days||[]);
     }catch(e){}
 }
@@ -1218,17 +1251,22 @@ async function loadSiteControls(){
     try{const r=await fetch("/api/admin/site-controls",{cache:"no-store"});const d=await r.json();if(!d.ok||_siteControlsDirty)return;
         document.getElementById("maintenance-enabled").checked=Boolean(d.maintenance_enabled);
         document.getElementById("maintenance-message").value=d.maintenance_message||"";
+        const toLocal=(stamp)=>stamp?new Date(Number(stamp)*1000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):"";
+        document.getElementById("maintenance-start-at").value=toLocal(d.maintenance_start_at);
+        document.getElementById("maintenance-end-at").value=toLocal(d.maintenance_end_at);
+        document.getElementById("update-type").value=d.update_type||"update";
         document.getElementById("update-version").value=d.update_version||"";
         document.getElementById("update-title").value=d.update_title||"";
         document.getElementById("update-message").value=d.update_message||"";
     }catch(e){}
 }
 async function saveSiteControls(){
-    const body={maintenance_enabled:document.getElementById("maintenance-enabled").checked,maintenance_message:document.getElementById("maintenance-message").value.trim(),update_version:document.getElementById("update-version").value.trim(),update_title:document.getElementById("update-title").value.trim(),update_message:document.getElementById("update-message").value.trim()};
+    const startValue=document.getElementById("maintenance-start-at").value,endValue=document.getElementById("maintenance-end-at").value;
+    const body={maintenance_enabled:document.getElementById("maintenance-enabled").checked,maintenance_message:document.getElementById("maintenance-message").value.trim(),maintenance_start_at:startValue?new Date(startValue).toISOString():null,maintenance_end_at:endValue?new Date(endValue).toISOString():null,update_type:document.getElementById("update-type").value,update_version:document.getElementById("update-version").value.trim(),update_title:document.getElementById("update-title").value.trim(),update_message:document.getElementById("update-message").value.trim()};
     const msg=document.getElementById("site-controls-msg");msg.className="msg";
     try{const r=await fetch("/api/admin/site-controls",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const d=await r.json();if(!d.ok){msg.className="msg err";msg.innerText=d.error||"Could not save controls";return;}
         _siteControlsDirty=false;
-        msg.className="msg ok";msg.innerText=body.maintenance_enabled?"Maintenance mode is ON. Public pages will show the maintenance screen.":(body.update_message?"Site controls saved and update announcement published.":"Site controls saved.");toast("Website controls saved","success");
+        msg.className="msg ok";msg.innerText=body.maintenance_enabled?"Manual maintenance is ON. Scheduled start/end are also saved.":(body.maintenance_start_at?"Maintenance schedule and website announcement settings saved.":(body.update_message?"Site controls saved and premium announcement published.":"Site controls saved."));toast("Website controls saved","success");
     }catch(e){msg.className="msg err";msg.innerText="Network error";}
 }
 async function clearUpdateAnnouncement(){
@@ -1236,7 +1274,7 @@ async function clearUpdateAnnouncement(){
     await saveSiteControls();
 }
 async function resetApplicationDatabase(){
-    const phrase=await adminConfirm("Reset Application Database","This clears all customer accounts, guilds, bot credentials, payment/support/push records and history. A backup ZIP is created first. Admin access and site config are preserved. Type RESET ALL DATA exactly to continue.",true,"RESET ALL DATA","Back Up & Reset");
+    const phrase=await adminConfirm("Reset Application Database","This clears customer accounts, launch history, bot credentials, payment/support/push records, visitor logs and IP blocks. A backup ZIP is created first. Owner admin credentials, site configuration, maintenance schedule and VAPID keys are preserved. Type RESET ALL DATA exactly to continue.",true,"RESET ALL DATA","Back Up & Reset");
     if(phrase===null)return;if(String(phrase).trim()!=="RESET ALL DATA"){toast("Confirmation text did not match","error");return;}
     const btn=document.querySelector('#database-card button[onclick="resetApplicationDatabase()"]');if(btn){btn.disabled=true;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Creating backup & resetting';}
     const msg=document.getElementById("database-reset-result");msg.className="msg";
@@ -1736,14 +1774,17 @@ async function loadUsers(){
             const ban=u.ban||null;const isBanned=Boolean(ban&&(ban.type==="permanent"||Number(ban.until||0)*1000>Date.now()));
             const banLabel=isBanned?(ban.type==="permanent"?"Permanent ban":"Temporary ban until "+new Date(Number(ban.until)*1000).toLocaleString()):"Active";
             const banAction=isBanned?`<button class="adm-sm gold" type="button" onclick="unbanUser('${esc(u.username)}')"><i class="fa-solid fa-unlock"></i> Unban</button>`:`<button class="adm-sm danger" type="button" onclick="openBanModal('${esc(u.username)}')"><i class="fa-solid fa-ban"></i> Ban</button>`;
+            const ipAction=u.ip?(u.ip_banned?`<button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(u.ip)}','${esc(u.username)}',true)"><i class="fa-solid fa-unlock"></i> Unblock IP</button>`:`<button class="adm-sm danger" type="button" onclick="toggleUserIPBan('${esc(u.ip)}','${esc(u.username)}',false)"><i class="fa-solid fa-network-wired"></i> Block IP</button>`):"";
+            const seen=u.last_seen?new Date(Number(u.last_seen)*1000).toLocaleString():"Never seen";
             return `<div class="row" style="flex-wrap:wrap;gap:10px">
-                <div style="flex:1;min-width:180px"><div class="user-name">${esc(u.username)} <span style="color:#ecd084;font-family:JetBrains Mono,monospace;font-size:12px">(${Number(u.credits||0).toLocaleString()} cr)</span></div>
-                    <div class="user-meta">${(u.guilds||[]).length} squads launched · <span class="user-state-tag ${isBanned?'banned':''}">${esc(banLabel)}</span>${isBanned&&ban.reason?`<br>Reason: ${esc(ban.reason)}`:""}</div></div>
+                <div style="flex:1;min-width:220px"><div class="user-name">${esc(u.username)} <span style="color:#ecd084;font-family:JetBrains Mono,monospace;font-size:12px">(${Number(u.credits||0).toLocaleString()} cr)</span> <span class="user-state-tag ${u.online?'':'banned'}">${u.online?'ONLINE':'OFFLINE'}</span></div>
+                    <div class="user-meta">${(u.guilds||[]).length} squads launched · ${esc(u.ip||"No IP recorded")} · ${esc(u.device||"Unknown device")}<br>Last seen: ${esc(seen)}${u.last_path?" · "+esc(u.last_path):""}<br><span class="user-state-tag ${isBanned?'banned':''}">${esc(banLabel)}</span>${isBanned&&ban.reason?`<br>Reason: ${esc(ban.reason)}`:""}</div></div>
                 <div class="user-credit-inline"><input id="credit-inline-${esc(u.username)}" type="number" min="-9007199254740991" max="9007199254740991" step="1" value="10" aria-label="Custom credit adjustment for ${esc(u.username)}"><button class="adm-sm gold" type="button" onclick="applyInlineCredit('${esc(u.username)}')"><i class="fa-solid fa-coins"></i> Apply</button></div>
                 <div class="adm-acts">
                     <button class="adm-sm" type="button" onclick="admQuickCredit('${esc(u.username)}',10)">+10</button>
                     <button class="adm-sm" type="button" onclick="admResetPw('${esc(u.username)}')"><i class="fa-solid fa-key"></i> PW</button>
                     ${banAction}
+                    ${ipAction}
                     <button class="adm-sm danger" type="button" onclick="admDeleteUser('${esc(u.username)}')"><i class="fa-solid fa-trash"></i></button>
                 </div>
             </div>`;
@@ -1751,20 +1792,26 @@ async function loadUsers(){
     }catch(e){toast("Could not load users","error");}
 }
 
-async function loadHistory(){
+let _historyOffset=0;
+async function loadHistory(loadOlder=false){
     try{
-        const r = await fetch("/api/admin/history");
+        if(!loadOlder)_historyOffset=0;
+        const r = await fetch("/api/admin/history?limit=300&offset="+_historyOffset,{cache:"no-store"});
         const d = await r.json();
         const box = document.getElementById("history-box");
-        if(!d.ok || !d.history || !d.history.length){ box.innerHTML = '<div class="empty"><i class="fa-solid fa-clock-rotate-left"></i>No history yet</div>'; return; }
-        box.innerHTML = d.history.map(h => {
+        if(!d.ok){throw new Error(d.error||"Could not load history");}
+        const rows=Array.isArray(d.history)?d.history:[];
+        const rowHtml=rows.map(h => {
             const ts = h.at ? new Date(h.at*1000).toLocaleString() : "—";
-            return `<div class="row">
-                <div><div class="user-name">@${esc(h.username)} → ${esc(h.guild_name || h.guild_id)}</div>
-                    <div class="user-meta">${esc(h.region||"BD")} • ${h.count} bots • ${ts}</div></div>
+            return `<div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:10px">
+                <div style="flex:1;min-width:240px"><div class="user-name">@${esc(h.username)} → ${esc(h.guild_name || h.guild_id || "Unknown guild")}</div>
+                    <div class="user-meta">Launch ID: ${esc(h.launch_id||"—")} · Guild ID: ${esc(h.guild_id||"—")} · Group ID: ${esc(h.group_id||"Pending")}<br>${esc(h.region||"BD")} · ${Number(h.account_count||h.count||0)} bots · ${Number(h.credits_spent||0)} credit(s) spent · ${esc(h.status||"recorded")}<br>Credit balance: ${h.credits_before==null?"—":Number(h.credits_before).toLocaleString()} → ${h.credits_after==null?"—":Number(h.credits_after).toLocaleString()}<br>Source IP: ${esc(h.ip||"Not recorded")} · ${esc(h.device||"Unknown device")}<br>${esc(h.user_agent||"No user-agent captured")}<br>${h.finished_at?"Finished: "+esc(new Date(Number(h.finished_at)*1000).toLocaleString()):"Processing…"}${h.failure_reason?"<br>Failure: "+esc(h.failure_reason):""}<br>${ts}</div></div>
             </div>`;
         }).join("");
-    }catch(e){}
+        if(loadOlder&&rowHtml)box.insertAdjacentHTML("beforeend",rowHtml);else box.innerHTML=rowHtml||'<div class="empty"><i class="fa-solid fa-clock-rotate-left"></i>No history yet</div>';
+        _historyOffset=Number(d.next_offset||0);
+        const more=document.getElementById("history-load-more");if(more){more.hidden=!d.has_more;more.textContent=`Load Older Launches (${Math.max(0,Number(d.total||0)-_historyOffset).toLocaleString()} remaining)`;}
+    }catch(e){const box=document.getElementById("history-box");if(box)box.innerHTML=`<div class="empty">${esc(e.message||"Could not load launch history")}</div>`;}
 }
 
 function copyCode(code){
@@ -1774,7 +1821,7 @@ function copyCode(code){
 
 document.getElementById("admin-search").addEventListener("input", e=>{
     const query=e.target.value.trim().toLowerCase();
-    document.querySelectorAll("#notices-box .row,#coupons-box .row,#users-box .row,#history-box .row,#payments-box .admin-record,#support-payment-box .admin-record,#support-squad-box .admin-record,#support-other-box .admin-record,#push-history-box .push-history-item").forEach(row=>{
+    document.querySelectorAll("#notices-box .row,#coupons-box .row,#users-box .row,#history-box .row,#audit-logs-box .row,#audit-presence-box .row,#payments-box .admin-record,#support-payment-box .admin-record,#support-squad-box .admin-record,#support-other-box .admin-record,#push-history-box .push-history-item").forEach(row=>{
         row.hidden=query!==""&&!row.textContent.toLowerCase().includes(query);
     });
 });
@@ -1806,6 +1853,13 @@ async function loadSecurityStatus(){
         if(!d.ok)throw new Error(d.error||"Could not load security status");
         const changed=d.password_changed_at?new Date(d.password_changed_at*1000).toLocaleString():"Not available";
         if(summary)summary.innerHTML=`<i class="fa-solid fa-shield-halved"></i><div><b>Owner Authenticator:</b> ${d.two_factor?"Enabled":"Not configured"}<br><b>Password last changed:</b> ${esc(changed)}<br><b>Permanent IP blocks:</b> ${Number((d.permanent_ip_bans||[]).length)} shown</div>`;
+        const siteList=document.getElementById("site-ip-bans-list"),clientList=document.getElementById("known-admin-clients-list");
+        const siteBans=Array.isArray(d.site_ip_bans)?d.site_ip_bans:[];
+        if(siteList)siteList.innerHTML=siteBans.length?siteBans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.username||"Visitor")} · ${esc(item.reason||"Blocked")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip)}','${esc(item.username||"")}',true)"><i class="fa-solid fa-unlock"></i> Unblock</button></div>`).join(""):'<div class="empty">No manually blocked website IPs.</div>';
+        const clients=Array.isArray(d.known_admin_clients)?d.known_admin_clients:[];
+        if(clientList)clientList.innerHTML=clients.length?clients.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")}</b><small>${esc(item.device||"Unknown browser")} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div></div>`).join(""):'<div class="empty">No admin access clients recorded yet.</div>';
+        const pageVisits=Array.isArray(d.admin_login_page_visits)?d.admin_login_page_visits:[],pageVisitList=document.getElementById("admin-login-page-visits-list");
+        if(pageVisitList)pageVisitList.innerHTML=pageVisits.length?pageVisits.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")} <span class="user-state-tag banned">LOGIN PAGE VISIT</span></b><small>${esc(item.device||"Unknown browser")} · Visits: ${Number(item.visit_count||0)} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"} · Last alert: ${item.last_alert_at?new Date(item.last_alert_at*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip||"")}','',false)"><i class="fa-solid fa-ban"></i> Block IP</button></div>`).join(""):'<div class="empty">No unauthenticated admin login-page visits recorded.</div>';
         const bans=Array.isArray(d.permanent_ip_bans)?d.permanent_ip_bans:[];
         if(list){
             if(!bans.length){list.innerHTML='<div class="empty"><i class="fa-solid fa-shield-check"></i>No permanently blocked IP addresses.</div>';}
@@ -1817,6 +1871,26 @@ async function releaseAdminIp(ip){
     if(!(await adminConfirm("Release Permanent IP Block",`Allow ${ip} to access the website again?`)))return;
     try{const r=await fetch("/api/admin/security/unban-ip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip})});const d=await r.json();toast(d.ok?(d.removed?"IP block released":"IP was not blocked"):d.error||"Could not release IP",d.ok?"success":"error");if(d.ok)await loadSecurityStatus();}
     catch(e){toast("Network error","error");}
+}
+
+async function toggleUserIPBan(ip,username,isBanned,userAgent=""){
+    if(!ip){toast("No visitor IP is recorded for this account yet","error");return;}
+    const action=isBanned?"unblock":"block";
+    if(!(await adminConfirm(isBanned?"Unblock Visitor IP":"Permanently Block Visitor IP",`${action.toUpperCase()} ${ip}? This may also affect other people sharing the same network.`)))return;
+    try{const endpoint=isBanned?"/api/admin/security/ip-unban":"/api/admin/security/ip-ban";const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip,username,user_agent:userAgent,reason:`Blocked from All Users for @${username}`})});const d=await r.json();if(!d.ok)throw new Error(d.error||"IP action failed");toast(isBanned?"IP access restored":"IP blocked across the website", "success");await Promise.all([loadUsers(),loadSecurityStatus(),loadAuditLogs()]);}catch(e){toast(e.message||"Network error","error");}
+}
+let _auditOffset=0,_auditFilterKey="";
+async function loadAuditLogs(loadOlder=false){
+    const box=document.getElementById("audit-logs-box"),presenceBox=document.getElementById("audit-presence-box");if(!box||!presenceBox)return;
+    try{const category=document.getElementById("audit-filter")?.value||"all",q=document.getElementById("audit-search")?.value||"",filterKey=category+"\n"+q;if(!loadOlder||filterKey!==_auditFilterKey){_auditOffset=0;_auditFilterKey=filterKey;}const url="/api/admin/audit?limit=300&offset="+_auditOffset+"&category="+encodeURIComponent(category)+"&q="+encodeURIComponent(q);const r=await fetch(url,{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not load audit logs");
+      document.getElementById("audit-total").textContent=Number(d.total||0).toLocaleString();document.getElementById("audit-online").textContent=Number(d.online_users||0).toLocaleString();document.getElementById("audit-presence-total").textContent=(d.presence||[]).length.toLocaleString();
+      const presence=Array.isArray(d.presence)?d.presence:[];presenceBox.innerHTML=presence.length?presence.map(v=>`<div class="row" style="flex-wrap:wrap"><div style="flex:1;min-width:180px"><div class="user-name">${esc(v.username||"Anonymous visitor")} <span class="user-state-tag ${v.online?'':'banned'}">${v.online?'ONLINE':'OFFLINE'}</span></div><div class="user-meta">${esc(v.ip||"IP unavailable")} · ${esc(v.device||"Unknown device")} · Last seen ${v.last_seen?new Date(Number(v.last_seen)*1000).toLocaleString():"—"}<br>${esc(v.last_path||"No page recorded")}<br>${esc(v.user_agent||"")}</div></div></div>`).join(""):'<div class="empty">No visitor presence records yet.</div>';
+      const logs=Array.isArray(d.logs)?d.logs:[];const logHtml=logs.map(x=>`<div class="row" style="align-items:flex-start;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div class="user-name">${esc(x.action||"Event")} <span class="user-state-tag">${esc(x.category||"event")}</span></div><div class="user-meta">${esc(x.actor||"anonymous")} · ${esc(x.ip||"IP unavailable")} · ${esc(x.device||"Unknown device")}<br>${esc(x.method||"GET")} ${esc(x.path||"")} · ${x.occurred_at?new Date(Number(x.occurred_at)*1000).toLocaleString():"—"}<br>${esc(x.user_agent||"")}<br>${esc(JSON.stringify(x.details||{}))}</div></div></div>`).join("");if(loadOlder&&logHtml)box.insertAdjacentHTML("beforeend",logHtml);else box.innerHTML=logHtml||'<div class="empty">No audit events match the selected filter.</div>';_auditOffset=Number(d.next_offset||0);const more=document.getElementById("audit-load-more");if(more){more.hidden=!d.has_more;more.textContent=`Load Older Events (${Math.max(0,Number(d.matched_total||0)-_auditOffset).toLocaleString()} remaining)`;}
+    }catch(e){box.innerHTML=`<div class="empty">${esc(e.message||"Audit log unavailable")}</div>`;}
+}
+async function loadDatabaseStatus(){
+    const el=document.getElementById("database-health");if(!el)return;
+    try{const r=await fetch("/api/admin/database/status",{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Database status unavailable");const fmt=n=>{n=Number(n||0);return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(2)+" MB"};el.innerHTML=`<i class="fa-solid fa-database"></i><div><b>${esc(d.engine)}</b><br>Database: ${esc(d.database_file)} · ${fmt(d.database_bytes)}<br>Storage directory: ${esc(d.data_directory)}<br>Stored records: ${Number(d.stored_records||0).toLocaleString()} · Audit events: ${Number(d.audit_events||0).toLocaleString()} · Launch history: ${Number(d.launch_records||0).toLocaleString()} · IP blocks: ${Number(d.ip_blocks||0)}<br>Last backup: ${d.last_backup?new Date(Number(d.last_backup)*1000).toLocaleString():"No backup yet"}<br>Persistent volume: <b>${d.persistent_volume_configured?"Configured by environment":"Not confirmed — configure DATA_DIR on a persistent volume"}</b></div>`;}catch(e){el.innerHTML=`<i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.message||"Database health unavailable")}</div>`;}
 }
 
 const refreshButton=document.getElementById("refresh-admin");
@@ -1838,7 +1912,7 @@ document.getElementById("site-whatsapp-url")?.addEventListener("input",()=>{_sit
 document.getElementById("site-telegram-url")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.getElementById("site-guest-prefix")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.querySelectorAll("#site-region-list input[type=checkbox]").forEach(box=>box.addEventListener("change",()=>{_siteSettingsDirty=true;}));
-["maintenance-enabled","maintenance-message","update-version","update-title","update-message"].forEach(id=>{const el=document.getElementById(id);el?.addEventListener(el.type==="checkbox"?"change":"input",()=>{_siteControlsDirty=true;});});
+["maintenance-enabled","maintenance-message","maintenance-start-at","maintenance-end-at","update-type","update-version","update-title","update-message"].forEach(id=>{const el=document.getElementById(id);el?.addEventListener(el.type==="checkbox"?"change":"input",()=>{_siteControlsDirty=true;});});
 buildAdminPages();
 checkSession();
 document.getElementById("pw-toggle").addEventListener("click",()=>{

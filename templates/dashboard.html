@@ -2908,6 +2908,9 @@ async function refreshPushPreference(){
         const registration = await navigator.serviceWorker.register("/sw.js", {scope:"/"});
         const subscription = await registration.pushManager.getSubscription();
         if(subscription){
+            // Re-associate a still-valid browser subscription with this signed-in
+            // account after deploys/service-worker updates. No permission prompt.
+            try{await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});}catch(e){}
             text.innerText = "This device is subscribed and can receive MATRIX GLORY updates.";
             enable.hidden = true; disable.hidden = false;
         }else{
