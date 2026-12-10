@@ -1,6 +1,14 @@
 /* MATRIX GLORY Web Push Service Worker */
 "use strict";
 
+// Activate revised worker code immediately and keep existing subscriptions.
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(clients.claim());
+});
+
 self.addEventListener("push", (event) => {
   let payload = {};
   try {
@@ -14,7 +22,7 @@ self.addEventListener("push", (event) => {
     body: String(payload.body || "You have a new update.").slice(0, 240),
     icon: payload.icon || "/assets/guild-emblem.png",
     badge: payload.badge || "/assets/guild-emblem.png",
-    tag: payload.tag || ("matrix-glory-" + Date.now()),
+    tag: String(payload.tag || "matrix-glory-general").slice(0, 100),
     renotify: false,
     requireInteraction: false,
     silent: false,
@@ -23,7 +31,7 @@ self.addEventListener("push", (event) => {
     timestamp: Number(payload.timestamp || Date.now()),
     data: { url: payload.url || "/dashboard", id: payload.id || "", source: "matrix-cheats.xyz" },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(self.registration.showNotification(title, options).catch(() => undefined));
 });
 
 self.addEventListener("notificationclick", (event) => {
