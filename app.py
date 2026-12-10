@@ -4714,11 +4714,11 @@ async def api_teams(request):
             refresh_clans.add((cid, reg))
 
     if refresh_clans:
-        refresh_tasks = [asyncio.create_task(_refresh_clan_if_stale(c, r)) for c, r in refresh_clans]
-        try:
-            await asyncio.wait(refresh_tasks, timeout=4.0)
-        except Exception:
-            pass
+        # Keep the My Guilds response fast: serve the latest cached snapshot now,
+        # and refresh stale guilds in the background. A per-guild job registry
+        # below prevents every dashboard poll from queuing duplicate requests.
+        for clan_id, clan_region in refresh_clans:
+            _schedule_clan_refresh(clan_id, clan_region)
         hist = _load_clan_history()
         now = time.time()
 
@@ -5214,6 +5214,7 @@ _CLAN_CACHE_TTL = 5.0
 _clan_match_refresh_ts: Dict[str, float] = {}
 _CLAN_MATCH_REFRESH_COOLDOWN = 12.0
 _clan_refresh_locks: Dict[str, asyncio.Lock] = {}
+_clan_refresh_jobs: Dict[str, asyncio.Task] = {}
 _clan_history_memo: Optional[dict] = None
 _clan_history_memo_time: float = 0.0
 _CLAN_HISTORY_MEMO_TTL = 5.0
@@ -5482,6 +5483,30 @@ def _clan_expected_members_complete(expected_groups: List[set], member_map: Dict
 async def _refresh_clan_if_stale(clan_id: str, region: str = "BD") -> dict:
     """Refresh one clan through the shared per-clan lock and cache."""
     return await fetch_clan_info_live(clan_id, region=region, force=False)
+
+
+def _schedule_clan_refresh(clan_id: str, region: str = "BD") -> None:
+    """Schedule at most one background refresh per guild ID."""
+    cid = str(clan_id or "").strip()
+    if not cid or not cid.isdigit():
+        return
+    active = _clan_refresh_jobs.get(cid)
+    if active and not active.done():
+        return
+
+    async def _run_refresh():
+        current = asyncio.current_task()
+        try:
+            await _refresh_clan_if_stale(cid, region)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            bot_state.log(f"[GLORY] Background guild refresh failed for {cid}: {str(exc)[:120]}", "warning")
+        finally:
+            if _clan_refresh_jobs.get(cid) is current:
+                _clan_refresh_jobs.pop(cid, None)
+
+    _clan_refresh_jobs[cid] = asyncio.create_task(_run_refresh(), name=f"guild-refresh-{cid}")
 
 
 async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = False) -> dict:
