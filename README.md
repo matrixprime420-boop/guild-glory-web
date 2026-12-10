@@ -164,3 +164,8 @@ All service tokens are server-side environment variables only. The UI never acce
 **Setup guides:** see [`RAILWAY-GITHUB-CLOUDFLARE-SETUP.md`](RAILWAY-GITHUB-CLOUDFLARE-SETUP.md) for the verified `Guild Glory Web` project/service IDs, existing `/data` volume, GitHub and Namefi API key setup, Cloudflare variables, and the required initial source publish. See [`cloudflare/README.md`](cloudflare/README.md) for Cloudflare nameservers/DNS + WAF + Turnstile, Namefi parking-page remediation, and Google Search Console/SEO/favicon steps.
 
 The integration requires a one-time Railway Source connection to the same GitHub repository/branch and Railway Auto Deploy enabled for that branch. The Admin Panel commits files to GitHub; Railway automatically builds the new commit. The panel also offers a read-only Namefi domain/parking check and Cloudflare WAF/Turnstile controls. It does not change Namefi nameservers or DNS records.
+
+
+## Binance Pay Merchant API Setup
+
+See [`BINANCE-PAY-MERCHANT-SETUP.md`](BINANCE-PAY-MERCHANT-SETUP.md) for merchant onboarding, API key setup, automatic/manual verification behavior, troubleshooting and persistent-storage requirements.

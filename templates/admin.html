@@ -699,8 +699,23 @@ button, a, [role="button"], input, select, textarea {
     </div>
 
     <div class="card section-card" id="payments">
-        <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-money-bill-transfer"></i></div><div class="card-title">Credit Purchase Approvals</div></div><button class="adm-chip-btn" type="button" onclick="runRefreshAction(this,loadPayments)"><i class="fa-solid fa-rotate"></i>Refresh</button></div>
-        <div class="info" style="margin:12px 14px 0"><i class="fa-solid fa-shield-halved"></i><div>Credits are not added until you approve a pending Binance Pay order. Cancelled requests never add credits.</div></div>
+        <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-money-bill-transfer"></i></div><div class="card-title">Payment Gateway & Credit Purchase</div></div><button class="adm-chip-btn" type="button" onclick="runRefreshAction(this,loadPayments)"><i class="fa-solid fa-rotate"></i>Refresh</button></div>
+        <div class="card-body payment-gateway-settings">
+          <div class="info"><i class="fa-solid fa-lock"></i><div>Binance Pay Merchant API credentials are encrypted on the persistent server volume. They are never returned to the browser. Automatic mode credits only after Binance Query Order reports PAID with the exact USDT amount and merchant order reference. Manual mode waits for your approval.</div></div>
+          <div class="payment-gateway-grid">
+            <div class="field"><label for="pay-provider">Payment Provider</label><select id="pay-provider"><option value="buid_manual">Manual Binance ID (BUID)</option><option value="binance_pay">Binance Pay Merchant API</option></select></div>
+            <div class="field"><label for="pay-verification-mode">Verification Mode</label><select id="pay-verification-mode"><option value="manual">Manual Admin Approval</option><option value="automatic">Automatic Binance Verification</option></select></div>
+            <div class="field"><label for="pay-credit-price">Price per Credit (USDT)</label><input id="pay-credit-price" type="number" min="0.01" max="1000" step="0.01" value="1.00"></div>
+            <div class="field"><label>Merchant API Status</label><div id="pay-api-state" class="payment-api-state">Not configured</div></div>
+          </div>
+          <div class="field"><label for="pay-api-identity">Binance Pay API Identity Key / Certificate SN</label><input id="pay-api-identity" type="password" autocomplete="new-password" placeholder="Paste Merchant API Identity Key"></div>
+          <div class="field"><label for="pay-api-secret">Binance Pay API Secret Key</label><input id="pay-api-secret" type="password" autocomplete="new-password" placeholder="Paste Merchant API Secret Key"></div>
+          <div class="payment-gateway-actions"><button class="btn btn-gold" type="button" onclick="savePaymentGatewaySettings()"><i class="fa-solid fa-floppy-disk"></i> Save Payment Settings</button><button class="btn" type="button" onclick="testPaymentGateway()"><i class="fa-solid fa-plug"></i> Test Binance API</button></div>
+          <div id="pay-gateway-message" class="msg" aria-live="polite"></div>
+          <div class="payment-gateway-hint">Merchant API credentials are available only after Binance Pay merchant onboarding and API-key activation. Keep the <code>/data</code> volume and its encryption-key file together during backups/restores.</div>
+        </div>
+        <div class="card-head"><div class="card-ic"><i class="fa-solid fa-clipboard-check"></i></div><div class="card-title">Credit Purchase Approvals</div></div>
+        <div class="info" style="margin:12px 14px 0"><i class="fa-solid fa-shield-halved"></i><div>Manual BUID orders require admin review. Merchant API orders must first be confirmed PAID by Binance; in manual mode you approve after that. Rejected payments never add credits. If Binance already captured funds, refunds must be processed separately.</div></div>
         <div class="scroll" id="payments-box"><div class="empty"><i class="fa-solid fa-money-bill-transfer"></i>Loading payment requests...</div></div>
     </div>
 
@@ -1065,7 +1080,7 @@ function showAdminPage(key,updateHash=true){
 }
 async function refreshAdminPage(key,button){
   const tasks={
-    overview:[loadStats,loadUsers],users:[loadUsers,loadStats],payments:[loadPayments,loadStats],squads:[loadSquads,loadStats],
+    overview:[loadStats,loadUsers],users:[loadUsers,loadStats],payments:[loadPayments,loadPaymentGatewaySettings,loadStats],squads:[loadSquads,loadStats],
     support:[loadSupportTickets],push:[loadAdminPushCenter],coupons:[loadCoupons,loadStats],notices:[loadNotices],
     "site-control":[loadSiteSettings,loadSiteControls],engine:[loadEngineSettings],deployment:[loadDeploymentCenter,loadDeploymentHistory],logs:[loadLogs],history:[loadHistory],audit:[loadAuditLogs],database:[loadStats,loadDatabaseStatus,loadDatabaseBackups],security:[loadSecurityStatus]
   }[key]||[];
@@ -1162,7 +1177,7 @@ function showAdminContent(){
 }
 
 async function refreshAll(){
-    return await Promise.allSettled([loadStats(),loadSquads(),loadLogs(),loadEngineSettings(),loadCoupons(),loadUsers(),loadNotices(),loadHistory(),loadSiteSettings(),loadPayments(),loadSupportTickets(),loadAdminPushCenter(),loadSiteControls(),loadSecurityStatus(),loadAuditLogs(),loadDatabaseStatus(),loadDatabaseBackups()]);
+    return await Promise.allSettled([loadStats(),loadSquads(),loadLogs(),loadEngineSettings(),loadCoupons(),loadUsers(),loadNotices(),loadHistory(),loadSiteSettings(),loadPayments(),loadPaymentGatewaySettings(),loadSupportTickets(),loadAdminPushCenter(),loadSiteControls(),loadSecurityStatus(),loadAuditLogs(),loadDatabaseStatus(),loadDatabaseBackups()]);
 }
 
 async function checkSession(){
@@ -1419,6 +1434,34 @@ async function saveSiteSettings(){
     }catch(e){ msg.className="msg err"; msg.innerText="Network error"; }
 }
 
+async function loadPaymentGatewaySettings(){
+    try{
+        const r=await fetch("/api/admin/payment/settings",{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Unable to load payment settings");
+        const c=d.settings||{};
+        const provider=document.getElementById("pay-provider"),mode=document.getElementById("pay-verification-mode"),price=document.getElementById("pay-credit-price"),state=document.getElementById("pay-api-state");
+        if(provider)provider.value=c.provider||"buid_manual";if(mode)mode.value=c.verification_mode||"manual";if(price)price.value=c.credit_price||"1.00";
+        if(state)state.textContent=c.configured?`Configured · Identity key ${c.identity_key_hint||"••••"}`:"Merchant API credentials not configured";
+        const identity=document.getElementById("pay-api-identity"),secret=document.getElementById("pay-api-secret");
+        if(identity)identity.placeholder=c.configured?`Saved key ${c.identity_key_hint||"••••"}; leave blank to keep it`:"Paste Merchant API Identity Key";
+        if(secret)secret.placeholder=c.configured?"Secret saved securely; leave blank to keep it":"Paste Merchant API Secret Key";
+    }catch(e){const state=document.getElementById("pay-api-state");if(state)state.textContent=e.message||"Settings unavailable";}
+}
+
+async function savePaymentGatewaySettings(){
+    const msg=document.getElementById("pay-gateway-message");if(msg){msg.className="msg";msg.textContent="Saving encrypted payment settings…";}
+    const payload={provider:document.getElementById("pay-provider").value,verification_mode:document.getElementById("pay-verification-mode").value,credit_price:document.getElementById("pay-credit-price").value,api_identity_key:document.getElementById("pay-api-identity").value,api_secret_key:document.getElementById("pay-api-secret").value};
+    try{const r=await fetch("/api/admin/payment/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not save payment settings");
+      document.getElementById("pay-api-identity").value="";document.getElementById("pay-api-secret").value="";
+      if(msg){msg.className="msg ok";msg.textContent=d.message||"Payment settings saved";}toast("Payment settings saved","success");await loadPaymentGatewaySettings();
+    }catch(e){if(msg){msg.className="msg err";msg.textContent=e.message||"Save failed";}toast(e.message||"Save failed","error");}
+}
+
+async function testPaymentGateway(){
+    const msg=document.getElementById("pay-gateway-message");if(msg){msg.className="msg";msg.textContent="Testing Binance Pay API credentials…";}
+    try{const r=await fetch("/api/admin/payment/test",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Binance API test failed");if(msg){msg.className="msg ok";msg.textContent=d.message||"Binance API connection verified";}toast("Binance API connection verified","success");}
+    catch(e){if(msg){msg.className="msg err";msg.textContent=e.message||"Binance API test failed";}toast(e.message||"API test failed","error");}
+}
+
 async function loadPayments(){
     try{
         const r = await fetch("/api/admin/payments", {cache:"no-store"});
@@ -1430,20 +1473,23 @@ async function loadPayments(){
         box.innerHTML = rows.map(p=>{
             const status=String(p.status||"pending").toLowerCase();
             const date=p.created?new Date(p.created*1000).toLocaleString():"—";
-            const buttons=status==="pending"?`<div class="admin-record-actions"><button class="adm-sm gold" type="button" onclick="processPayment('${esc(p.id)}','approve')"><i class="fa-solid fa-check"></i> Approve</button><button class="adm-sm danger" type="button" onclick="processPayment('${esc(p.id)}','reject')"><i class="fa-solid fa-xmark"></i> Reject</button></div>`:"";
-            return `<div class="admin-record"><div class="admin-record-head"><div><div class="admin-record-title">@${esc(p.username)} · ${Number(p.credits||0)} credits · ${Number(p.amount_usdt||0).toFixed(2)} USDT</div><div class="admin-record-meta">Binance Pay order ID: <b>${esc(p.order_id)}</b><br>Pay ID used: ${esc(p.payment_id||"—")}<br>Request: ${esc(p.id)}<br>${esc(date)}</div></div><span class="admin-tag ${esc(status)}">${esc(status)}</span></div><div class="admin-record-note">${esc(p.note||"")}</div>${buttons}</div>`;
+            const canApprove=p.binance_api?status==="paid_pending_review":status==="pending";
+            const canReject=["pending","paid_pending_review","review_required"].includes(status);
+            const apiInfo=p.binance_api?`<br>Merchant Trade No: <b>${esc(p.merchant_trade_no||p.order_id)}</b><br>Prepay ID: ${esc(p.prepay_id||"—")}<br>Binance Status: ${esc(p.binance_remote_status||"Not checked")}<br>Actual paid: ${esc(p.actual_amount_usdt||"—")} ${esc(p.actual_currency||"")}<br>Transaction: ${esc(p.binance_transaction_id||"—")}`:`<br>Binance Pay order ID: <b>${esc(p.order_id||"—")}</b><br>Pay ID used: ${esc(p.payment_id||"—")}`;
+            const buttons=(canApprove||canReject)?`<div class="admin-record-actions">${canApprove?`<button class="adm-sm gold" type="button" onclick="processPayment('${esc(p.id)}','approve')"><i class="fa-solid fa-check"></i> Approve & Credit</button>`:""}${canReject?`<button class="adm-sm danger" type="button" onclick="processPayment('${esc(p.id)}','reject')"><i class="fa-solid fa-xmark"></i> Reject</button>`:""}</div>`:"";
+            return `<div class="admin-record"><div class="admin-record-head"><div><div class="admin-record-title">@${esc(p.username)} · ${Number(p.credits||0)} credits · ${Number(p.amount_usdt||0).toFixed(2)} USDT</div><div class="admin-record-meta">${p.binance_api?"Binance Pay Merchant API":"Manual Binance ID payment"}${apiInfo}<br>Request: ${esc(p.id)}<br>${esc(date)}</div></div><span class="admin-tag ${esc(status)}">${esc(status.replaceAll("_"," "))}</span></div><div class="admin-record-note">${esc(p.note||"")}</div>${buttons}</div>`;
         }).join("");
     }catch(e){}
 }
 
 async function processPayment(paymentId, action){
     const title=action==="approve"?"Verify payment":"Reject payment";
-    const message=action==="approve"?"Verify this Binance Pay order and add the requested credits to the user's balance?":"Reject this request? The user will receive a notification and no credits will be added.";
+    const message=action==="approve"?"Approve this payment? Manual BUID requests rely on your manual review; Binance Merchant API requests can only be approved after Binance confirms the exact order, USDT currency and amount as PAID. Credits are granted exactly once.":"Reject this request? No credits will be added. If Binance already captured funds, you must process a refund separately in Binance Merchant Portal.";
     if(!(await adminConfirm(title,message))) return;
     try{
         const r=await fetch("/api/admin/payment/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id:paymentId,action})});
         const d=await r.json();
-        toast(d.ok?(action==="approve"?"Payment verified and user notified":"Payment rejected and user notified"):(d.error||"Action failed"),d.ok?"success":"error");
+        toast(d.ok?(action==="approve"?(d.already_settled?"Payment was already settled":"Payment approved and credited") : "Payment rejected"):(d.error||"Action failed"),d.ok?"success":"error");
         loadPayments();loadUsers();loadStats();
     }catch(e){toast("Network error","error");}
 }
@@ -2242,5 +2288,9 @@ window.matrixAdminTurnstileReady=()=>{try{if(!window.turnstile||_adminTurnstileW
   }, true);
 })();
 </script>
+
+<style id="matrix-binance-pay-settings-style">
+.payment-gateway-settings{padding:14px}.payment-gateway-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.payment-api-state{min-height:42px;border:1px solid rgba(226,192,109,.25);border-radius:10px;padding:11px 12px;background:rgba(0,0,0,.18);color:#e2c06d;font-size:12px}.payment-gateway-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:10px}.payment-gateway-actions .btn{flex:1;justify-content:center}.payment-gateway-hint{color:#aaa99b;font-size:11px;line-height:1.6;margin-top:10px}.payment-gateway-settings input,.payment-gateway-settings select{width:100%;min-width:0}@media(max-width:650px){.payment-gateway-grid{grid-template-columns:1fr}.payment-gateway-actions{flex-direction:column}}
+</style>
 </body>
 </html>

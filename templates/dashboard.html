@@ -970,17 +970,25 @@ button, a, [role="button"], input, select, textarea {
             </div>
             <div class="purchase-step">
                 <div class="purchase-step-head"><span class="purchase-step-num">2</span>Pay with Binance</div>
-                <div class="purchase-muted">Copy the Binance ID (BUID), open Binance, choose Pay → Send → Send to Binance User, then send the exact USDT amount above.</div>
-                <div class="purchase-id"><div><small>Binance ID (BUID)</small><b id="binance-pay-id">Not configured</b></div><button class="purchase-copy" type="button" onclick="copyBinancePayId()"><i class="fa-regular fa-copy"></i> Copy ID</button></div>
-                <button class="purchase-open" type="button" onclick="openBinancePay()"><i class="fa-brands fa-bitcoin"></i> Open Binance Pay ↗</button>
+                <div id="binance-buid-payment">
+                    <div class="purchase-muted">Copy the Binance ID (BUID), open Binance, choose Pay → Send → Send to Binance User, then send the exact USDT amount above. Admin will review this request manually.</div>
+                    <div class="purchase-id"><div><small>Binance ID (BUID)</small><b id="binance-pay-id">Not configured</b></div><button class="purchase-copy" type="button" onclick="copyBinancePayId()"><i class="fa-regular fa-copy"></i> Copy ID</button></div>
+                    <button class="purchase-open" type="button" onclick="openBinancePay()"><i class="fa-brands fa-bitcoin"></i> Open Binance Pay ↗</button>
+                </div>
+                <div id="binance-api-payment" hidden>
+                    <div class="purchase-muted">Create a secure Binance Pay merchant checkout for the exact amount. Complete checkout, then verify the order here. Credits are added only after the selected verification mode confirms payment.</div>
+                    <button class="purchase-open" type="button" id="binance-api-open" onclick="startBinanceCheckout()"><i class="fa-brands fa-bitcoin"></i> Create & Open Binance Pay Checkout ↗</button>
+                    <div class="purchase-message" id="binance-api-checkout-result" aria-live="polite"></div>
+                    <button class="purchase-submit" type="button" id="binance-api-verify" hidden onclick="verifyActiveBinancePayment()"><i class="fa-solid fa-shield-check"></i> Verify Payment with Binance</button>
+                </div>
             </div>
-            <div class="purchase-step">
-                <div class="purchase-step-head"><span class="purchase-step-num">3</span>Confirm your payment</div>
-                <div class="purchase-muted">After paying, enter the Binance Pay order ID from your transaction details. Your request will appear in the admin panel for approval. Credits are added only after approval.</div>
+            <div class="purchase-step" id="legacy-buid-confirm-step">
+                <div class="purchase-step-head"><span class="purchase-step-num">3</span>Submit payment details</div>
+                <div class="purchase-muted">After paying, enter the Binance Pay order ID from your transaction details. The request will appear in the admin panel for manual approval.</div>
                 <div class="field"><label>Binance Pay order ID</label><input class="purchase-field" id="buy-order-id" type="text" placeholder="Enter your Binance Pay order ID" autocomplete="off"></div>
-                <button class="purchase-submit" type="button" onclick="submitCreditPayment()"><i class="fa-solid fa-shield-check"></i> Verify payment</button>
-                <div class="purchase-message" id="buy-payment-msg" aria-live="polite"></div>
+                <button class="purchase-submit" type="button" onclick="submitCreditPayment()"><i class="fa-solid fa-shield-check"></i> Submit for review</button>
             </div>
+            <div class="purchase-message" id="buy-payment-msg" aria-live="polite"></div>
         </div>
 
         <div class="card">
@@ -1260,8 +1268,10 @@ button, a, [role="button"], input, select, textarea {
 
 <script>
 let me = {username:"", credits:0, guilds:[]};
-let siteConfig = {payment_id:"", regions:[]};
+let siteConfig = {payment_id:"", regions:[], payment_gateway:{provider:"buid_manual",verification_mode:"manual",credit_price:"1.00"}};
 let _userTransactions = [];
+let _activeBinancePaymentId = "";
+let _activeBinanceCheckoutUrl = "";
 let lastBotFetch = 0;
 let currentBots = [];
 let currentClans = [];
@@ -1379,14 +1389,9 @@ async function loadBots(){
         lastBotFetch = Date.now();
 
         const teams = (td.ok && td.teams) ? td.teams : [];
-        // Filter user's guilds (check both guild_id and clan_id)
-        const myGuildIds = new Set((me.guilds||[]).map(g => String(g.guild_id || g.clan_id || "")));
-        let myTeams = me.is_admin
-            ? teams
-            : teams.filter(t => myGuildIds.has(String(t.clan_id || t.group_id || t.guild_id || "")));
-        if (!me.is_admin && myTeams.length === 0 && myGuildIds.size === 0 && teams.length > 0) {
-            myTeams = teams;
-        }
+        // /api/teams is owner-scoped on the server. Never fall back to global squads
+        // when this account has no launch history; an empty list must stay empty.
+        const myTeams = teams;
         const seenClans = new Set();
         await Promise.all(myTeams.map(async team => {
             const clanId = String(team.clan_id || team.guild_id || "");
@@ -1632,6 +1637,7 @@ function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeM
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:#9ca396">Total: ${m.curT.toLocaleString()} ${m.initT > 0 ? `(Was ${m.initT.toLocaleString()})` : ""}</span>
                 ${m.curW > 0 ? `<span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(234,179,8,.1);border:1px solid rgba(234,179,8,.2);color:#eab308">Weekly: ${m.curW.toLocaleString()}</span>` : ""}
+                <span style="font:600 9px JetBrains Mono,monospace;color:#858b7f">Synced: ${cInfo && cInfo.updated_at ? new Date(Number(cInfo.updated_at)*1000).toLocaleTimeString() : "waiting"}</span>
             </div>
         </div>
         <div class="gcc-kpis">
@@ -2415,6 +2421,8 @@ async function loadPublicConfig(){
         siteConfig = d;
         const pay = document.getElementById("binance-pay-id");
         if(pay) pay.innerText = d.payment_id || "Not configured";
+        updatePaymentGatewayUI();
+        updateBuyCredits();
         const region = document.getElementById("g-region");
         if(region){
             const selected = region.value;
@@ -2451,10 +2459,11 @@ function updateBuyCredits(){
     input.value = String(credits);
     const tier = credits >= 20 ? "PREMIUM" : "BASIC";
     document.getElementById("buy-tier").innerText = tier;
+    const unitPrice = Math.max(0.01, Number(siteConfig.payment_gateway?.credit_price || 1));
     document.getElementById("buy-tier-note").innerText = tier === "PREMIUM"
-        ? "Premium · 20 or more credits · 1 credit per USDT"
-        : "Basic · below 20 credits · 1 credit per USDT";
-    document.getElementById("buy-total").innerHTML = credits.toFixed(2) + ' <small style="font-size:11px">USDT</small>';
+        ? `Premium · 20 or more credits · ${unitPrice.toFixed(2)} USDT per credit`
+        : `Basic · below 20 credits · ${unitPrice.toFixed(2)} USDT per credit`;
+    document.getElementById("buy-total").innerHTML = (credits * unitPrice).toFixed(2) + ' <small style="font-size:11px">USDT</small>';
     document.querySelectorAll(".purchase-presets button").forEach(b=>b.classList.toggle("active", Number(b.dataset.credits) === credits));
 }
 
@@ -2493,18 +2502,92 @@ function copyBinancePayId(){
     copyText(siteConfig.payment_id, "Binance ID (BUID) copied");
 }
 
+function updatePaymentGatewayUI(){
+    const gateway = siteConfig.payment_gateway || {};
+    const apiMode = gateway.provider === "binance_pay";
+    const legacy = document.getElementById("binance-buid-payment");
+    const api = document.getElementById("binance-api-payment");
+    const legacyConfirm = document.getElementById("legacy-buid-confirm-step");
+    if(legacy) legacy.hidden = apiMode;
+    if(api) api.hidden = !apiMode;
+    if(legacyConfirm) legacyConfirm.hidden = apiMode;
+    const apiOpen = document.getElementById("binance-api-open");
+    if(apiOpen){apiOpen.disabled = !gateway.configured;apiOpen.title = gateway.configured ? "Create Binance Pay checkout" : "Merchant API is not configured yet";}
+    const result = document.getElementById("binance-api-checkout-result");
+    if(apiMode && !gateway.configured && result){result.textContent="Binance Pay Merchant API is selected but not configured. Please contact the website owner.";result.className="purchase-message err";}
+    const unitPrice = Math.max(0.01, Number(gateway.credit_price || 1));
+    const hint = document.querySelector("#buy-credits-panel .purchase-step .purchase-muted");
+    if(hint) hint.textContent = `Credits are priced at ${unitPrice.toFixed(2)} USDT each. Select 1–500 credits; payment is checked by Binance Pay.`;
+}
+
 async function openBinancePay(){
+    if(siteConfig.payment_gateway?.provider === "binance_pay") return startBinanceCheckout();
     if(!siteConfig.payment_id){ toast("Binance ID (BUID) is not configured", "error"); return; }
-    // Binance does not publish a general user-to-user Send deep link that can
-    // prefill a recipient and amount. The old /en/pay app URL is not a valid
-    // public checkout URL. Copy the current BUID, then open Binance's official
-    // Pay dashboard; users continue with Send > Send to Binance User.
     window.open("https://www.binance.com/en/my/wallet/account/payment/dashboard", "_blank", "noopener,noreferrer");
     const copied = await copyText(siteConfig.payment_id, "Binance ID (BUID) copied");
     toast(copied ? "Binance Pay opened. Choose Send → Send to Binance User and paste the copied BUID." : "Binance Pay opened. Choose Send → Send to Binance User.", "info");
 }
 
+async function startBinanceCheckout(){
+    const credits = Math.max(1, Math.min(500, parseInt(document.getElementById("buy-credits-count").value || "1",10) || 1));
+    const msg = document.getElementById("buy-payment-msg");
+    const result = document.getElementById("binance-api-checkout-result");
+    if(msg){msg.className="purchase-message";msg.textContent="";}
+    if(result){result.className="purchase-message";result.textContent="Creating a secure Binance Pay order…";}
+    // Open a blank tab synchronously on the click gesture to avoid mobile popup blockers.
+    const popup = window.open("about:blank", "_blank");
+    try{
+        const r = await fetch("/api/user/payment/order", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({credits})});
+        const d = await r.json();
+        if(!d.ok) throw new Error(d.error || "Could not create Binance Pay checkout");
+        _activeBinancePaymentId = String(d.payment?.id || "");
+        _activeBinanceCheckoutUrl = String(d.checkout_url || "");
+        if(popup && _activeBinanceCheckoutUrl) popup.location.href = _activeBinanceCheckoutUrl;
+        else if(popup) popup.close();
+        const verify = document.getElementById("binance-api-verify");
+        if(verify) verify.hidden = !_activeBinancePaymentId;
+        if(result){
+            result.className="purchase-message ok";
+            result.innerHTML = `Order created: <b>${esc(d.merchant_trade_no || "")}</b><br>Pay ${Number(d.payment?.amount_usdt || 0).toFixed(2)} USDT, then tap Verify Payment. ${_activeBinanceCheckoutUrl ? `<a href="${escAttr(_activeBinanceCheckoutUrl)}" target="_blank" rel="noopener noreferrer">Open checkout</a>` : ""}`;
+        }
+        await loadTransactions();
+        toast("Binance Pay checkout created", "success");
+    }catch(e){
+        if(popup) popup.close();
+        if(result){result.className="purchase-message err";result.textContent=e.message || "Checkout failed";}
+        toast(e.message || "Checkout failed", "error");
+    }
+}
+
+async function verifyActiveBinancePayment(){
+    if(!_activeBinancePaymentId){toast("Create a Binance Pay checkout first or use Verify Payment from Transactions.","error");return;}
+    await verifyExistingBinancePayment(_activeBinancePaymentId, document.getElementById("binance-api-verify"));
+}
+
+async function verifyExistingBinancePayment(paymentId, button){
+    const msg = document.getElementById("buy-payment-msg");
+    const old = button?.innerHTML;
+    if(button){button.disabled=true;button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Checking Binance';}
+    try{
+        const r = await fetch("/api/user/payment/verify", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({payment_id:paymentId})});
+        const d = await r.json();
+        if(!d.ok) throw new Error(d.error || "Could not verify payment");
+        if(msg){msg.className="purchase-message "+(d.status==="approved"?"ok":"");msg.textContent=d.note || (d.status==="approved"?"Payment approved and credits added.":"Payment is not confirmed yet.");}
+        if(d.status==="approved"){
+            if(d.credits_balance!==undefined){me.credits=Number(d.credits_balance);document.getElementById("credits-value").innerText=me.credits;document.getElementById("acc-credits").innerText=me.credits;updateLaunchButton();}
+            toast("Payment verified and credits updated","success");
+        }else if(d.status==="paid_pending_review") toast("Binance confirmed payment. Waiting for admin approval.","success");
+        else if(d.status==="review_required") toast("Payment needs admin review. No credits added.","error");
+        else if(d.status==="cancelled"||d.status==="expired") toast("Payment was not completed. No credits added.","error");
+        else if(d.status==="refunded"||d.status==="refund_in_progress") toast("Binance reports a refund state. No credits are added by verification.","warning");
+        else toast("Binance has not marked the order as PAID yet.","info");
+        await loadTransactions();
+    }catch(e){if(msg){msg.className="purchase-message err";msg.textContent=e.message;}toast(e.message||"Verification failed","error");}
+    finally{if(button){button.disabled=false;button.innerHTML=old;}}
+}
+
 async function submitCreditPayment(){
+    if(siteConfig.payment_gateway?.provider === "binance_pay") return startBinanceCheckout();
     const credits = Math.max(1, Math.min(500, parseInt(document.getElementById("buy-credits-count").value || "1",10) || 1));
     const orderId = document.getElementById("buy-order-id").value.trim();
     const msg = document.getElementById("buy-payment-msg");
@@ -2603,11 +2686,14 @@ async function loadTransactions(){
             box.innerHTML = _userTransactions.map(t=>{
                 const status = String(t.status || "pending").toLowerCase();
                 const date = t.created ? new Date(t.created*1000).toLocaleString() : "—";
-                const label = status === "approved" ? "Approved" : (status === "cancelled" ? "Cancelled" : "Pending");
+                const labels = {approved:"Approved",cancelled:"Cancelled",expired:"Expired",rejected:"Rejected",refunded:"Refunded",refund_in_progress:"Refund in progress",paid_pending_review:"Paid · Awaiting admin",review_required:"Needs review",pending:"Pending"};
+                const label = labels[status] || status.replaceAll("_"," ");
+                const verifyButton = t.binance_api && ["pending","paid_pending_review"].includes(status) ? `<button class="small-action" type="button" data-payment="${escAttr(t.id)}" onclick="verifyExistingBinancePayment(this.dataset.payment,this)"><i class="fa-solid fa-shield-check"></i> Verify Payment</button>` : "";
+                const checkoutLink = t.binance_api && t.checkout_url && status==="pending" ? `<a class="small-action" href="${escAttr(t.checkout_url)}" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-bitcoin"></i> Open Checkout</a>` : "";
                 return `<div class="transaction-card">
-                    <div class="transaction-top"><div><div class="transaction-title">${Number(t.credits||0)} credits · $${Number(t.amount_usdt||0).toFixed(2)} USDT</div><div class="transaction-meta">Order ID: ${esc(t.order_id)}<br>Request ID: ${esc(t.id)}<br>${esc(date)}</div></div><span class="status-pill ${escAttr(status)}">${label}</span></div>
-                    <div class="transaction-note">Note: ${esc(t.note || "Payment submitted")}</div>
-                    <button class="small-action" type="button" data-order="${escAttr(t.order_id)}" onclick="openSupportForPayment(this.dataset.order)"><i class="fa-solid fa-headset"></i> Get Help</button>
+                    <div class="transaction-top"><div><div class="transaction-title">${Number(t.credits||0)} credits · ${Number(t.amount_usdt||0).toFixed(2)} USDT</div><div class="transaction-meta">${t.binance_api?`Merchant order: ${esc(t.merchant_trade_no||t.order_id)}`:`Binance Pay order ID: ${esc(t.order_id)}`}<br>Request ID: ${esc(t.id)}<br>${esc(date)}</div></div><span class="status-pill ${escAttr(status)}">${esc(label)}</span></div>
+                    <div class="transaction-note">${esc(t.note || "Payment submitted")}</div>
+                    <div class="transaction-actions">${verifyButton}${checkoutLink}<button class="small-action" type="button" data-order="${escAttr(t.order_id)}" onclick="openSupportForPayment(this.dataset.order)"><i class="fa-solid fa-headset"></i> Get Help</button></div>
                 </div>`;
             }).join("");
         }
@@ -2725,23 +2811,22 @@ async function redeemCoupon(){
 // History
 async function loadHistory(){
     try{
-        const r = await fetch("/api/user/history");
+        const r = await fetch("/api/user/history", {cache:"no-store"});
         const d = await r.json();
         const box = document.getElementById("history-list");
+        if(!box) return;
         if(!d.ok || !d.history || d.history.length === 0){
             box.innerHTML = '<div class="empty-groups"><div class="box"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="t1">No history yet</div><div class="t2">Your launched guilds appear here</div></div>';
             return;
         }
+        const statusLabel = value => String(value||"unknown").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());
         box.innerHTML = d.history.map(h => {
             const ts = h.at ? new Date(h.at*1000).toLocaleString() : "—";
-            return `<div class="tx-row">
-                <div class="tx-ic out"><i class="fa-solid fa-users"></i></div>
-                <div class="tx-info">
-                    <div class="tx-title">${esc(h.guild_name || "Guild " + h.guild_id)}</div>
-                    <div class="tx-time">${esc(h.region||"BD")} • ${ts}</div>
-                </div>
-                <div class="tx-amt out">${h.count} bots</div>
-            </div>`;
+            const finished = h.finished_at ? new Date(h.finished_at*1000).toLocaleString() : "Still processing / finish time unavailable";
+            const duration = h.duration_seconds ? `${Math.floor(h.duration_seconds/60)}m ${h.duration_seconds%60}s` : (String(h.status)==="completed"?"<1m / unavailable":"—");
+            const ids = Array.isArray(h.account_ids) && h.account_ids.length ? h.account_ids.map(x=>esc(x)).join(", ") : "Not available";
+            const status = String(h.status||"unknown").toLowerCase();
+            return `<article class="launch-history-advanced"><div class="launch-history-top"><div><b>${esc(h.guild_name || "Guild " + (h.guild_id||h.clan_id||""))}</b><small>${esc(h.region||"BD")} · ${esc(ts)}</small></div><span class="status-pill ${escAttr(status)}">${esc(statusLabel(status))}</span></div><div class="launch-history-grid"><div><small>Launch ID</small><b>${esc(h.launch_id||"—")}</b></div><div><small>Group ID</small><b>${esc(h.group_id||"Pending")}</b></div><div><small>Clan ID</small><b>${esc(h.clan_id||h.guild_id||"—")}</b></div><div><small>Bots generated</small><b>${Number(h.bot_count||h.count||0)}</b></div><div><small>Current bots</small><b>${Number(h.current_bots||0)}</b></div><div><small>Duration</small><b>${esc(duration)}</b></div><div><small>Credits spent</small><b>${Number(h.credit_cost||h.credits_spent||0)}</b></div><div><small>Balance</small><b>${h.credits_before!==undefined?Number(h.credits_before):"—"} → ${h.credits_after!==undefined?Number(h.credits_after):"—"}</b></div></div><div class="launch-history-meta"><b>Finished:</b> ${esc(finished)}<br><b>Launch IP:</b> ${esc(h.source_ip||"Not recorded (owner IP privacy or unavailable)")}<br><b>Device / Browser:</b> ${esc(h.user_agent||"Not recorded")}<br><b>Account IDs:</b> ${ids}${(h.error||h.failure_reason)?`<br><b>Issue:</b> ${esc(h.error||h.failure_reason)}`:""}</div></article>`;
         }).join("");
     }catch(e){}
 }
@@ -3101,5 +3186,9 @@ setInterval(()=>{ if(document.visibilityState === "visible") refreshInboxBadge()
   }, true);
 })();
 </script>
+
+<style id="matrix-advanced-history-payments">
+.launch-history-advanced{background:rgba(255,255,255,.025);border:1px solid rgba(226,192,109,.18);border-radius:14px;padding:13px;margin:10px 0}.launch-history-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.launch-history-top b{display:block;font-size:13px}.launch-history-top small,.launch-history-grid small{display:block;color:#a9aa9d;font-size:10px;margin-top:4px}.launch-history-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:12px}.launch-history-grid>div{background:rgba(0,0,0,.18);border-radius:9px;padding:8px;min-width:0}.launch-history-grid b{display:block;font-size:11px;overflow-wrap:anywhere;margin-top:4px}.launch-history-meta{font-size:10px;color:#bcbbaa;line-height:1.65;margin-top:10px;overflow-wrap:anywhere}.transaction-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}.transaction-actions .small-action{margin:0}@media(max-width:650px){.launch-history-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.launch-history-top{align-items:flex-start}}
+</style>
 </body>
 </html>
