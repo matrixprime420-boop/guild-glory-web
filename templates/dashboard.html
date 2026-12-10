@@ -739,7 +739,7 @@ div[hidden]{display:none!important}
 .status-pill{display:inline-flex;padding:5px 8px;border-radius:99px;font-size:9px;font-weight:900;letter-spacing:.5px;text-transform:uppercase;white-space:nowrap}
 .status-pill.pending{background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.28);color:#facc15}
 .status-pill.approved,.status-pill.resolved{background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.25);color:#86efac}
-.status-pill.cancelled,.status-pill.open{background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.22);color:#fca5a5}
+.status-pill.cancelled,.status-pill.rejected,.status-pill.open{background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.22);color:#fca5a5}
 .status-pill.in_review{background:rgba(96,165,250,.1);border:1px solid rgba(96,165,250,.22);color:#93c5fd}
 .small-action{padding:8px 10px;border-radius:9px;background:rgba(216,207,188,.08);border:1px solid rgba(216,207,188,.2);color:#e8dfc9;font-size:10px;font-weight:850;margin-top:10px}
 .support-form{display:grid;gap:12px}
@@ -2624,9 +2624,17 @@ async function loadTransactions(){
             box.innerHTML = '<div class="empty-groups"><div class="box"><i class="fa-solid fa-receipt"></i></div><div class="t1">No transactions yet</div><div class="t2">Your credit purchases will appear here.</div></div>';
         }else{
             box.innerHTML = _userTransactions.map(t=>{
-                const status = String(t.status || "pending").toLowerCase();
+                const rawStatus = String(t.status || "pending").trim().toLowerCase();
+                // Current backend states are pending / approved / rejected.
+                // Map legacy "cancelled" to rejected for older saved transactions.
+                const status = rawStatus === "cancelled" ? "rejected" : rawStatus;
+                const statusLabels = {
+                    approved: "APPROVED",
+                    rejected: "REJECTED",
+                    pending: "PENDING"
+                };
                 const date = t.created ? new Date(t.created*1000).toLocaleString() : "—";
-                const label = status === "approved" ? "Approved" : (status === "cancelled" ? "Cancelled" : "Pending");
+                const label = statusLabels[status] || status.replace(/[_-]+/g, " ").toUpperCase() || "UNKNOWN";
                 return `<div class="transaction-card">
                     <div class="transaction-top"><div><div class="transaction-title">${Number(t.credits||0)} credits · $${Number(t.amount_usdt||0).toFixed(2)} USDT</div><div class="transaction-meta">Order ID: ${esc(t.order_id)}<br>Request ID: ${esc(t.id)}<br>${esc(date)}</div></div><span class="status-pill ${escAttr(status)}">${label}</span></div>
                     <div class="transaction-note">Note: ${esc(t.note || "Payment submitted")}</div>
@@ -2637,7 +2645,12 @@ async function loadTransactions(){
         const orderSelect = document.getElementById("support-order-id");
         if(orderSelect){
             const old = orderSelect.value;
-            orderSelect.innerHTML = '<option value="">Choose a transaction</option>' + _userTransactions.map(t=>`<option value="${escAttr(t.order_id)}">${esc(t.order_id)} · ${Number(t.credits||0)} credits · ${esc(t.status||"pending")}</option>`).join("");
+            orderSelect.innerHTML = '<option value="">Choose a transaction</option>' + _userTransactions.map(t=>{
+                const rawStatus = String(t.status || "pending").trim().toLowerCase();
+                const status = rawStatus === "cancelled" ? "rejected" : rawStatus;
+                const label = status === "approved" ? "APPROVED" : (status === "rejected" ? "REJECTED" : (status === "pending" ? "PENDING" : status.toUpperCase()));
+                return `<option value="${escAttr(t.order_id)}">${esc(t.order_id)} · ${Number(t.credits||0)} credits · ${label}</option>`;
+            }).join("");
             if(_userTransactions.some(t=>t.order_id===old)) orderSelect.value = old;
         }
     }catch(e){
@@ -3137,7 +3150,13 @@ setInterval(()=>{
     if(document.getElementById("page-history")?.classList.contains("active")) loadHistory();
 }, 3500);
 document.addEventListener("visibilitychange", ()=>{
-    if(document.visibilityState === "visible") loadBots();
+    if(document.visibilityState === "visible"){
+        loadBots();
+        if(document.getElementById("page-transactions")?.classList.contains("active")) loadTransactions();
+    }
+});
+window.addEventListener("focus", ()=>{
+    if(document.getElementById("page-transactions")?.classList.contains("active")) loadTransactions();
 });
 
 loadPublicConfig();
