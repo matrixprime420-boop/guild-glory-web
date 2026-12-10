@@ -5,14 +5,14 @@
 # Persistent storage (Railway volume is already mounted at /data)
 DATA_DIR=/data
 
-# GitHub file browser/upload integration
+# GitHub file browser / bulk upload / commit integration
 GITHUB_TOKEN=PASTE_FINE_GRAINED_GITHUB_TOKEN_HERE
 GITHUB_REPOSITORY=matrixprime420-boop/guild-glory-web
 GITHUB_BRANCH=main
 
-# Railway direct deployment action (use a Project token scoped to production)
-RAILWAY_API_TOKEN=PASTE_RAILWAY_PROJECT_TOKEN_HERE
-RAILWAY_SERVICE_NAME=guild-glory-web
+# Namefi read-only domain parking / DNS check (Admin Panel -> Check Domain)
+NAMEFI_API_KEY=PASTE_NAMEFI_API_KEY_HERE
+NAMEFI_DOMAIN=matrix-cheats.xyz
 
 # Cloudflare WAF Managed Challenge
 CLOUDFLARE_API_TOKEN=PASTE_NEW_ROTATED_ZONE_SCOPED_TOKEN_HERE
@@ -25,8 +25,6 @@ TURNSTILE_SECRET_KEY=PASTE_TURNSTILE_SECRET_KEY_HERE
 TURNSTILE_ALLOWED_HOSTNAMES=matrix-cheats.xyz,www.matrix-cheats.xyz
 TURNSTILE_REQUIRED=1
 
-# Railway injects these automatically for this service. Do not add/override
-# unless Railway no longer supplies them to the running container.
-# RAILWAY_PROJECT_ID=27bdbcc6-b99d-4521-a007-cba2a756cfad
-# RAILWAY_ENVIRONMENT_ID=76e0f239-3d9a-4d26-86f0-a0427a44480c
-# RAILWAY_SERVICE_ID=c36dd707-a13f-413a-a385-a8b8d48bdcb5
+# Railway automatically deploys commits pushed to the connected main branch.
+# This project intentionally does not require RAILWAY_API_TOKEN for the Admin Panel.
+# Railway injects the project/environment/service IDs automatically; no token is needed.

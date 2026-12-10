@@ -6490,68 +6490,22 @@ async def api_admin_github_upload(request):
         return aiohttp.web.json_response({"ok": False, "error": "Upload failed safely: " + str(exc)[:180]}, status=500)
 
 
-def _sync_railway_deployment_history(deployments: list[dict]) -> None:
-    """Update matching trigger records when Railway reports a final deployment state."""
-    if not deployments:
-        return
-    final_success = {"SUCCESS", "SUCCEEDED", "COMPLETED"}
-    final_failure = {"FAILED", "CRASHED", "CANCELED", "CANCELLED", "REMOVED"}
-    try:
-        with _db_connect() as conn:
-            rows = conn.execute("SELECT id,details_json FROM deployment_history WHERE kind='railway_deploy' ORDER BY occurred_at DESC LIMIT 30").fetchall()
-            for row in rows:
-                try:
-                    details = json.loads(row["details_json"] or "{}")
-                except Exception:
-                    details = {}
-                deployment_id = str(details.get("deployment_id") or "")
-                match = next((item for item in deployments if str(item.get("id") or "") == deployment_id), None)
-                if not match:
-                    continue
-                remote_status = str(match.get("status") or "UNKNOWN").upper()
-                if remote_status in final_success:
-                    stored_status = "success"
-                elif remote_status in final_failure:
-                    stored_status = "failed"
-                else:
-                    stored_status = "deploying"
-                details["railway_status"] = remote_status
-                details["railway_checked_at"] = time.time()
-                summary = f"Railway deployment {deployment_id} · {remote_status}"[:240]
-                conn.execute("UPDATE deployment_history SET status=?,summary=?,details_json=? WHERE id=?", (stored_status, summary, json.dumps(details, ensure_ascii=False, default=_json_storage_default)[:12000], row["id"]))
-    except Exception as exc:
-        print(f"[Deployment] Could not sync Railway deployment status: {exc}")
 
-
-async def api_admin_railway_status(request):
+async def api_admin_namefi_check(request):
     if not _admin_deployment_authorized(request):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
     try:
-        result = await deployment_integrations.railway_status()
-        _sync_railway_deployment_history(result.get("deployments") or [])
+        result = await deployment_integrations.namefi_domain_check()
+        _record_deployment_history(
+            "namefi_domain_check",
+            "success",
+            f"Checked Namefi domain {result['domain']}: {'parked' if result['parked'] else 'not parked'}",
+            {"domain": result["domain"], "parked": result["parked"], "records_count": result.get("records_count")},
+        )
+        _audit_event("Namefi domain status checked", request, actor="__admin__", category="admin_action", details={"domain": result["domain"], "parked": result["parked"]})
         return aiohttp.web.json_response(result)
     except deployment_integrations.IntegrationError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
-
-
-async def api_admin_railway_deploy(request):
-    if not _admin_deployment_authorized(request):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    try:
-        commit_sha = str(body.get("commit_sha") or "").strip()
-        if not commit_sha:
-            github = await deployment_integrations.github_check()
-            commit_sha = github["head_sha"]
-        result = await deployment_integrations.railway_deploy(commit_sha)
-        _record_deployment_history("railway_deploy", "triggered", f"Triggered Railway deployment for {result['service_name']}", {"deployment_id": result["deployment_id"], "commit_sha": result["commit_sha"], "dashboard_url": result["dashboard_url"]})
-        _audit_event("Railway deployment triggered from Admin Panel", request, actor="__admin__", category="admin_action", details={"deployment_id": result["deployment_id"], "commit": result["commit_sha"][:12]})
-        return aiohttp.web.json_response(result)
-    except deployment_integrations.IntegrationError as exc:
-        _record_deployment_history("railway_deploy", "failed", str(exc)[:220], {})
+        _record_deployment_history("namefi_domain_check", "failed", str(exc)[:220], {})
         return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
 
 
@@ -6694,8 +6648,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/deployment/github/check", api_admin_github_check)
     app.router.add_get("/api/admin/deployment/github/tree", api_admin_github_tree)
     app.router.add_post("/api/admin/deployment/github/upload", api_admin_github_upload)
-    app.router.add_get("/api/admin/deployment/railway/status", api_admin_railway_status)
-    app.router.add_post("/api/admin/deployment/railway/deploy", api_admin_railway_deploy)
+    app.router.add_get("/api/admin/deployment/namefi/check", api_admin_namefi_check)
     app.router.add_get("/api/admin/deployment/cloudflare/check", api_admin_cloudflare_check)
     app.router.add_post("/api/admin/deployment/cloudflare/apply", api_admin_cloudflare_apply)
 

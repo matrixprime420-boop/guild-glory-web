@@ -1,4 +1,4 @@
-"""Server-side integrations for Matrix Glory GitHub, Railway and Cloudflare.
+"""Server-side integrations for Matrix Glory GitHub, Namefi and Cloudflare.
 
 Credentials are read only from process environment and are never returned to the
 browser or written into the application database.
@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 GITHUB_API = "https://api.github.com"
-RAILWAY_API = "https://backboard.railway.com/graphql/v2"
+NAMEFI_API = "https://api.namefi.io/v4"
 CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
 
 MAX_UPLOAD_FILES = 200
@@ -45,13 +45,10 @@ def github_config() -> dict[str, str]:
     }
 
 
-def railway_config() -> dict[str, str]:
+def namefi_config() -> dict[str, str]:
     return {
-        "token": _env("RAILWAY_API_TOKEN"),
-        "project_id": _env("RAILWAY_PROJECT_ID"),
-        "environment_id": _env("RAILWAY_ENVIRONMENT_ID"),
-        "service_id": _env("RAILWAY_SERVICE_ID"),
-        "service_name": _env("RAILWAY_SERVICE_NAME", "guild-glory-web"),
+        "token": _env("NAMEFI_API_KEY"),
+        "domain": _env("NAMEFI_DOMAIN", _env("CLOUDFLARE_DOMAIN", "matrix-cheats.xyz")).lower().strip().strip("."),
     }
 
 
@@ -68,10 +65,10 @@ def cloudflare_config() -> dict[str, str]:
 
 def integration_status() -> dict[str, Any]:
     gh = github_config()
-    rw = railway_config()
+    nf = namefi_config()
     cf = cloudflare_config()
     gh_ready = bool(gh["token"] and gh["owner"] and gh["repo"])
-    rw_ready = bool(rw["token"] and rw["project_id"] and rw["environment_id"] and rw["service_id"])
+    namefi_ready = bool(nf["token"] and nf["domain"])
     cf_api_ready = bool(cf["token"] and cf["zone_id"] and cf["domain"])
     turnstile_ready = bool(cf["site_key"] and cf["secret_key"])
     return {
@@ -83,11 +80,10 @@ def integration_status() -> dict[str, Any]:
             "branch": gh["branch"],
             "missing": [key for key, ok in (("GITHUB_TOKEN", bool(gh["token"])), ("GITHUB_OWNER or GITHUB_REPOSITORY", bool(gh["owner"])), ("GITHUB_REPO or GITHUB_REPOSITORY", bool(gh["repo"]))) if not ok],
         },
-        "railway": {
-            "configured": rw_ready,
-            "connected": False,
-            "service_name": rw["service_name"],
-            "missing": [key for key, ok in (("RAILWAY_API_TOKEN", bool(rw["token"])), ("RAILWAY_PROJECT_ID", bool(rw["project_id"])), ("RAILWAY_ENVIRONMENT_ID", bool(rw["environment_id"])), ("RAILWAY_SERVICE_ID", bool(rw["service_id"]))) if not ok],
+        "namefi": {
+            "configured": namefi_ready,
+            "domain": nf["domain"],
+            "missing": [key for key, ok in (("NAMEFI_API_KEY", bool(nf["token"])), ("NAMEFI_DOMAIN", bool(nf["domain"]))) if not ok],
         },
         "cloudflare": {
             "api_configured": cf_api_ready,
@@ -277,56 +273,104 @@ async def github_upload(files: list[tuple[str, bytes]], target_path: str, messag
     return {"ok": True, "commit_sha": commit_sha, "short_sha": commit_sha[:12], "parent_sha": parent_sha, "branch": cfg["branch"], "owner": cfg["owner"], "repo": cfg["repo"], "files": len(clean_files), "paths": [x[0] for x in clean_files], "html_url": f"https://github.com/{cfg['owner']}/{cfg['repo']}/commit/{commit_sha}"}
 
 
-async def railway_graphql(query: str, variables: dict | None = None) -> dict:
-    cfg = railway_config()
+
+async def namefi_domain_check() -> dict:
+    """Read the domain's Namefi parking and DNS state; this endpoint is read-only."""
+    cfg = namefi_config()
     if not cfg["token"]:
-        raise IntegrationError("Configure RAILWAY_API_TOKEN in Railway Variables first.")
+        raise IntegrationError("Configure NAMEFI_API_KEY in Railway Variables first. The key is used only on the server and is never shown in this panel.")
+    if not cfg["domain"]:
+        raise IntegrationError("Configure NAMEFI_DOMAIN (for example matrix-cheats.xyz) in Railway Variables.")
+
+    headers = {"x-api-key": cfg["token"], "Accept": "application/json", "User-Agent": "Matrix-Glory-Namefi-Domain-Check"}
+    params = {"normalizedDomainName": cfg["domain"]}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=10.0)) as client:
-            response = await client.post(RAILWAY_API, headers={"Authorization": f"Bearer {cfg['token']}", "Content-Type": "application/json", "User-Agent": "Matrix-Glory-Deployment-Center"}, json={"query": query, "variables": variables or {}})
+        async with httpx.AsyncClient(timeout=httpx.Timeout(22.0, connect=8.0)) as client:
+            parked_response = await client.get(f"{NAMEFI_API}/dns/parked", params=params, headers=headers)
+            try:
+                parked_payload = parked_response.json()
+            except Exception:
+                parked_payload = None
+            if parked_response.status_code == 401:
+                raise IntegrationError("Namefi rejected NAMEFI_API_KEY (401). Create a fresh API key in the Namefi account that owns this domain, then update the Railway variable.")
+            if parked_response.status_code == 403:
+                raise IntegrationError("Namefi denied access to this domain (403). Confirm the API key belongs to the wallet/account that owns matrix-cheats.xyz.")
+            if parked_response.status_code == 404:
+                raise IntegrationError("Namefi domain-check endpoint was not found. Check NAMEFI_DOMAIN and try again later.")
+            if parked_response.status_code == 429:
+                raise IntegrationError("Namefi rate limit reached. Wait briefly before checking the domain again.")
+            if parked_response.is_error:
+                raise IntegrationError(f"Namefi domain check failed (HTTP {parked_response.status_code}).")
+
+            if isinstance(parked_payload, bool):
+                parked = parked_payload
+            elif isinstance(parked_payload, dict):
+                value = parked_payload.get("parked")
+                if value is None:
+                    value = (parked_payload.get("data") or {}).get("parked") if isinstance(parked_payload.get("data"), dict) else None
+                if isinstance(value, str):
+                    parked = value.strip().lower() in ("true", "1", "yes")
+                elif isinstance(value, bool):
+                    parked = value
+                else:
+                    raise IntegrationError("Namefi replied, but the parking status was not in the expected format.")
+            elif isinstance(parked_payload, str) and parked_payload.strip().lower() in ("true", "false"):
+                parked = parked_payload.strip().lower() == "true"
+            else:
+                raise IntegrationError("Namefi returned an unexpected domain status response.")
+
+            # DNS records provide useful diagnostics. A successful parking check remains
+            # valid even if the account's DNS read scope does not expose record details.
+            records_count = None
+            web_records = []
+            try:
+                records_response = await client.get(
+                    f"{NAMEFI_API}/dns/records",
+                    params={"zoneName": cfg["domain"]},
+                    headers=headers,
+                )
+                if not records_response.is_error:
+                    records_payload = records_response.json()
+                    if isinstance(records_payload, list):
+                        records = records_payload
+                    elif isinstance(records_payload, dict):
+                        records = records_payload.get("records") or records_payload.get("data") or records_payload.get("result") or []
+                        if isinstance(records, dict):
+                            records = records.get("records") or []
+                    else:
+                        records = []
+                    if isinstance(records, list):
+                        records_count = len(records)
+                        for item in records:
+                            if not isinstance(item, dict):
+                                continue
+                            record_type = str(item.get("type") or "").upper()
+                            if record_type not in {"A", "AAAA", "CNAME"}:
+                                continue
+                            name = str(item.get("name") or "@")[:160]
+                            target = str(item.get("rdata") or "")[:220]
+                            web_records.append({"name": name, "type": record_type, "target": target})
+            except (httpx.HTTPError, ValueError, TypeError):
+                pass
+
+    except IntegrationError:
+        raise
     except httpx.HTTPError as exc:
-        raise IntegrationError(f"Could not reach Railway API: {type(exc).__name__}") from exc
-    try:
-        payload = response.json()
-    except Exception:
-        payload = {}
-    if response.is_error:
-        raise IntegrationError(f"Railway API returned HTTP {response.status_code}. Check RAILWAY_API_TOKEN and its permissions.")
-    if payload.get("errors"):
-        messages = "; ".join(str(x.get("message") or "GraphQL error") for x in payload["errors"][:3])
-        raise IntegrationError("Railway rejected the request: " + messages[:350])
-    return payload.get("data") or {}
+        raise IntegrationError(f"Could not reach Namefi API: {type(exc).__name__}") from exc
 
-
-async def railway_status() -> dict:
-    cfg = railway_config()
-    if not all(cfg[key] for key in ("token", "project_id", "environment_id", "service_id")):
-        raise IntegrationError("Configure RAILWAY_API_TOKEN, RAILWAY_PROJECT_ID, RAILWAY_ENVIRONMENT_ID and RAILWAY_SERVICE_ID.")
-    # Railway documents serviceInstance.latestDeployment as the supported way
-    # to inspect the current deployment for one service/environment pair.
-    query = """query MatrixGloryServiceInstance($serviceId: String!, $environmentId: String!) { serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { id serviceName latestDeployment { id status createdAt } } }"""
-    data = await railway_graphql(query, {"serviceId": cfg["service_id"], "environmentId": cfg["environment_id"]})
-    instance = data.get("serviceInstance") or {}
-    latest = instance.get("latestDeployment")
-    deployments = [latest] if isinstance(latest, dict) and latest.get("id") else []
-    return {"ok": True, "service_name": instance.get("serviceName") or cfg["service_name"], "service_id": cfg["service_id"], "project_id": cfg["project_id"], "environment_id": cfg["environment_id"], "deployments": deployments}
-
-
-async def railway_deploy(commit_sha: str) -> dict:
-    cfg = railway_config()
-    if not all(cfg[key] for key in ("token", "project_id", "environment_id", "service_id")):
-        raise IntegrationError("Configure RAILWAY_API_TOKEN, RAILWAY_PROJECT_ID, RAILWAY_ENVIRONMENT_ID and RAILWAY_SERVICE_ID.")
-    sha = str(commit_sha or "").strip()
-    if not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
-        raise IntegrationError("A valid 40-character Git commit SHA is required. Check GitHub first.")
-    mutation = """mutation MatrixGloryDeploy($serviceId: String!, $environmentId: String!, $commitSha: String!) { serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId, commitSha: $commitSha) }"""
-    data = await railway_graphql(mutation, {"serviceId": cfg["service_id"], "environmentId": cfg["environment_id"], "commitSha": sha})
-    deployment_id = data.get("serviceInstanceDeployV2")
-    if isinstance(deployment_id, dict):
-        deployment_id = deployment_id.get("id")
-    if not deployment_id:
-        raise IntegrationError("Railway accepted no deployment ID. Verify the service is connected to the configured GitHub repository and branch.")
-    return {"ok": True, "deployment_id": str(deployment_id), "commit_sha": sha, "service_name": cfg["service_name"], "dashboard_url": f"https://railway.com/project/{cfg['project_id']}/service/{cfg['service_id']}"}
+    status = "parked" if parked else "not_parked"
+    return {
+        "ok": True,
+        "domain": cfg["domain"],
+        "parked": parked,
+        "status": status,
+        "records_count": records_count,
+        "web_records": web_records[:30],
+        "message": (
+            f"{cfg['domain']} is currently using Namefi parking records. Update the web DNS records to your Cloudflare/Railway destination."
+            if parked else f"Namefi reports that {cfg['domain']} is not parked. Check the A/CNAME records and nameservers if the site still does not resolve correctly."
+        ),
+    }
 
 
 def cloudflare_ready() -> bool:

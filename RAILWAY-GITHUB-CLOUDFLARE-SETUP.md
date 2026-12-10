@@ -1,4 +1,4 @@
-# Matrix Glory — connection checklist (your verified production service)
+# Matrix Glory — GitHub, Namefi, Railway Auto Deploy and Cloudflare setup
 
 This guide is specific to the Railway project and GitHub repository checked for this deployment.
 
@@ -24,36 +24,40 @@ The following non-secret values have already been entered into the Railway servi
 DATA_DIR=/data
 GITHUB_REPOSITORY=matrixprime420-boop/guild-glory-web
 GITHUB_BRANCH=main
-RAILWAY_SERVICE_NAME=guild-glory-web
 CLOUDFLARE_DOMAIN=matrix-cheats.xyz
 TURNSTILE_ALLOWED_HOSTNAMES=matrix-cheats.xyz,www.matrix-cheats.xyz
 ```
 
 Railway's injected `RAILWAY_PROJECT_ID`, `RAILWAY_ENVIRONMENT_ID`, and `RAILWAY_SERVICE_ID` are already present in the service environment. Do not manually overwrite them unless Railway stops injecting them.
 
-## 2. The only two integration credentials still needed for the website's Deployment Center
+## 2. GitHub token and Namefi API key (no Railway API token needed)
 
-The ChatGPT GitHub and Railway connections are separate from API credentials used by your own website. The Deployment Center runs inside your Railway container, so it needs its own tokens stored as Railway Variables.
-
-### GitHub token
+### GitHub fine-grained token
 
 1. Open GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens.
 2. Create a token with resource owner `matrixprime420-boop`.
 3. Under repository access, choose **Only select repositories** and select `guild-glory-web`.
 4. Repository permissions: **Contents: Read and write**. Metadata read is normally automatically granted.
 5. Create the token and copy it once.
-6. In Railway service Variables, add `GITHUB_TOKEN` with that token as its value.
+6. In Railway service Variables, set `GITHUB_TOKEN` to that token.
 
-Do not grant Administration, Actions, organization-wide access, or unrelated repository permissions for this integration. The upload code uses repository content/Git data operations only.
+Do not grant Administration, Actions, organization-wide access, or unrelated repository permissions. The upload uses repository Contents/Git data operations only.
 
-### Railway API token
+### Namefi API key for Check Domain
 
-1. Open the `Guild Glory Web` project in Railway.
-2. Open Project Settings → Tokens (wording may vary slightly in the dashboard).
-3. Create a **Project token** scoped to the `production` environment. Do not use an account-wide token for this website integration.
-4. In Railway service Variables, add `RAILWAY_API_TOKEN` with the project token value.
+1. Open your Namefi account and create/copy an API key from its API Keys page.
+2. In Railway → `guild-glory-web` → Variables, set `NAMEFI_API_KEY` to the key and `NAMEFI_DOMAIN=matrix-cheats.xyz`.
+3. Admin Panel → Website Deployment Center → **Check Domain** performs a read-only domain parking check and (when available) summarizes A/AAAA/CNAME records.
 
-The integration uses the Railway GraphQL API at `https://backboard.railway.com/graphql/v2` to inspect the configured service and trigger a deployment of a specific Git commit SHA. The project token is limited to the project environment.
+The Namefi API key is sent only from the server to Namefi using the `x-api-key` header. The domain check does not create, update, or delete DNS records. Namefi's public production API documents DNS and parking checks; see the Namefi DNS Operations guide: https://docs.namefi.io/docs/03-getting-started/05-dns-operations.
+
+### Railway Auto Deploy (no Railway API token)
+
+Railway already has `guild-glory-web` connected to `matrixprime420-boop/guild-glory-web` branch `main`. Keep the source connection and enable **Auto Deploy** for that branch in the Railway service's Source settings.
+
+When the Admin Panel creates a GitHub commit, Railway automatically starts its build/deployment. This website's Deployment Center deliberately does not call the Railway API, does not ask for `RAILWAY_API_TOKEN`, and does not display a direct Railway deployment status. Use the GitHub Deployment panel to confirm the new commit, and Railway's Deployments tab to see build success/failure.
+
+Do not disconnect the GitHub source or change the `/data` volume. If Auto Deploy is enabled, do not also manually redeploy the same commit; that can create duplicate deployments.
 
 ## 3. Cloudflare variables and minimum permissions
 
@@ -70,6 +74,9 @@ The application checks the zone and reads/creates/updates a zone-level custom WA
 Add/verify these service variables:
 
 ```env
+NAMEFI_API_KEY=YOUR_NAMEFI_API_KEY
+NAMEFI_DOMAIN=matrix-cheats.xyz
+
 CLOUDFLARE_API_TOKEN=YOUR_NEW_ROTATED_ZONE_SCOPED_TOKEN
 CLOUDFLARE_ZONE_ID=YOUR_MATRIX_CHEATS_ZONE_ID
 CLOUDFLARE_DOMAIN=matrix-cheats.xyz
@@ -93,21 +100,17 @@ Important: an earlier Cloudflare API token was pasted into the chat. Treat it as
 
 The Managed Challenge rule challenges requests for `matrix-cheats.xyz` and `www.matrix-cheats.xyz` but exempts Cloudflare-verified bots. It is not a guarantee against every attack; keep application rate limits and account protections enabled.
 
-## 5. GitHub → Railway deployment workflow
+## 5. GitHub → Railway Auto Deploy workflow
 
-Railway already has the `guild-glory-web` service source connected to `matrixprime420-boop/guild-glory-web` branch `main`.
+1. In Railway service Settings → Source, keep `matrixprime420-boop/guild-glory-web` and branch `main` connected.
+2. Enable **Auto Deploy** for `main`.
+3. Admin Panel → Website Deployment Center → Check GitHub.
+4. Browse the repository folder or enter the target path.
+5. Select files, a complete folder, or a ZIP; inspect the target path and commit message.
+6. Click **Save Files to GitHub**. The panel creates one commit and reports the commit SHA/link.
+7. Railway automatically builds and deploys that commit. Open Railway → Deployments to confirm the actual build result.
 
-Recommended workflow for the Admin Panel's explicit two-step process:
-
-1. In Railway service settings, check the source/deploy trigger. If GitHub auto-deploy-on-push is enabled, disable it only if you want the separate **Check Update & Redeploy** action to be the sole deployment trigger.
-2. Admin Panel → Website Deployment Center → Check GitHub.
-3. Browse to the destination folder or enter the repository path.
-4. Select files, a folder, or a ZIP; inspect the target path and commit message.
-5. Click **Upload & Commit to GitHub**.
-6. Click **Check Update & Redeploy** to deploy that exact commit to the already-connected Railway service.
-7. Watch Deployment Activity until Railway reports SUCCESS, then test the site.
-
-If you prefer automatic deploy-on-push, leave it enabled and wait for Railway to deploy the GitHub commit; do not also click the manual redeploy button for the same commit, or you may create a duplicate deployment.
+There is no `RAILWAY_API_TOKEN` variable and no Railway redeploy/status button in this Admin Panel. The GitHub Deployment panel only verifies the saved repository commit; it does not claim the Railway build is successful. Railway's Deployments tab remains the authoritative build status.
 
 ## 6. This ZIP is not yet the live GitHub source
 
