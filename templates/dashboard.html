@@ -906,6 +906,16 @@ button, a, [role="button"], input, select, textarea {
 }
 /* Keep deliberate keyboard focus visible; only the browser's touch flash is removed. */
 </style>
+
+<style id="matrix-launch-history-premium">
+.launch-history-card{margin:12px 0;padding:15px;border:1px solid rgba(216,207,188,.16);border-radius:15px;background:linear-gradient(145deg,rgba(39,40,32,.72),rgba(12,13,10,.78));box-shadow:inset 0 1px rgba(255,255,255,.035),0 12px 30px rgba(0,0,0,.14);overflow:hidden}
+.lh-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid rgba(216,207,188,.1)}
+.lh-title-wrap{display:flex;align-items:center;gap:10px;min-width:0}.lh-icon{width:37px;height:37px;flex:0 0 37px;display:grid;place-items:center;border:1px solid rgba(216,207,188,.18);border-radius:11px;background:rgba(216,207,188,.08);color:#e1d3ad}.lh-title-copy{min-width:0}.lh-title-copy>b{display:block;color:#fff8e9;font-size:13px;font-weight:900;overflow-wrap:anywhere}.lh-title-copy>small{display:block;margin-top:5px;color:#a9a695;font-size:9px;line-height:1.45}
+.lh-status{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:6px 9px;border:1px solid;border-radius:999px;font-size:8px;font-weight:950;letter-spacing:.65px;text-transform:uppercase;white-space:nowrap}.lh-status.completed{color:#9ce8ba;border-color:rgba(52,211,153,.28);background:rgba(16,185,129,.1)}.lh-status.failed,.lh-status.cancelled{color:#ffaaa0;border-color:rgba(248,113,113,.28);background:rgba(239,68,68,.09)}.lh-status.running{color:#f5d88e;border-color:rgba(234,179,8,.3);background:rgba(234,179,8,.09)}
+.lh-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px 0}.lh-stats>div{min-width:0;padding:9px;border:1px solid rgba(216,207,188,.09);border-radius:10px;background:rgba(0,0,0,.18)}.lh-stats small{display:block;color:#8f907f;font-size:8px;font-weight:900;letter-spacing:.65px}.lh-stats b{display:block;margin-top:5px;color:#f1e7cd;font-size:10px;font-weight:850;line-height:1.45;overflow-wrap:anywhere}
+.lh-ids{padding:10px;border:1px solid rgba(216,207,188,.1);border-radius:10px;background:rgba(0,0,0,.17)}.lh-ids>span{display:block;margin-bottom:7px;color:#a0a58a;font-size:8px;font-weight:950;letter-spacing:1px}.lh-ids>div{display:flex;gap:6px;flex-wrap:wrap}.lh-ids code,.lh-foot code{padding:4px 6px;border-radius:6px;background:rgba(216,207,188,.08);color:#e8d7aa;font:700 9px ui-monospace,monospace;overflow-wrap:anywhere}.lh-error{display:flex;gap:7px;margin-top:9px;padding:10px;border:1px solid rgba(248,113,113,.22);border-radius:9px;background:rgba(127,29,29,.14);color:#ffb4a9;font-size:10px;line-height:1.5;overflow-wrap:anywhere}.lh-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#969687;font-size:8px;font-weight:850;letter-spacing:.35px}.lh-foot>span{min-width:0;overflow-wrap:anywhere}.lh-foot button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:6px 9px;border:1px solid rgba(216,207,188,.18);border-radius:8px;background:rgba(216,207,188,.07);color:#e8dfc9;font-size:9px;font-weight:850;white-space:nowrap}
+@media(max-width:620px){.launch-history-card{padding:12px}.lh-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.lh-top{align-items:flex-start}.lh-status{font-size:7px;padding:6px 7px}.lh-stats>div{padding:8px}.lh-foot{align-items:flex-start;flex-direction:column}}
+</style>
 </head>
 <body>
 
@@ -1102,7 +1112,7 @@ button, a, [role="button"], input, select, textarea {
     <div class="tab-page" id="page-history">
         <div class="card">
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-clock-rotate-left"></i></div>
-                <div class="card-title">Launch History</div></div>
+                <div class="card-title">Launch History</div><button type="button" class="ref" onclick="refreshDashboardAction(this,loadHistory)"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
             <div id="history-list"><div class="empty-groups"><div class="box"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="t1">No history yet</div></div></div>
         </div>
     </div>
@@ -1378,15 +1388,9 @@ async function loadBots(){
         currentBots = accs;
         lastBotFetch = Date.now();
 
-        const teams = (td.ok && td.teams) ? td.teams : [];
-        // Filter user's guilds (check both guild_id and clan_id)
-        const myGuildIds = new Set((me.guilds||[]).map(g => String(g.guild_id || g.clan_id || "")));
-        let myTeams = me.is_admin
-            ? teams
-            : teams.filter(t => myGuildIds.has(String(t.clan_id || t.group_id || t.guild_id || "")));
-        if (!me.is_admin && myTeams.length === 0 && myGuildIds.size === 0 && teams.length > 0) {
-            myTeams = teams;
-        }
+        // /api/teams applies authoritative server-side owner isolation. Do not
+        // re-match by clan_id here: different customers can launch the same guild.
+        const myTeams = (td.ok && Array.isArray(td.teams)) ? td.teams : [];
         const seenClans = new Set();
         await Promise.all(myTeams.map(async team => {
             const clanId = String(team.clan_id || team.guild_id || "");
@@ -1530,28 +1534,12 @@ function renderGroups(teams, accs, logs, statsData){
 }
 
 function _resolveGloryMetrics(cInfo){
-    const curT = Number((cInfo && cInfo.total_glory) || 0);
-    const initT = Number((cInfo && cInfo.initial_total_glory) || 0);
-    const curW = Number((cInfo && cInfo.weekly_glory) || 0);
-    let initW = Number((cInfo && cInfo.initial_weekly_glory) || 0);
+    const curT = Math.max(0, Number((cInfo && cInfo.total_glory) || 0));
+    const initT = Math.max(0, Number((cInfo && cInfo.initial_total_glory) || 0));
+    const curW = Math.max(0, Number((cInfo && cInfo.weekly_glory) || 0));
+    const initW = Math.max(0, Number((cInfo && cInfo.initial_weekly_glory) || 0));
+    const weeklyBaselineKnown = Boolean(cInfo && cInfo.weekly_baseline_locked) || initW > 0;
 
-    // If initW is not set or is 0, auto-resolve baseline
-    if (initW <= 0) {
-        if (initT > 0 && curT === curW && curW >= initT) {
-            initW = initT;
-        } else if (initT > 0 && curT > initT && curW > (curT - initT)) {
-            const derived = curW - (curT - initT);
-            if (derived > 0) initW = derived;
-        }
-        if (initW <= 0) {
-            const nz = (Array.isArray(cInfo && cInfo.history) ? cInfo.history : [])
-                .map(p => Number(p.weekly_glory || 0))
-                .filter(v => v > 0);
-            if (nz.length > 0 && nz[0] < curW) initW = nz[0];
-        }
-    }
-
-    // Determine tracking mode so that Started Glory / Was (Before) NEVER shows 0
     let isTotalMode = false;
     let dispInit = 0;
     let dispCur = 0;
@@ -1561,17 +1549,16 @@ function _resolveGloryMetrics(cInfo){
     let gainLabel = "This Week Gain";
     let nowLabel = "Weekly Now";
 
-    if (initW > 0 && curW >= initW) {
-        // Standard Weekly Mode
+    if (weeklyBaselineKnown) {
+        // Backend baseline/gain are authoritative. This keeps +Gained Up
+        // correct even when the weekly baseline is exactly zero.
         dispInit = initW;
         dispCur = curW;
-        dispGain = curW - initW;
-        isTotalMode = false;
+        dispGain = Math.max(0, Number(cInfo.weekly_gained ?? (curW - initW)));
     } else if (initT > 0 && curT >= initT) {
-        // Clan Total Mode (seamless fallback: clan started this week at initT)
         dispInit = initT;
         dispCur = curT;
-        dispGain = curT - initT;
+        dispGain = Math.max(0, Number(cInfo && cInfo.total_gained !== undefined ? cInfo.total_gained : curT - initT));
         isTotalMode = true;
         chartTitle = "Clan Glory Progress Chart";
         curLabel = "Total Clan Glory";
@@ -1580,15 +1567,15 @@ function _resolveGloryMetrics(cInfo){
     } else if (curW > 0) {
         dispInit = curW;
         dispCur = curW;
-        dispGain = Number((cInfo && cInfo.weekly_gained) || 0);
+        dispGain = Math.max(0, Number((cInfo && cInfo.weekly_gained) || 0));
     } else if (curT > 0) {
         dispInit = curT;
         dispCur = curT;
-        dispGain = Number((cInfo && cInfo.total_gained) || 0);
+        dispGain = Math.max(0, Number((cInfo && cInfo.total_gained) || 0));
     }
 
     return {
-        curT, initT, curW, initW,
+        curT, initT, curW, initW, weeklyBaselineKnown,
         dispInit, dispCur, dispGain,
         isTotalMode, chartTitle, curLabel, gainLabel, nowLabel
     };
@@ -1600,7 +1587,10 @@ function _calcWeeklyInit(cInfo, curT, curW, histPts){
 
 function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeMatchesSum){
     const m = _resolveGloryMetrics(cInfo);
-    const histPts = Array.isArray(cInfo && cInfo.history) ? cInfo.history : [];
+    const weekCutoff = Math.floor(Date.now() / 1000) - (7 * 24 * 60 * 60);
+    const histPts = (Array.isArray(cInfo && cInfo.history) ? cInfo.history : [])
+        .filter(p => !p.t || Number(p.t) >= weekCutoff)
+        .slice(-900);
 
     const maxBar = Math.max(m.dispCur, m.dispInit, groupGlorySum, 1);
     const initPct = Math.min(100, Math.round((m.dispInit / maxBar) * 100));
@@ -1608,10 +1598,11 @@ function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeM
     const gainPct = m.dispCur > 0 ? Math.min(100, Math.max(m.dispGain > 0 ? 5 : 0, Math.round((m.dispGain / maxBar) * 100))) : 0;
 
     let vals = histPts.map(p => Number(m.isTotalMode ? (p.total_glory || 0) : (p.weekly_glory || 0)));
-    let labels = histPts.map(p => p.time || "");
-    if (vals.length < 2) {
-        vals = [m.dispInit, Math.round((m.dispInit + m.dispCur) / 2), m.dispCur];
-        labels = ["Started", "Live", "Now"];
+    let labels = histPts.map(p => p.time || (p.t ? new Date(Number(p.t) * 1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : ""));
+    if (!vals.length) {
+        // One truthful latest-value point is better than invented intermediate data.
+        vals = [m.dispCur];
+        labels = [cInfo && cInfo.updated_at ? new Date(Number(cInfo.updated_at) * 1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : "Latest"];
     }
     const minV = Math.min(...vals);
     const maxV = Math.max(...vals, minV + 1);
@@ -1670,7 +1661,7 @@ function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeM
             </svg>
             <div style="display:flex;justify-content:space-between;font:700 9px JetBrains Mono,monospace;color:#6d7367;padding:2px 2px 3px">
                 <span>${esc(labels[0] || "Start")}</span>
-                <span>Matches: ${matchesDoneSum} done · ${activeMatchesSum} live</span>
+                <span>7-day live samples · ${matchesDoneSum} done · ${activeMatchesSum} live</span>
                 <span>${esc(labels[labels.length-1] || "Now")}</span>
             </div>
         </div>
@@ -2723,27 +2714,72 @@ async function redeemCoupon(){
 }
 
 // History
+let _loadingHistory = false;
+function _formatDuration(seconds){
+    const n = Math.max(0, Number(seconds || 0));
+    if(n < 60) return `${n}s`;
+    if(n < 3600) return `${Math.floor(n/60)}m ${n%60}s`;
+    const h = Math.floor(n/3600), m = Math.floor((n%3600)/60);
+    if(h < 24) return `${h}h ${m}m`;
+    return `${Math.floor(h/24)}d ${h%24}h`;
+}
+function _historyStatus(status){
+    const v = String(status || "started").toLowerCase();
+    if(v === "completed" || v === "success" || v === "ready") return {cls:"completed", label:"Completed", icon:"fa-circle-check"};
+    if(v === "failed" || v === "error") return {cls:"failed", label:"Failed", icon:"fa-circle-xmark"};
+    if(v === "cancelled" || v === "canceled") return {cls:"cancelled", label:"Cancelled", icon:"fa-ban"};
+    return {cls:"running", label:"Launching", icon:"fa-spinner fa-spin"};
+}
 async function loadHistory(){
+    if(_loadingHistory) return;
+    _loadingHistory = true;
     try{
-        const r = await fetch("/api/user/history");
+        const r = await fetch("/api/user/history", {cache:"no-store"});
         const d = await r.json();
         const box = document.getElementById("history-list");
-        if(!d.ok || !d.history || d.history.length === 0){
-            box.innerHTML = '<div class="empty-groups"><div class="box"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="t1">No history yet</div><div class="t2">Your launched guilds appear here</div></div>';
+        if(!d.ok || !Array.isArray(d.history) || d.history.length === 0){
+            box.innerHTML = '<div class="empty-groups"><div class="box"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="t1">No history yet</div><div class="t2">Your launched guilds and squad details will appear here.</div></div>';
             return;
         }
         box.innerHTML = d.history.map(h => {
-            const ts = h.at ? new Date(h.at*1000).toLocaleString() : "—";
-            return `<div class="tx-row">
-                <div class="tx-ic out"><i class="fa-solid fa-users"></i></div>
-                <div class="tx-info">
-                    <div class="tx-title">${esc(h.guild_name || "Guild " + h.guild_id)}</div>
-                    <div class="tx-time">${esc(h.region||"BD")} • ${ts}</div>
+            const ts = h.at ? new Date(Number(h.at)*1000).toLocaleString() : "—";
+            const finished = h.finished_at ? new Date(Number(h.finished_at)*1000).toLocaleString() : "—";
+            const status = _historyStatus(h.status);
+            const botCount = Number(h.account_count || h.count || h.account_ids?.length || 0);
+            const currentBots = Number(h.current_bots || 0);
+            const creditsBefore = Number(h.credits_before ?? 0);
+            const creditsAfter = Number(h.credits_after ?? 0);
+            const spent = Number(h.credit_cost ?? (creditsBefore - creditsAfter) ?? 0);
+            const launchId = String(h.launch_id || "");
+            const accountIds = Array.isArray(h.account_ids) ? h.account_ids : [];
+            const idsHtml = accountIds.length
+                ? `<div class="lh-ids"><span>BOT ACCOUNT IDS</span><div>${accountIds.map(id => `<code>${esc(id)}</code>`).join("")}</div></div>`
+                : "";
+            const failure = h.failure_reason ? `<div class="lh-error"><i class="fa-solid fa-triangle-exclamation"></i>${esc(h.failure_reason)}</div>` : "";
+            const groupText = h.group_id ? esc(h.group_id) : "Pending";
+            return `<article class="launch-history-card">
+                <div class="lh-top">
+                    <div class="lh-title-wrap"><span class="lh-icon"><i class="fa-solid fa-users-rectangle"></i></span><div class="lh-title-copy"><b>${esc(h.guild_name || ("Guild " + (h.guild_id || h.clan_id || "—")))}</b><small>${esc(String(h.region || "BD").toUpperCase())} · ${ts}</small></div></div>
+                    <span class="lh-status ${status.cls}"><i class="fa-solid ${status.icon}"></i>${status.label}</span>
                 </div>
-                <div class="tx-amt out">${h.count} bots</div>
-            </div>`;
+                <div class="lh-stats">
+                    <div><small>GUILD ID</small><b>${esc(h.guild_id || h.clan_id || "—")}</b></div>
+                    <div><small>SQUAD GROUP</small><b>${groupText}</b></div>
+                    <div><small>BOTS CREATED</small><b>${currentBots || botCount}/${botCount || 4}</b></div>
+                    <div><small>CREDIT COST</small><b>${spent.toLocaleString()} credit${spent === 1 ? "" : "s"}</b></div>
+                    <div><small>BALANCE BEFORE</small><b>${creditsBefore.toLocaleString()}</b></div>
+                    <div><small>BALANCE AFTER</small><b>${creditsAfter.toLocaleString()}</b></div>
+                    <div><small>DURATION</small><b>${_formatDuration(h.duration_seconds)}</b></div>
+                    <div><small>FINISHED AT</small><b>${finished}</b></div>
+                </div>
+                ${idsHtml}${failure}
+                ${launchId ? `<div class="lh-foot"><span>LAUNCH ID · <code>${esc(launchId)}</code></span><button type="button" onclick="copyText(${JSON.stringify(launchId)},'Launch ID copied')"><i class="fa-regular fa-copy"></i> Copy ID</button></div>` : ""}
+            </article>`;
         }).join("");
-    }catch(e){}
+    }catch(e){
+        const box = document.getElementById("history-list");
+        if(box && !box.querySelector(".launch-history-card")) box.innerHTML = '<div class="purchase-muted">Could not load launch history. Please refresh.</div>';
+    }finally{ _loadingHistory = false; }
 }
 
 // Password
@@ -3062,6 +3098,7 @@ setInterval(()=>{
     if(document.getElementById("page-transactions")?.classList.contains("active")) loadTransactions();
     if(document.getElementById("page-support")?.classList.contains("active")) loadUserSupportTickets();
     if(document.getElementById("page-coupons")?.classList.contains("active")) loadUserCouponHistory();
+    if(document.getElementById("page-history")?.classList.contains("active")) loadHistory();
 }, 3500);
 document.addEventListener("visibilitychange", ()=>{
     if(document.visibilityState === "visible") loadBots();
