@@ -1580,6 +1580,61 @@ def _teams_visible_to_session(teams: list, session: Optional[dict], users: Optio
             if owner_index.get(str(t.get("group_id") or t.get("clan_id") or "").strip()) == username]
 
 
+def _member_glory_snapshot(
+    account: dict,
+    live: Optional[dict],
+    member_map: dict,
+    baseline_map: Optional[dict] = None,
+    seen_map: Optional[dict] = None,
+    max_age_seconds: float = 45.0,
+) -> dict:
+    """Resolve one bot's current guild contribution and gained contribution.
+
+    Account generator UID and in-game account ID are not always the same, so
+    all known aliases are checked consistently. A cached member value is only
+    considered live while its UID has a recent successful roster observation.
+    """
+    account = account if isinstance(account, dict) else {}
+    live = live if isinstance(live, dict) else {}
+    member_map = member_map if isinstance(member_map, dict) else {}
+    baseline_map = baseline_map if isinstance(baseline_map, dict) else {}
+    seen_map = seen_map if isinstance(seen_map, dict) else {}
+    keys = list(dict.fromkeys(
+        str(value).strip()
+        for value in (
+            account.get("account_id"), account.get("uid"), account.get("auth_uid"),
+            live.get("uid"), live.get("auth_uid"), live.get("account_id"),
+        )
+        if value not in (None, "", 0, "0")
+    ))
+    now = time.time()
+    fresh_keys = []
+    for key in keys:
+        if key not in member_map:
+            continue
+        try:
+            seen_at = float(seen_map.get(key) or 0)
+        except (TypeError, ValueError):
+            seen_at = 0
+        if seen_at > 0 and (now - seen_at) <= max(1.0, float(max_age_seconds)):
+            fresh_keys.append(key)
+    matched = fresh_keys[0] if fresh_keys else None
+    baseline_key = matched if matched in baseline_map else next((key for key in keys if key in baseline_map), None)
+    available = matched is not None
+    current = int(member_map.get(matched, 0) or 0) if available else 0
+    baseline = int(baseline_map.get(baseline_key, 0) or 0) if baseline_key is not None else 0
+    gain_available = bool(available and baseline_key is not None)
+    gained = max(0, current - baseline) if gain_available else 0
+    return {
+        "available": available,
+        "current": current,
+        "gained": gained,
+        "gain_available": gain_available,
+        "matched_key": matched,
+        "baseline_key": baseline_key,
+    }
+
+
 # ==================== TOKEN CACHE & DEVICES (LEVEL-UP-OUT) ====================
 _token_cache_memo: Dict[str, Any] = {}
 _token_cache_memo_time: float = 0.0
@@ -3535,8 +3590,9 @@ async def api_stats(request):
             latest["total_gained"] = max(0, cur_t - init_t) if init_t > 0 else 0
             latest["weekly_gained"] = max(0, cur_w - init_w) if (locked_w or init_w > 0 or (init_t > 0 and cur_t >= init_t)) else 0
             latest["history"] = ch.get("history", [])[-2200:]
-            latest["sync_ok"] = bool(latest.get("sync_ok", ch.get("last_sync_ok", False)))
             latest["updated_at"] = int(latest.get("updated_at") or ch.get("last_sync_at") or 0)
+            sync_fresh = bool(latest["updated_at"] > 0 and (time.time() - latest["updated_at"]) <= 45.0)
+            latest["sync_ok"] = bool(latest.get("sync_ok", ch.get("last_sync_ok", False)) and sync_fresh)
         clan_summaries[cid] = latest
 
     real_total_guild_glory = sum(int(c.get("total_glory", 0) or 0) for c in clan_summaries.values())
@@ -4677,6 +4733,7 @@ async def api_teams(request):
         ch_rec = hist.get(cid, {})
         member_glory_map = ch_rec.get("member_glory", {})
         init_member_glory_map = ch_rec.get("initial_member_glory", {})
+        member_glory_seen_at = ch_rec.get("member_glory_seen_at", {}) if isinstance(ch_rec.get("member_glory_seen_at"), dict) else {}
 
         bots_live = []
         active_list = []
@@ -4694,25 +4751,24 @@ async def api_teams(request):
             am = int(live.get("active_matches", 0) or 0)
             mp = int(live.get("matches_played", live.get("matches", 0)) or 0)
             gx = int(live.get("gained_exp", 0) or 0)
-            # Free Fire clan member contribution is keyed by the actual player UID.
-            # Match every UID/account identifier we have, rather than assuming the
-            # account_id and authentication UID are always identical.
-            member_keys = [
-                str(v) for v in (
-                    gid, auid, a.get("uid"), a.get("account_id"),
-                    live.get("uid"), live.get("auth_uid"), live.get("account_id")
-                ) if v not in (None, "", 0, "0")
-            ]
-            matched_key = next((key for key in member_keys if key in member_glory_map), None)
-            in_guild = matched_key is not None
-            mg = int(member_glory_map.get(matched_key, 0) or 0) if matched_key else 0
-            init_key = next((key for key in member_keys if key in init_member_glory_map), None)
-            img = int(init_member_glory_map.get(init_key, 0) or 0) if init_key else 0
+            # Match the game UID and generator/auth UID consistently across
+            # dashboard, launch history, and administrator summaries.
+            glory = _member_glory_snapshot(a, live, member_glory_map, init_member_glory_map, member_glory_seen_at)
+            matched_key = glory["matched_key"]
+            init_key = glory["baseline_key"]
+            in_guild = bool(glory["available"])
+            mg = int(glory["current"])
             # A first successful sync establishes the baseline; do not count
             # the account's lifetime glory as newly gained in this session.
-            mg_gain = max(0, mg - img) if img > 0 else 0
-            group_member_glory += mg
-            group_member_gained += mg_gain
+            # A baseline of exactly zero is valid.  Testing `img > 0` used to
+            # suppress all gain for bots whose first guild contribution was 0.
+            glory_available = bool(glory["available"])
+            gain_baseline_available = bool(glory["gain_available"])
+            mg_gain = int(glory["gained"])
+            if glory_available:
+                group_member_glory += mg
+            if glory_available and gain_baseline_available:
+                group_member_gained += mg_gain
             if not paused and any(k in st for k in ("ONLINE", "IN_MATCH", "SEARCHING", "IN_TEAM", "JOINING", "CONNECTING")):
                 alive += 1
             active_list.append(am)
@@ -4731,6 +4787,8 @@ async def api_teams(request):
                 "gained_exp": gx,
                 "clan_glory": mg,
                 "gained_glory": mg_gain,
+                "glory_available": glory_available,
+                "glory_gain_available": bool(glory_available and gain_baseline_available),
                 "in_guild": in_guild,
                 "last_match_time": live.get("last_match_time") or "Ready",
             })
@@ -4774,6 +4832,11 @@ async def api_teams(request):
         # latest successful clan-member sync. Guild total is kept separately.
         t_copy["group_glory"] = group_member_glory
         t_copy["group_glory_gained"] = group_member_gained
+        t_copy["group_glory_available_count"] = sum(1 for b in bots_live if b.get("glory_available"))
+        t_copy["group_glory_gain_available_count"] = sum(1 for b in bots_live if b.get("glory_gain_available"))
+        t_copy["group_glory_bot_count"] = len(bots_live)
+        t_copy["group_glory_complete"] = bool(bots_live) and all(b.get("glory_available") for b in bots_live)
+        t_copy["glory_sync_updated_at"] = int(c_summary.get("updated_at", 0) or 0)
         t_copy["guild_members_matched"] = matched_cnt
         t_copy["clan_total_glory"] = int(c_summary.get("total_glory", 0) or 0)
         t_copy["clan_weekly_glory"] = int(c_summary.get("weekly_glory", 0) or 0)
@@ -5039,6 +5102,24 @@ async def api_history(request):
         pass
 
     owned_teams = _teams_visible_to_session(load_all_team_files(), s, users=users)
+    # A history visit must not depend on the home tab having been opened first.
+    # Refresh each owned guild once (the shared lock/cache coalesces concurrent
+    # dashboard/admin requests) so the per-launch total is based on live member
+    # contributions rather than a value copied at launch time.
+    owned_clans = {
+        (str(t.get("clan_id") or "").strip(), str(t.get("region") or "BD").upper())
+        for t in owned_teams if str(t.get("clan_id") or "").strip().isdigit()
+    }
+    history_refresh_tasks = [
+        asyncio.create_task(_refresh_clan_if_stale(cid, region))
+        for cid, region in owned_clans
+    ]
+    if history_refresh_tasks:
+        try:
+            await asyncio.wait(history_refresh_tasks, timeout=4.0)
+        except Exception:
+            pass
+    clan_history = _load_clan_history()
     teams_by_group = {str(t.get("group_id") or t.get("clan_id") or ""): t for t in owned_teams}
     history = list(by_id.values())
     history.sort(key=lambda item: float(item.get("at") or 0), reverse=True)
@@ -5057,6 +5138,40 @@ async def api_history(request):
         account_rows = (team or {}).get("accounts", []) or []
         account_ids = record.get("account_ids") or [str(a.get("account_id") or a.get("uid") or "") for a in account_rows if isinstance(a, dict)]
         account_ids = [str(x) for x in account_ids if x not in (None, "", 0, "0")]
+        clan_id = str(record.get("clan_id") or record.get("guild_id") or (team or {}).get("clan_id") or "").strip()
+        clan_record = clan_history.get(clan_id, {}) if clan_id else {}
+        member_map = clan_record.get("member_glory", {}) if isinstance(clan_record.get("member_glory"), dict) else {}
+        baseline_map = clan_record.get("initial_member_glory", {}) if isinstance(clan_record.get("initial_member_glory"), dict) else {}
+        seen_map = clan_record.get("member_glory_seen_at", {}) if isinstance(clan_record.get("member_glory_seen_at"), dict) else {}
+        live_bot_glory = 0
+        synced_bot_count = 0
+        gain_synced_bot_count = 0
+        expected_bot_count = max(
+            len(account_rows), len(account_ids),
+            int(record.get("account_count") or record.get("count") or 0),
+        )
+        if account_rows:
+            for account in account_rows:
+                auid = str(account.get("uid") or "")
+                account_id = str(account.get("account_id") or "")
+                live = bot_state.get_account(auid) or bot_state.get_account(account_id)
+                snapshot = _member_glory_snapshot(account, live, member_map, baseline_map, seen_map)
+                if snapshot["available"]:
+                    live_bot_glory += int(snapshot["current"])
+                    synced_bot_count += 1
+                if snapshot["gain_available"]:
+                    gain_synced_bot_count += 1
+        elif account_ids:
+            # Deleted/legacy squads may no longer have a team JSON file. The
+            # launch record stores the in-game account IDs, which are sufficient
+            # to recover current member contributions when the clan cache has them.
+            for account_id in account_ids:
+                snapshot = _member_glory_snapshot({"account_id": account_id}, None, member_map, baseline_map, seen_map)
+                if snapshot["available"]:
+                    live_bot_glory += int(snapshot["current"])
+                    synced_bot_count += 1
+                if snapshot["gain_available"]:
+                    gain_synced_bot_count += 1
         start_at = float(record.get("at") or record.get("started_at") or 0)
         finish_at = float(record.get("finished_at") or 0)
         status = str(record.get("status") or "started").lower()
@@ -5067,6 +5182,12 @@ async def api_history(request):
             "account_ids": account_ids,
             "account_count": int(record.get("account_count") or len(account_ids) or record.get("count") or 0),
             "current_bots": len(account_rows),
+            "bot_glory_total": live_bot_glory if synced_bot_count else None,
+            "bot_glory_synced_count": synced_bot_count,
+            "bot_glory_expected_count": expected_bot_count,
+            "bot_glory_complete": bool(expected_bot_count) and synced_bot_count >= expected_bot_count,
+            "bot_glory_gain_synced_count": gain_synced_bot_count,
+            "bot_glory_updated_at": int(clan_record.get("last_sync_at") or 0),
             "duration_seconds": duration,
             "status": status,
             "finished_at": finish_at or None,
@@ -5210,6 +5331,77 @@ def _pick_clan_auth_candidates(region: str = "BD") -> List[Tuple[str, str, int]]
     return same_region + fallback
 
 
+def _pick_clan_auth_candidates_for_guild(clan_id: str, region: str = "BD") -> List[Tuple[str, str, int]]:
+    """Prioritize auth tokens owned by bots managed in this exact guild.
+
+    A flat global candidate list used to be truncated to four entries. When
+    two or more squads shared a guild, that often meant the second squad's
+    accounts were never used to retrieve their member contribution rows.
+    """
+    cid = str(clan_id or "").strip()
+    reg = str(region or "BD").upper()
+    token_cache = _load_token_cache()
+    fresh_targeted: List[Tuple[str, str, int]] = []
+    fallback_targeted: List[Tuple[str, str, int]] = []
+    seen = set()
+
+    def add_item(item: Any, fallback_region: str = reg) -> None:
+        if not isinstance(item, dict):
+            return
+        token = str(item.get("token") or item.get("jwt_token") or "").strip()
+        if not token:
+            return
+        item_region = str(item.get("region") or fallback_region or reg).upper()
+        fresh, jwt_region = _jwt_is_fresh(
+            token,
+            server_time=item.get("server_time"),
+            cached_at=item.get("cached_at") or item.get("updated_at"),
+        )
+        effective_region = jwt_region or item_region or reg
+        server_url = _normalize_server_url(
+            item.get("server_url") or _default_client_url(effective_region),
+            effective_region,
+        )
+        key = (token, server_url)
+        if key in seen:
+            return
+        seen.add(key)
+        entry = (token, server_url, int(item.get("server_time") or 0) if str(item.get("server_time") or "").isdigit() else 0)
+        # Fresh, same-region bot credentials are attempted before older or
+        # cross-region fallbacks. The latter remain available for recovery.
+        if fresh and effective_region == reg:
+            fresh_targeted.append(entry)
+        else:
+            fallback_targeted.append(entry)
+
+    for team in load_all_team_files():
+        if str(team.get("clan_id") or "").strip() != cid:
+            continue
+        team_region = str(team.get("region") or reg).upper()
+        for account in team.get("accounts", []) or []:
+            if not isinstance(account, dict):
+                continue
+            add_item(account, team_region)
+            for key in (str(account.get("uid") or "").strip(), str(account.get("account_id") or "").strip()):
+                if not key:
+                    continue
+                add_item(bot_state.account_credentials.get(key), team_region)
+                add_item(bot_state.accounts.get(key), team_region)
+                add_item(token_cache.get(key), team_region)
+                add_item(bot_state.get_account(key), team_region)
+
+    # Prefer the normal fresh global pool before older guild-specific saved
+    # tokens, while still retaining those saved credentials as last-resort
+    # candidates.
+    broad_fallback = []
+    for token, server_url, server_time in _pick_clan_auth_candidates(reg):
+        key = (token, server_url)
+        if key not in seen:
+            seen.add(key)
+            broad_fallback.append((token, server_url, server_time))
+    return fresh_targeted + broad_fallback + fallback_targeted
+
+
 def _pick_clan_auth(region: str = "BD") -> Tuple[str, str]:
     cands = _pick_clan_auth_candidates(region)
     if cands:
@@ -5254,26 +5446,68 @@ def _extract_guild_main_info(raw_bytes: bytes, cid: str, default_region: str) ->
     return None
 
 
-async def _refresh_clan_if_stale(clan_id: str, region: str = "BD") -> dict:
-    """Refresh one clan once across concurrent dashboard requests."""
+def _clan_expected_member_key_groups(clan_id: str) -> List[set]:
+    """Return per-bot UID aliases that should be present in the guild member list.
+
+    A list of alias sets (rather than one flat set) lets a game UID match its
+    authentication UID without requiring both IDs to appear in the response.
+    It also ensures one guild sync accounts for every squad attached to that
+    guild, not only the first squad found.
+    """
     cid = str(clan_id or "").strip()
-    lock = _clan_refresh_locks.setdefault(cid, asyncio.Lock())
-    async with lock:
-        cached = _clan_info_cache.get(cid)
-        if cached and (time.time() - float(cached.get("ts") or 0)) < _CLAN_CACHE_TTL:
-            return cached.get("data") or {}
-        return await fetch_clan_info_live(cid, region=region, force=True)
+    groups: List[set] = []
+    for team in load_all_team_files():
+        if str(team.get("clan_id") or "").strip() != cid:
+            continue
+        for account in team.get("accounts", []) or []:
+            auid = str(account.get("uid") or "").strip()
+            account_id = str(account.get("account_id") or "").strip()
+            live = bot_state.get_account(auid) or bot_state.get_account(account_id)
+            keys = {
+                str(value).strip()
+                for value in (
+                    account_id, auid, live.get("uid"), live.get("auth_uid"), live.get("account_id")
+                )
+                if value not in (None, "", 0, "0")
+            }
+            if keys:
+                groups.append(keys)
+    return groups
+
+
+def _clan_expected_members_complete(expected_groups: List[set], member_map: Dict[str, int]) -> bool:
+    return all(any(key in member_map for key in aliases) for aliases in expected_groups)
+
+
+async def _refresh_clan_if_stale(clan_id: str, region: str = "BD") -> dict:
+    """Refresh one clan through the shared per-clan lock and cache."""
+    return await fetch_clan_info_live(clan_id, region=region, force=False)
 
 
 async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = False) -> dict:
+    """Serialize every refresh path for a clan to prevent overlapping writes.
+
+    Dashboard, admin, manual sync, and match-completion callbacks all use this
+    wrapper. Before this, only one route used a lock, so concurrent responses
+    could race while replacing the same clan/member cache.
+    """
+    cid = str(clan_id or "").strip()
+    if not cid or not cid.isdigit():
+        return {"ok": False, "clan_id": cid, "clan_name": f"Guild {cid}"}
+    lock = _clan_refresh_locks.setdefault(cid, asyncio.Lock())
+    async with lock:
+        cached = _clan_info_cache.get(cid)
+        if not force and cached and (time.time() - float(cached.get("ts") or 0)) < _CLAN_CACHE_TTL:
+            return cached.get("data") or {}
+        return await _fetch_clan_info_live_unlocked(cid, region=region)
+
+
+async def _fetch_clan_info_live_unlocked(clan_id: str, region: str = "BD") -> dict:
     cid = str(clan_id or "").strip()
     if not cid or not cid.isdigit():
         return {"ok": False, "clan_id": cid, "clan_name": f"Guild {cid}"}
 
     now = time.time()
-    cached = _clan_info_cache.get(cid)
-    if not force and cached and (now - cached.get("ts", 0)) < _CLAN_CACHE_TTL:
-        return cached["data"]
 
     hist = _load_clan_history()
     ch = hist.setdefault(cid, {
@@ -5287,7 +5521,9 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
     info_res: Dict[str, Any] = {}
     member_glory_map: Dict[str, int] = {}
     sync_ok = False
-    cands = _pick_clan_auth_candidates(region)
+    expected_member_groups = _clan_expected_member_key_groups(cid)
+    cands = _pick_clan_auth_candidates_for_guild(cid, region)
+    candidate_limit = min(len(cands), max(4, min(24, len(expected_member_groups) + 4)))
     if cands:
         try:
             req_msg = infoClan_pb2.GuildReq()
@@ -5296,7 +5532,7 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
             payload = AES.new(AES_KEY, AES.MODE_CBC, AES_IV).encrypt(pad(req_msg.SerializeToString(), AES.block_size))
             hc = _get_app_http_client()
             if True:
-                for tok, base_url, srv_t in cands[:4]:
+                for tok, base_url, srv_t in cands[:candidate_limit]:
                     hdrs = {
                         "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
                         "Accept": "*/*",
@@ -5314,19 +5550,29 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
                         if r.status_code == 200 and r.content and len(r.content) >= 10:
                             parsed = _extract_guild_main_info(r.content, cid, region)
                             if parsed:
-                                info_res, m_map = parsed
-                                member_glory_map.update(m_map)
+                                parsed_info, m_map = parsed
+                                if parsed_info:
+                                    info_res = parsed_info
+                                for member_uid, member_value in (m_map or {}).items():
+                                    member_glory_map[str(member_uid)] = int(member_value or 0)
                                 sync_ok = True
                         try:
                             rm = await hc.post(f"{base_url}/GetClanMembers", headers=hdrs, content=payload)
                             if rm.status_code == 200 and rm.content and len(rm.content) >= 6:
                                 extracted = _extract_member_glory(rm.content)
                                 if extracted:
-                                    member_glory_map.update(extracted)
+                                    for member_uid, member_value in extracted.items():
+                                        member_glory_map[str(member_uid)] = int(member_value or 0)
                                     sync_ok = True
                         except Exception:
                             pass
-                        if sync_ok:
+                        # A valid guild overview is not enough when several
+                        # squads share the guild. Keep trying available auth
+                        # candidates until every managed bot UID is resolved.
+                        if expected_member_groups:
+                            if _clan_expected_members_complete(expected_member_groups, member_glory_map):
+                                break
+                        elif info_res:
                             break
                     except Exception:
                         continue
@@ -5415,14 +5661,28 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
     if sync_ok or not prev_li or (cur_t > 0 or cur_w > 0):
         ch["last_info"] = info_res
     if member_glory_map:
-        ch["member_glory"] = member_glory_map
+        old_member_map = ch.get("member_glory", {}) if isinstance(ch.get("member_glory"), dict) else {}
+        # The current sync combines roster pages from several squad-owned
+        # credentials. Prefer values returned in this sync over older cached
+        # values so server-side contribution resets/decreases are reflected.
+        merged_member_map = dict(old_member_map)
+        for muid, mval in member_glory_map.items():
+            merged_member_map[str(muid)] = int(mval or 0)
+        ch["member_glory"] = merged_member_map
+        member_seen_at = ch.setdefault("member_glory_seen_at", {})
+        for muid in member_glory_map:
+            member_seen_at[str(muid)] = int(now)
         init_mg = ch.setdefault("initial_member_glory", {})
         for muid, mval in member_glory_map.items():
-            if muid not in init_mg or (mval > 0 and init_mg.get(muid, 0) == 0):
+            # Presence is the baseline marker. Zero is a legitimate initial
+            # contribution and must never be overwritten on later syncs.
+            if muid not in init_mg:
                 init_mg[muid] = int(mval)
     hist[cid] = ch
     _save_clan_history(hist)
 
+    last_sync_at = int(ch.get("last_sync_at") or 0)
+    member_sync_fresh = bool(last_sync_at > 0 and (now - last_sync_at) <= 45.0)
     out = {
         "ok": True,
         **info_res,
@@ -5433,8 +5693,8 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
         "weekly_gained": weekly_gained,
         "history": pts[-2200:],
         "member_glory": ch.get("member_glory", {}),
-        "sync_ok": bool(sync_ok or ch.get("last_sync_ok", False)),
-        "updated_at": int(ch.get("last_sync_at") or 0),
+        "sync_ok": bool((sync_ok or ch.get("last_sync_ok", False)) and member_sync_fresh),
+        "updated_at": last_sync_at,
     }
     _clan_info_cache[cid] = {
         "ts": now,
@@ -6167,11 +6427,22 @@ async def api_admin_stats(request):
     active_matches = sum(int(a.get("active_matches", 0) or 0) for a in accs)
     clan_hist = _load_clan_history()
     team_records = load_all_team_files()
-    active_clan_ids = {str(t.get("clan_id") or "") for t in team_records if str(t.get("clan_id") or "")}
+    active_clan_ids = {str(t.get("clan_id") or "") for t in team_records if str(t.get("clan_id") or "").isdigit()}
+    refresh_admin_clans = [
+        asyncio.create_task(_refresh_clan_if_stale(cid, next((str(t.get("region") or "BD").upper() for t in team_records if str(t.get("clan_id") or "") == cid), "BD")))
+        for cid in active_clan_ids if cid.isdigit()
+    ]
+    if refresh_admin_clans:
+        try:
+            await asyncio.wait(refresh_admin_clans, timeout=4.0)
+        except Exception:
+            pass
+        clan_hist = _load_clan_history()
     guild_total_glory = 0
     guild_weekly_glory = 0
     bot_glory_total = 0
     glory_sync_times = []
+    synced_guild_count = 0
     for clan_id in active_clan_ids:
         cached = globals().get("_clan_info_cache", {}).get(clan_id, {})
         latest = (cached.get("data") if isinstance(cached, dict) else None) or (clan_hist.get(clan_id, {}) or {}).get("last_info") or {}
@@ -6180,21 +6451,26 @@ async def api_admin_stats(request):
         sync_at = int(latest.get("updated_at", 0) or (clan_hist.get(clan_id, {}) or {}).get("last_sync_at", 0) or 0)
         if sync_at:
             glory_sync_times.append(sync_at)
+            if (now_ts - sync_at) <= 45:
+                synced_guild_count += 1
+    seen_bot_glory_ids = set()
+    expected_bot_glory_ids = set()
     for team in team_records:
         clan_id = str(team.get("clan_id") or "")
-        member_map = (clan_hist.get(clan_id, {}) or {}).get("member_glory", {})
+        clan_data = clan_hist.get(clan_id, {}) or {}
+        member_map = clan_data.get("member_glory", {}) or {}
+        baseline_map = clan_data.get("initial_member_glory", {}) or {}
+        seen_map = clan_data.get("member_glory_seen_at", {}) or {}
         for account in team.get("accounts", []) or []:
             live = bot_state.get_account(account.get("uid")) or bot_state.get_account(account.get("account_id")) or {}
-            account_keys = [
-                str(v) for v in (
-                    account.get("account_id"), account.get("uid"),
-                    account.get("auth_uid"), live.get("uid"),
-                    live.get("auth_uid"), live.get("account_id"),
-                ) if v not in (None, "", 0, "0")
-            ]
-            matched = next((key for key in account_keys if key in member_map), None)
-            if matched:
-                bot_glory_total += int(member_map.get(matched, 0) or 0)
+            expected_id = str(live.get("uid") or account.get("account_id") or account.get("uid") or "")
+            if expected_id:
+                expected_bot_glory_ids.add(expected_id)
+            snapshot = _member_glory_snapshot(account, live, member_map, baseline_map, seen_map)
+            dedupe_id = str(expected_id or snapshot.get("matched_key") or "")
+            if snapshot["available"] and dedupe_id and dedupe_id not in seen_bot_glory_ids:
+                bot_glory_total += int(snapshot["current"])
+                seen_bot_glory_ids.add(dedupe_id)
     live_weekly_glory = sum(int((clan_hist.get(cid, {}).get("last_info") or {}).get("weekly_glory", 0) or 0) for cid in active_clan_ids)
     return aiohttp.web.json_response({
         "ok": True,
@@ -6214,6 +6490,10 @@ async def api_admin_stats(request):
         "total_guild_glory": guild_total_glory,
         "weekly_guild_glory": guild_weekly_glory,
         "total_bot_glory": bot_glory_total,
+        "synced_bot_glory_count": len(seen_bot_glory_ids),
+        "expected_bot_glory_count": len(expected_bot_glory_ids),
+        "synced_guild_count": synced_guild_count,
+        "expected_guild_count": len(active_clan_ids),
         "glory_updated_at": max(glory_sync_times, default=0),
         "total_matches": bot_state.total_matches,
         "online_bots": online_bots,
