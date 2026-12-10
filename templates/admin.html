@@ -1289,14 +1289,14 @@ async function loadSquads(){
                 const gainAvailable = Boolean(b.glory_gain_available);
                 return `<div class="adm-bot-cell">
                     <div class="adm-bot-cell-head"><b>${esc(b.nickname||("Bot "+(i+1)))}</b><span>${esc(status)}</span></div>
-                    <div class="adm-bot-cell-meta">UID ${esc(b.uid||"—")} · Lv.${Number(b.level||0)} · ${Number(b.active_matches||0)} live / ${Number(b.matches_played||0)} done · ${live?"Online":"Offline / Paused"}</div>
+                    <div class="adm-bot-cell-meta">UID ${esc(b.uid||"—")} · Lv.${Number(b.level||0)} · ${Number(b.active_matches||0)} live / ${Math.max(Number(b.matches_played||0),Number(b.matches||0))} done · ${live?"Online":"Offline / Paused"}</div>
                     <div class="adm-bot-cell-glory"><small>${gloryAvailable?`Member glory ${gTotal.toLocaleString()} G`:`Member glory sync pending`}</small><b>${gainAvailable?`+${gGain.toLocaleString()} G`:`Gain pending`}</b></div>
                 </div>`;
             }).join("") || '<div class="adm-bot-cell"><div class="adm-bot-cell-meta">Bot details will appear after the next live status sync.</div><div class="adm-bot-cell-glory"><small>Member contribution</small><b>Sync pending</b></div></div>';
             return `<div class="row" style="flex-wrap:wrap;gap:10px">
                 <div style="flex:1;min-width:180px">
                     <div class="user-name">#${esc(gid)} · ${esc(cName)} <span style="color:#ecd084;font-size:10px">[${esc(region)}]</span></div>
-                    <div class="row-meta">${Number(t.alive_bots||0)}/${Number(t.count||4)} bots online · <b>${Number(t.active_matches||0)}</b> live matches · <b>${Number(t.matches_played||0)}</b> total matches</div>
+                    <div class="row-meta">${Number(t.alive_bots||0)}/${Number(t.count||4)} bots online · <b>${Number(t.active_matches||0)}</b> live matches · <b>${Math.max(Number(t.matches_played||0),Number(t.matches||0))}</b> total matches</div>
                     <div class="adm-squad-glory-meta"><span>${botCount}-Bot Glory: <b>${botCount > 0 && glorySynced >= botCount ? `${squadGlory.toLocaleString()} G` : "Sync pending"}</b> (${botCount > 0 && gainSynced >= botCount?`+${squadGain.toLocaleString()} G`:`gain pending`})</span><span>Bot sync: <b>${glorySynced}/${botCount}</b></span><span>Guild: <b>${syncOk ? `${guildTotal.toLocaleString()} G` : "Sync pending"}</b></span><span>Weekly: <b>${syncOk ? `${guildWeekly.toLocaleString()} G` : "Sync pending"}</b></span></div>
                     <div class="adm-squad-sync"><i class="fa-solid fa-${syncOk?"circle-check":"clock"}"></i><span class="${syncOk?"live":"waiting"}">${syncOk?"Guild sync OK":"Waiting for guild sync"}</span><span>· ${esc(syncText)}</span></div>
                     <div class="adm-bot-monitor">${botCards}</div>

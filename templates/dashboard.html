@@ -1642,7 +1642,7 @@ function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeM
             <div class="gcc-kpi"><div class="l">Started Glory</div><div class="v">${m.dispInit.toLocaleString()}</div></div>
             <div class="gcc-kpi"><div class="l">${m.curLabel}</div><div class="v gold">${m.dispCur.toLocaleString()}</div></div>
             <div class="gcc-kpi"><div class="l">${m.gainLabel}</div><div class="v up">+${m.dispGain.toLocaleString()}</div></div>
-            <div class="gcc-kpi gcc-live-guild-kpi"><div class="l">GLORY</div><div class="v gold">${guildSyncOk ? m.curT.toLocaleString() : "Sync pending"}</div><div class="s">${guildSyncOk ? "Live Guild" : "Sync pending"}</div></div>
+            <div class="gcc-kpi gcc-live-guild-kpi"><div class="l">GUILD GLORY (LIVE)</div><div class="v gold">${guildSyncOk ? m.curT.toLocaleString() : "Sync pending"}</div></div>
         </div>
         <div class="gcc-bars">
             <div class="gcc-bar-row">
@@ -1779,7 +1779,7 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
                 <div class="ch-right-stats">
                     <div class="ch-rstat"><div class="l"><i class="fa-solid fa-users"></i> Members</div><div class="v">${membersNum}/${capacity}</div></div>
                     <div class="ch-rstat"><div class="l"><i class="fa-solid fa-crown"></i> Captain</div><div class="v">${esc(captainUid)}</div></div>
-                    <div class="ch-rstat ch-rstat-bot-glory"><div class="l"><i class="fa-solid fa-trophy"></i> ${managedBotCount}-Bot Glory (Live)</div><div class="v gold">${managedBotCount > 0 && groupGlorySyncedCount >= managedBotCount ? groupGlorySum.toLocaleString() : "Sync pending"}</div><div class="ch-rstat-sub">${groupGlorySyncedCount}/${managedBotCount} bot contributions · +${groupGainedSum.toLocaleString()} gained</div></div>
+                    <div class="ch-rstat ch-rstat-bot-glory"><div class="l"><i class="fa-solid fa-trophy"></i> ${managedBotCount}-Bot Glory (Live)</div><div class="v gold">${managedBotCount > 0 && groupGlorySyncedCount >= managedBotCount ? groupGlorySum.toLocaleString() : "Sync pending"}</div><div class="ch-rstat-sub">${groupGlorySyncedCount}/${managedBotCount} bot · +${groupGainedSum.toLocaleString()} gained</div></div>
                 </div>
             </div>
         </div>`;

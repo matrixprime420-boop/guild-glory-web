@@ -319,6 +319,13 @@ class BotState:
                 self.paused.add(uid)
         prev_status = existing.get("status")
         cur_status = prev_status if prev_status in ("PAUSED", "IN_MATCH", "SEARCHING", "IN_TEAM") else "ONLINE"
+        # Match counters survive reconnects and deployments.  Keep both legacy
+        # counter fields in sync and merge the auth/game UID aliases.
+        match_count = max(
+            int(existing.get("matches", 0) or 0),
+            int(existing.get("matches_played", 0) or 0),
+            _get_persisted_bot_match_count(uid, auth_s, existing.get("auth_uid")),
+        )
         self.accounts[uid] = {
             "uid": uid,
             "account_id": uid,
@@ -335,8 +342,8 @@ class BotState:
             "current_exp": exp,
             "initial_exp": existing.get("initial_exp", exp),
             "gained_exp": existing.get("gained_exp", 0),
-            "matches": existing.get("matches", 0),
-            "matches_played": existing.get("matches", 0),
+            "matches": match_count,
+            "matches_played": match_count,
             "active_matches": existing.get("active_matches", 0),
             "last_match_time": existing.get("last_match_time", "Ready"),
             "is_paused": (cur_status == "PAUSED"),
@@ -369,9 +376,18 @@ class BotState:
 
     def increment_match(self, uid):
         self.total_matches += 1
-        key = self._resolve_uid(uid)
+        source_uid = str(uid or "")
+        key = self._resolve_uid(source_uid)
+        account = self.accounts.get(key, {})
+        aliases = (source_uid, key, account.get("auth_uid"), self.game_to_auth_id.get(key))
+        current = max(
+            int(account.get("matches", 0) or 0),
+            int(account.get("matches_played", 0) or 0),
+            _get_persisted_bot_match_count(*aliases),
+        )
+        m = current + 1
+        _save_persisted_bot_match_count(key or source_uid, m)
         if key in self.accounts:
-            m = self.accounts[key].get("matches", 0) + 1
             self.accounts[key]["matches"] = m
             self.accounts[key]["matches_played"] = m
             self.accounts[key]["last_match_time"] = datetime.now().strftime("%H:%M:%S")
@@ -533,6 +549,39 @@ def _db_connect():
     return conn
 
 
+def _get_persisted_bot_match_count(*uids) -> int:
+    """Read the highest saved match count for a bot's game/auth UID aliases."""
+    aliases = list(dict.fromkeys(str(value).strip() for value in uids if value not in (None, "") and str(value).strip()))
+    if not aliases:
+        return 0
+    try:
+        placeholders = ",".join("?" for _ in aliases)
+        with _db_connect() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS bot_match_counters (uid TEXT PRIMARY KEY, matches_played INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL)")
+            row = conn.execute(f"SELECT MAX(matches_played) AS n FROM bot_match_counters WHERE uid IN ({placeholders})", aliases).fetchone()
+        return max(0, int((row["n"] if row else 0) or 0))
+    except Exception:
+        return 0
+
+
+def _save_persisted_bot_match_count(uid, matches_played: int) -> None:
+    """Persist one canonical UID counter; SQLite UPSERT prevents lost increments."""
+    key = str(uid or "").strip()
+    if not key:
+        return
+    count = max(0, int(matches_played or 0))
+    try:
+        with _db_connect() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS bot_match_counters (uid TEXT PRIMARY KEY, matches_played INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL)")
+            conn.execute(
+                "INSERT INTO bot_match_counters(uid,matches_played,updated_at) VALUES(?,?,?) "
+                "ON CONFLICT(uid) DO UPDATE SET matches_played=MAX(bot_match_counters.matches_played,excluded.matches_played),updated_at=excluded.updated_at",
+                (key, count, time.time()),
+            )
+    except Exception:
+        pass
+
+
 def _storage_init() -> None:
     """Create the durable store and import JSON files from older releases once."""
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -542,6 +591,7 @@ def _storage_init() -> None:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
         conn.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at REAL NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS bot_match_counters (uid TEXT PRIMARY KEY, matches_played INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at REAL NOT NULL, actor TEXT NOT NULL, category TEXT NOT NULL, action TEXT NOT NULL, ip TEXT NOT NULL, user_agent TEXT NOT NULL, path TEXT NOT NULL, method TEXT NOT NULL, details_json TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(occurred_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_logs(actor, occurred_at DESC)")
@@ -4753,11 +4803,29 @@ async def api_teams(request):
         for a in t.get("accounts", []):
             auid = str(a.get("uid", ""))
             gid = str(a.get("account_id", "") or auid)
-            live = bot_state.get_account(auid) or bot_state.get_account(gid)
+            # A bot can be referenced by its generator/auth UID or its in-game UID.
+            # Merge both records because older launches can leave legacy aliases
+            # with counters on only one side of the mapping.
+            live_records = []
+            for alias in (auid, gid):
+                rec = bot_state.get_account(alias)
+                if rec and all(rec is not item for item in live_records):
+                    live_records.append(rec)
+            live = {}
+            for rec in sorted(live_records, key=lambda item: float(item.get("updated_at", 0) or 0)):
+                live.update(rec)
+            persisted_matches = _get_persisted_bot_match_count(auid, gid, live.get("uid"), live.get("auth_uid"))
+            am = max([int(rec.get("active_matches", 0) or 0) for rec in live_records] or [0])
+            mp = max(
+                [int(rec.get("matches_played", 0) or 0) for rec in live_records]
+                + [int(rec.get("matches", 0) or 0) for rec in live_records]
+                + [persisted_matches, 0]
+            )
+            live["active_matches"] = am
+            live["matches"] = mp
+            live["matches_played"] = mp
             st = str(live.get("status") or "CONNECTING").upper()
             paused = bool(live.get("is_paused") or st == "PAUSED")
-            am = int(live.get("active_matches", 0) or 0)
-            mp = int(live.get("matches_played", live.get("matches", 0)) or 0)
             gx = int(live.get("gained_exp", 0) or 0)
             # Match the game UID and generator/auth UID consistently across
             # dashboard, launch history, and administrator summaries.
@@ -4790,6 +4858,7 @@ async def api_teams(request):
                 "is_paused": paused,
                 "active_matches": am,
                 "matches_played": mp,
+                "matches": mp,
                 "level": int(live.get("level") or a.get("level") or 2),
                 "exp": int(live.get("exp") or a.get("exp") or 48),
                 "gained_exp": gx,
@@ -4854,6 +4923,7 @@ async def api_teams(request):
         t_copy["alive_bots"] = alive
         t_copy["active_matches"] = active_matches
         t_copy["matches_played"] = matches_played
+        t_copy["matches"] = matches_played
         t_copy["total_gained_exp"] = total_exp_gained
         t_copy["uptime_seconds"] = max(1, int(now - max(float(t.get("created_at") or bot_state.start_time), bot_state.start_time)))
         enriched.append(t_copy)
