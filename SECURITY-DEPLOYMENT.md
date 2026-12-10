@@ -43,10 +43,16 @@ Only enable `TRUST_PROXY_HEADERS=1` behind a trusted reverse proxy that strips a
 
 ## Audit and notification notes
 
-Audit events and signed-in user-presence snapshots are stored persistently in SQLite. Online means a signed-in user was last observed within 90 seconds. Browser push permission survives normal content updates only when the same HTTPS origin and VAPID key are retained and the user has not cleared/revoked the browser permission. Chrome's Possible spam warning is controlled by Chrome and cannot be disabled by site code.
+Audit events and per-browser user-presence records are stored persistently in SQLite. An account is online when at least one signed-in browser was last observed within 90 seconds. Browser push permission survives normal content updates only when the same HTTPS origin and VAPID key are retained and the user has not cleared/revoked the browser permission. Chrome's Possible spam warning is controlled by Chrome and cannot be disabled by site code.
 
 ## Visitor IP display and owner exclusion
 
-The admin Audit Logs, Visitor Activity, All Users and Security views omit the configured owner address `103.79.182.35`. Additional owner addresses can be added with the comma-separated `OWNER_ADMIN_IPS` environment variable. Public visitor IPs are enriched with approximate city/region/country information through the IP geolocation service `ipwho.is`; results are cached in SQLite. City-level IP geolocation is an estimate and can be inaccurate for mobile carriers, VPNs, proxies or shared networks.
+The admin Audit Logs, Visitor Activity, All Users and Security views omit the configured owner address `103.79.182.35`. Additional owner addresses can be added with the comma-separated `OWNER_ADMIN_IPS` environment variable. Public visitor IPs are enriched with approximate city/region/country information through `ipwho.is`, with `ipapi.co` as an HTTPS fallback; results are cached in SQLite. City-level IP geolocation is an estimate and can be inaccurate for mobile carriers, VPNs, proxies or shared networks.
 
 Visitor presence is refreshed from the browser while the page remains active. The admin views poll data in the background, so no manual page reload is required. Browser push permission and each browser's push subscription are separate: the application reuses existing subscriptions after deployments, but browser site settings can still revoke permission or subscriptions.
+
+### Multi-browser visitor presence and IP location
+
+Visitor presence is stored per browser using a random first-party `mg_device` cookie (HttpOnly, SameSite=Lax, one-year lifetime). The same customer account can therefore be ONLINE from more than one browser/device at once; the All Users view shows ONLINE when at least one browser heartbeat was received in the last 90 seconds. Existing rows from the former single-row `user_presence` table are migrated into `user_presence_devices` on startup. Old last-login timestamps and saved login IPs remain available as fallbacks for older accounts.
+
+Approximate public-IP location lookup uses `ipwho.is` first and `ipapi.co` as an HTTPS fallback, with results cached in SQLite. Private/reserved IPs are labelled as such. City-level location is an estimate, not GPS, and can be wrong for VPNs, proxies, mobile carriers or shared networks. If the host is behind a trusted reverse proxy, set `TRUST_PROXY_HEADERS=1` only when that proxy overwrites incoming forwarding headers; never enable it when clients can submit spoofed `X-Forwarded-For` values directly.

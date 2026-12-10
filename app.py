@@ -543,8 +543,20 @@ def _storage_init() -> None:
         conn.execute("CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at REAL NOT NULL, actor TEXT NOT NULL, category TEXT NOT NULL, action TEXT NOT NULL, ip TEXT NOT NULL, user_agent TEXT NOT NULL, path TEXT NOT NULL, method TEXT NOT NULL, details_json TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(occurred_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_logs(actor, occurred_at DESC)")
+        # Keep legacy single-row presence for migration compatibility, while the
+        # device table tracks each browser independently for the same account.
         conn.execute("CREATE TABLE IF NOT EXISTS user_presence (username TEXT PRIMARY KEY, ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_path TEXT NOT NULL DEFAULT '')")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_presence_seen ON user_presence(last_seen DESC)")
+        conn.execute("CREATE TABLE IF NOT EXISTS user_presence_devices (device_key TEXT PRIMARY KEY, username TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_path TEXT NOT NULL DEFAULT '')")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_presence_devices_seen ON user_presence_devices(last_seen DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_presence_devices_user ON user_presence_devices(username,last_seen DESC)")
+        # One-time/idempotent migration of existing last-seen rows into the new
+        # per-browser table. A legacy key is replaced by a random first-party
+        # browser cookie the next time that browser sends a heartbeat.
+        for legacy in conn.execute("SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence").fetchall():
+            material = "|".join((str(legacy["username"] or ""), str(legacy["ip"] or ""), str(legacy["user_agent"] or "")))
+            legacy_key = "legacy-" + hashlib.sha256(material.encode("utf-8", errors="ignore")).hexdigest()
+            conn.execute("INSERT OR IGNORE INTO user_presence_devices(device_key,username,ip,user_agent,first_seen,last_seen,last_path) VALUES(?,?,?,?,?,?,?)", (legacy_key, legacy["username"], legacy["ip"], legacy["user_agent"], legacy["first_seen"], legacy["last_seen"], legacy["last_path"]))
         conn.execute("CREATE TABLE IF NOT EXISTS ip_bans (ip TEXT PRIMARY KEY, reason TEXT NOT NULL, banned_at REAL NOT NULL, banned_by TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '')")
         conn.execute("CREATE TABLE IF NOT EXISTS known_admin_clients (client_key TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL, ip TEXT NOT NULL, user_agent TEXT NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS admin_login_page_alerts (client_key TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_alert_at REAL NOT NULL, visit_count INTEGER NOT NULL DEFAULT 1, ip TEXT NOT NULL, user_agent TEXT NOT NULL)")
@@ -723,8 +735,33 @@ def _audit_event(action: str, request=None, actor: Optional[str] = None, categor
         pass
 
 
-def _record_presence(username: str, request) -> None:
-    if not username or username == "__admin__":
+PRESENCE_DEVICE_COOKIE = "mg_device"
+PRESENCE_DEVICE_COOKIE_MAX_AGE = 365 * 24 * 60 * 60
+
+
+def _presence_legacy_key(username: str, ip: str, user_agent: str) -> str:
+    material = "|".join((str(username or ""), str(ip or ""), str(user_agent or "")))
+    return "legacy-" + hashlib.sha256(material.encode("utf-8", errors="ignore")).hexdigest()
+
+
+def _valid_presence_device_key(value: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]{20,100}", str(value or "")))
+
+
+def _presence_cookie_key(request) -> Optional[str]:
+    value = str(request.cookies.get(PRESENCE_DEVICE_COOKIE) or "")
+    return value if _valid_presence_device_key(value) else None
+
+
+def _set_presence_device_cookie(response, request, device_key: str) -> None:
+    forwarded_proto = str(request.headers.get("X-Forwarded-Proto", "")).split(",", 1)[0].strip().lower()
+    secure = bool(request.secure or (TRUST_PROXY_HEADERS and forwarded_proto == "https"))
+    response.set_cookie(PRESENCE_DEVICE_COOKIE, device_key, max_age=PRESENCE_DEVICE_COOKIE_MAX_AGE,
+                        httponly=True, secure=secure, samesite="Lax", path="/")
+
+
+def _record_presence_for_device(username: str, request, device_key: str) -> None:
+    if not username or username == "__admin__" or not _valid_presence_device_key(device_key):
         return
     now = time.time()
     ip = _get_client_ip(request)
@@ -740,12 +777,30 @@ def _record_presence(username: str, request) -> None:
                 path = referer_path[:300]
         except Exception:
             pass
+    legacy_key = _presence_legacy_key(username, ip, ua)
     try:
         with _db_connect() as conn:
-            conn.execute("INSERT INTO user_presence(username,ip,user_agent,first_seen,last_seen,last_path) VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET ip=excluded.ip,user_agent=excluded.user_agent,last_seen=excluded.last_seen,last_path=excluded.last_path", (username, ip, ua, now, now, path))
+            legacy = conn.execute("SELECT first_seen FROM user_presence_devices WHERE device_key=?", (legacy_key,)).fetchone()
+            first_seen = float(legacy["first_seen"] or now) if legacy else now
+            conn.execute("INSERT INTO user_presence_devices(device_key,username,ip,user_agent,first_seen,last_seen,last_path) VALUES(?,?,?,?,?,?,?) "
+                         "ON CONFLICT(device_key) DO UPDATE SET username=excluded.username,ip=excluded.ip,user_agent=excluded.user_agent,last_seen=excluded.last_seen,last_path=excluded.last_path",
+                         (device_key, username, ip, ua, first_seen, now, path))
+            if legacy_key != device_key:
+                conn.execute("DELETE FROM user_presence_devices WHERE device_key=?", (legacy_key,))
+            # Bound stale telemetry retention without affecting user/account data.
+            if int(now) % 997 < 20:
+                conn.execute("DELETE FROM user_presence_devices WHERE last_seen<?", (now - 180 * 86400,))
     except sqlite3.Error:
         pass
 
+
+def _record_presence(username: str, request) -> None:
+    if not username or username == "__admin__":
+        return
+    ip = _get_client_ip(request)
+    ua = str(request.headers.get("User-Agent", "") or "")[:500]
+    device_key = _presence_cookie_key(request) or _presence_legacy_key(username, ip, ua)
+    _record_presence_for_device(username, request, device_key)
 
 def _is_site_ip_banned(ip: str) -> bool:
     if not ip or ip == "unknown" or _is_owner_ip(ip):
@@ -783,7 +838,9 @@ def _record_anonymous_presence(request) -> None:
         return
     ua = str(request.headers.get("User-Agent", "") or "")[:500]
     visitor_key = hashlib.sha256((ip + "|" + ua).encode("utf-8", errors="ignore")).hexdigest()[:12].upper()
-    _record_presence("visitor:" + visitor_key, request)
+    presence_name = "visitor:" + visitor_key
+    device_key = _presence_cookie_key(request) or _presence_legacy_key(presence_name, ip, ua)
+    _record_presence_for_device(presence_name, request, device_key)
 
 
 async def _enrich_ip_locations(records: list[dict], max_lookups: int = 30) -> list[dict]:
@@ -832,19 +889,35 @@ async def _enrich_ip_locations(records: list[dict], max_lookups: int = 30) -> li
     async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": "MatrixGlory-AdminGeo/1.0"}) as client:
         async def lookup(ip):
             async with semaphore:
+                # Primary GeoIP provider, followed by a separate provider so a
+                # transient outage/rate limit does not make every visitor unknown.
                 try:
                     async with client.get(f"https://ipwho.is/{ip}", allow_redirects=False) as response:
                         if response.status != 200:
-                            raise RuntimeError(f"Geo lookup returned {response.status}")
+                            raise RuntimeError(f"ipwho.is returned {response.status}")
                         data = await response.json(content_type=None)
                     if not isinstance(data, dict) or not data.get("success"):
-                        raise RuntimeError("Geo lookup was unsuccessful")
+                        raise RuntimeError("ipwho.is lookup was unsuccessful")
                     country = str(data.get("country") or "Unknown")[:100]
                     region = str(data.get("region") or "")[:100]
                     city = str(data.get("city") or "")[:100]
                     parts = [part for part in (city, region, country) if part]
                     connection = data.get("connection") if isinstance(data.get("connection"), dict) else {}
-                    return ip, {"country": country, "country_code": str(data.get("country_code") or "")[:3], "region": region, "city": city, "location": ", ".join(dict.fromkeys(parts)) or country, "isp": str(connection.get("isp") or connection.get("org") or "")[:140], "latitude": data.get("latitude"), "longitude": data.get("longitude"), "source": "IP geolocation estimate"}
+                    return ip, {"country": country, "country_code": str(data.get("country_code") or "")[:3], "region": region, "city": city, "location": ", ".join(dict.fromkeys(parts)) or country, "isp": str(connection.get("isp") or connection.get("org") or "")[:140], "latitude": data.get("latitude"), "longitude": data.get("longitude"), "source": "IP geolocation estimate · ipwho.is"}
+                except Exception:
+                    pass
+                try:
+                    async with client.get(f"https://ipapi.co/{ip}/json/", allow_redirects=False) as response:
+                        if response.status != 200:
+                            raise RuntimeError(f"ipapi.co returned {response.status}")
+                        data = await response.json(content_type=None)
+                    if not isinstance(data, dict) or data.get("error"):
+                        raise RuntimeError("ipapi.co lookup was unsuccessful")
+                    country = str(data.get("country_name") or "Unknown")[:100]
+                    region = str(data.get("region") or "")[:100]
+                    city = str(data.get("city") or "")[:100]
+                    parts = [part for part in (city, region, country) if part]
+                    return ip, {"country": country, "country_code": str(data.get("country_code") or "")[:3], "region": region, "city": city, "location": ", ".join(dict.fromkeys(parts)) or country, "isp": str(data.get("org") or data.get("asn") or "")[:140], "latitude": data.get("latitude"), "longitude": data.get("longitude"), "source": "IP geolocation estimate · ipapi.co"}
                 except Exception:
                     return ip, {"country": "Lookup unavailable", "country_code": "", "region": "", "city": "", "location": "Location lookup unavailable", "isp": ""}
         results = await asyncio.gather(*(lookup(ip) for ip in to_lookup), return_exceptions=False) if to_lookup else []
@@ -859,8 +932,11 @@ async def _enrich_ip_locations(records: list[dict], max_lookups: int = 30) -> li
         if ip and _is_owner_ip(ip):
             record.pop("ip", None)
             continue
-        geo = cache.get(ip) or {"country": "Unknown", "city": "", "region": "", "location": "Location unavailable", "isp": ""}
-        record.update({"country": geo.get("country", "Unknown"), "country_code": geo.get("country_code", ""), "city": geo.get("city", ""), "region": geo.get("region", ""), "location": geo.get("location", "Location unavailable"), "isp": geo.get("isp", "")})
+        if not ip:
+            geo = {"country": "Unknown", "city": "", "region": "", "location": "No public IP recorded", "isp": ""}
+        else:
+            geo = cache.get(ip) or {"country": "Unknown", "city": "", "region": "", "location": "Location lookup pending", "isp": ""}
+        record.update({"country": geo.get("country", "Unknown"), "country_code": geo.get("country_code", ""), "city": geo.get("city", ""), "region": geo.get("region", ""), "location": geo.get("location", "Location lookup pending"), "isp": geo.get("isp", "")})
     return records
 
 
@@ -3989,6 +4065,7 @@ async def api_register(request):
         "guilds": [],
         "created": time.time(),
         "registered_ip": ip,
+        "registered_user_agent": str(request.headers.get("User-Agent", "") or "")[:500],
         "last_login": time.time(),
     }
     save_users(users)
@@ -4022,12 +4099,15 @@ async def api_login(request):
         user_rec.pop("ban", None)
     user_rec["last_login"] = time.time()
     user_rec["last_login_ip"] = ip
+    user_rec["last_login_user_agent"] = str(request.headers.get("User-Agent", "") or "")[:500]
     save_users(users)
     tok = _make_session_token()
     _sessions[tok] = {"username": u, "is_admin": False, "created": time.time()}
-    _record_presence(u, request)
     _audit_event("Customer signed in", request, actor=u, category="authentication", details={"username": u})
     response = aiohttp.web.json_response({"ok": True})
+    device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
+    _record_presence_for_device(u, request, device_key)
+    _set_presence_device_cookie(response, request, device_key)
     _set_admin_session_cookie(response, request, tok)
     return response
 
@@ -5237,7 +5317,7 @@ async def api_admin_audit_logs(request):
     where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
     query = "SELECT id,occurred_at,actor,category,action,ip,user_agent,path,method,details_json FROM audit_logs" + where_sql + " ORDER BY id DESC LIMIT ? OFFSET ?"
     count_query = "SELECT COUNT(*) FROM audit_logs" + where_sql
-    presence_query = "SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence" + (f" WHERE ip NOT IN ({owner_placeholders})" if owner_ips else "") + " ORDER BY last_seen DESC LIMIT 500"
+    presence_query = "SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence_devices" + (f" WHERE ip NOT IN ({owner_placeholders})" if owner_ips else "") + " ORDER BY last_seen DESC LIMIT 500"
     with _db_connect() as conn:
         rows = [dict(row) for row in conn.execute(query, [*args, limit, offset]).fetchall()]
         presence = [dict(row) for row in conn.execute(presence_query, owner_ips).fetchall()]
@@ -5257,9 +5337,11 @@ async def api_admin_audit_logs(request):
         if item["is_anonymous"]:
             item["username"] = "Anonymous visitor " + str(item["username"]).split(":", 1)[-1]
     await _enrich_ip_locations(rows + presence)
+    online_identities = {str(item.get("username") or "") for item in presence if item["online"]}
     return aiohttp.web.json_response({"ok": True, "logs": rows, "presence": presence, "total": total, "matched_total": matched_total,
                                       "offset": offset, "next_offset": offset + len(rows), "has_more": offset + len(rows) < matched_total,
-                                      "online_users": sum(1 for x in presence if x["online"]), "location_source": "IP geolocation estimate"},
+                                      "online_users": len(online_identities), "online_devices": sum(1 for x in presence if x["online"]),
+                                      "location_source": "IP geolocation estimate"},
                                      headers={"Cache-Control": "no-store"})
 
 
@@ -5336,7 +5418,7 @@ async def api_admin_database_status(request):
         with _db_connect() as conn:
             kv_count = conn.execute("SELECT COUNT(*) FROM kv_store").fetchone()[0]
             audit_count = conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0]
-            presence_count = conn.execute("SELECT COUNT(*) FROM user_presence").fetchone()[0]
+            presence_count = conn.execute("SELECT COUNT(DISTINCT username) FROM user_presence_devices").fetchone()[0]
             ip_ban_count = conn.execute("SELECT COUNT(*) FROM ip_bans").fetchone()[0]
             launch_count = conn.execute("SELECT COUNT(*) FROM launch_history").fetchone()[0]
             conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
@@ -5397,18 +5479,47 @@ async def api_admin_users(request):
     if not s or not s.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     now = time.time()
+    owner_ips = sorted(_owner_ip_addresses())
+    owner_placeholders = ",".join("?" for _ in owner_ips)
+    presence_sql = "SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence_devices"
+    if owner_ips:
+        presence_sql += f" WHERE ip NOT IN ({owner_placeholders})"
+    presence_sql += " ORDER BY last_seen DESC"
     with _db_connect() as conn:
-        presence_rows = {row["username"]: dict(row) for row in conn.execute("SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence").fetchall()}
+        presence_rows = [dict(row) for row in conn.execute(presence_sql, owner_ips).fetchall()]
         banned_ips = {row["ip"] for row in conn.execute("SELECT ip FROM ip_bans").fetchall()}
-    owner_ips = _owner_ip_addresses()
+    grouped_presence = {}
+    for row in presence_rows:
+        grouped_presence.setdefault(str(row.get("username") or ""), []).append(row)
     out = []
     for username, record in load_users().items():
-        presence = presence_rows.get(username, {})
-        last_seen = float(presence.get("last_seen") or 0)
-        ip = str(presence.get("ip") or record.get("last_login_ip") or record.get("registered_ip") or "")
+        devices = grouped_presence.get(username, [])
+        # Rows are sorted newest-first. Any active browser means the account is online.
+        latest = devices[0] if devices else {}
+        active = [item for item in devices if now - float(item.get("last_seen") or 0) <= 90]
+        if active:
+            latest = active[0]
+        presence_seen = float(latest.get("last_seen") or 0)
+        last_login_seen = float(record.get("last_login") or 0)
+        last_seen = max(presence_seen, last_login_seen)
+        # When the most recent account login is newer than the last heartbeat,
+        # show that login's saved network/browser metadata instead of stale data.
+        use_login_meta = bool(last_login_seen > presence_seen)
+        ip = str((record.get("last_login_ip") if use_login_meta else latest.get("ip")) or "")
+        if not ip or ip.lower() == "unknown":
+            ip = str(record.get("last_login_ip") or record.get("registered_ip") or "")
         if _is_owner_ip(ip):
             ip = ""
-        out.append({"username": username, "credits": record.get("credits", 0), "guilds": record.get("guilds", []), "created": record.get("created", 0), "is_admin": bool(record.get("is_admin")), "ban": record.get("ban") or None, "ip": ip, "ip_banned": bool(ip and ip in banned_ips), "last_seen": last_seen, "last_path": presence.get("last_path") or "", "user_agent": presence.get("user_agent") or "", "device": _browser_label(presence.get("user_agent") or ""), "online": bool(last_seen and now - last_seen <= 90), "last_login": float(record.get("last_login") or 0)})
+        ua = str((record.get("last_login_user_agent") if use_login_meta else latest.get("user_agent")) or record.get("registered_user_agent") or "")
+        out.append({
+            "username": username, "credits": record.get("credits", 0), "guilds": record.get("guilds", []),
+            "created": record.get("created", 0), "is_admin": bool(record.get("is_admin")),
+            "ban": record.get("ban") or None, "ip": ip, "ip_banned": bool(ip and ip in banned_ips),
+            "last_seen": last_seen, "last_path": latest.get("last_path") or "",
+            "user_agent": ua, "device": _browser_label(ua) if ua else ("Last login · device details unavailable" if last_seen else "Unknown device"),
+            "online": bool(active), "active_devices": len(active), "tracked_devices": len(devices),
+            "last_login": float(record.get("last_login") or 0)
+        })
     out.sort(key=lambda x: x.get("created", 0), reverse=True)
     await _enrich_ip_locations(out)
     return aiohttp.web.json_response({"ok": True, "users": out})
@@ -5828,13 +5939,33 @@ async def api_admin_site_controls(request):
 
 
 async def api_presence_heartbeat(request):
-    """Update active visitor presence without requiring a page reload."""
+    """Update a browser-specific presence row and persist its first-party device cookie."""
     session = _current_user(request)
-    if session:
-        _record_presence(str(session.get("username") or ""), request)
-        return aiohttp.web.json_response({"ok": True, "authenticated": True}, headers={"Cache-Control": "no-store"})
-    _record_anonymous_presence(request)
-    return aiohttp.web.json_response({"ok": True, "authenticated": False}, headers={"Cache-Control": "no-store"})
+    username = str(session.get("username") or "") if session and not session.get("is_admin") else ""
+    ip = _get_client_ip(request)
+    device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
+    authenticated = bool(username)
+    if not _is_owner_ip(ip):
+        ua = str(request.headers.get("User-Agent", "") or "")[:500]
+        if authenticated:
+            presence_name = username
+        elif not session:
+            # Replace the pre-cookie anonymous fingerprint row instead of
+            # leaving a duplicate stale visitor behind after the first heartbeat.
+            legacy_visitor = hashlib.sha256((ip + "|" + ua).encode("utf-8", errors="ignore")).hexdigest()[:12].upper()
+            presence_name = "visitor:" + hashlib.sha256(device_key.encode("utf-8", errors="ignore")).hexdigest()[:12].upper()
+        else:
+            presence_name = ""
+            legacy_visitor = ""
+        if presence_name:
+            _record_presence_for_device(presence_name, request, device_key)
+            if not authenticated and not session:
+                with _db_connect() as conn:
+                    conn.execute("DELETE FROM user_presence_devices WHERE username=? AND ip=? AND user_agent=? AND device_key LIKE 'legacy-%'", ("visitor:" + legacy_visitor, ip, ua))
+    response = aiohttp.web.json_response({"ok": True, "authenticated": authenticated}, headers={"Cache-Control": "no-store"})
+    if not _presence_cookie_key(request) and not _is_owner_ip(ip):
+        _set_presence_device_cookie(response, request, device_key)
+    return response
 
 
 async def api_site_status(request):
@@ -5937,6 +6068,7 @@ async def api_admin_database_reset(request):
         with _db_connect() as conn:
             conn.execute("DELETE FROM audit_logs")
             conn.execute("DELETE FROM user_presence")
+            conn.execute("DELETE FROM user_presence_devices")
             conn.execute("DELETE FROM launch_history")
             conn.execute("DELETE FROM ip_bans")
             conn.execute("DELETE FROM known_admin_clients")
