@@ -1459,13 +1459,14 @@ def _invalidate_teams_memo():
     _teams_memo_time = 0.0
 
 
-def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None) -> str:
+def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None, owner_username: Optional[str] = None) -> str:
     gid = str(group_id).strip() if group_id else _next_unique_group_id(str(clan_id))
     path = os.path.join(TEAMS_DIR, f"group_{gid}.json")
     data = {
         "clan_id": str(clan_id),
         "region": str(region).upper(),
         "group_id": gid,
+        "owner_username": str(owner_username or "").strip().lower(),
         "created_at": time.time(),
         "accounts": accounts,
     }
@@ -1498,6 +1499,85 @@ def load_all_team_files() -> list:
     _teams_memo = teams
     _teams_memo_time = now
     return [dict(t) for t in teams]
+
+
+def _team_owner_index(teams: list, users: Optional[dict] = None) -> dict:
+    """Resolve squad ownership from team metadata, launch history, then legacy user records.
+
+    Legacy guild-id-only records are assigned only when there is exactly one
+    possible customer owner; ambiguous squads remain private to admins.
+    """
+    owners = {}
+    wanted = set()
+    clan_by_group = {}
+    for team in teams or []:
+        gid = str(team.get("group_id") or team.get("clan_id") or "").strip()
+        cid = str(team.get("clan_id") or "").strip()
+        if not gid:
+            continue
+        wanted.add(gid)
+        if cid:
+            clan_by_group[gid] = cid
+        direct = str(team.get("owner_username") or team.get("owner") or "").strip().lower()
+        if direct:
+            owners[gid] = direct
+
+    missing = wanted - set(owners)
+    if missing:
+        try:
+            with _db_connect() as conn:
+                rows = conn.execute("SELECT username,record_json FROM launch_history ORDER BY launch_at DESC, updated_at DESC").fetchall()
+            for row in rows:
+                try:
+                    record = json.loads(row["record_json"] or "{}")
+                except Exception:
+                    continue
+                gid = str(record.get("group_id") or "").strip()
+                owner = str(row["username"] or record.get("username") or "").strip().lower()
+                if gid in missing and owner:
+                    owners[gid] = owner
+                    missing.discard(gid)
+                if not missing:
+                    break
+        except Exception:
+            pass
+
+    if missing:
+        users = users if isinstance(users, dict) else load_users()
+        unique_matches = {gid: set() for gid in missing}
+        legacy_clan_matches = {}
+        for username, user_record in (users or {}).items():
+            if not isinstance(user_record, dict):
+                continue
+            for launch in user_record.get("guilds", []) or []:
+                if not isinstance(launch, dict):
+                    continue
+                launch_gid = str(launch.get("group_id") or "").strip()
+                if launch_gid in unique_matches:
+                    unique_matches[launch_gid].add(str(username).strip().lower())
+                else:
+                    launch_cid = str(launch.get("clan_id") or launch.get("guild_id") or "").strip()
+                    if launch_cid:
+                        legacy_clan_matches.setdefault(launch_cid, set()).add(str(username).strip().lower())
+        for gid, matches in unique_matches.items():
+            if len(matches) == 1:
+                owners[gid] = next(iter(matches))
+        for gid in missing - set(owners):
+            cid = clan_by_group.get(gid, "")
+            matches = legacy_clan_matches.get(cid, set()) if cid else set()
+            if len(matches) == 1:
+                owners[gid] = next(iter(matches))
+    return owners
+
+
+def _teams_visible_to_session(teams: list, session: Optional[dict], users: Optional[dict] = None) -> list:
+    """Return only squads owned by the active customer; admins keep full visibility."""
+    if not session or session.get("is_admin"):
+        return list(teams or [])
+    owner_index = _team_owner_index(teams, users=users)
+    username = str(session.get("username") or "").strip().lower()
+    return [t for t in (teams or [])
+            if owner_index.get(str(t.get("group_id") or t.get("clan_id") or "").strip()) == username]
 
 
 # ==================== TOKEN CACHE & DEVICES (LEVEL-UP-OUT) ====================
@@ -3128,6 +3208,8 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         "total": count,
         "region": region,
         "clan_id": str(clan_id),
+        "owner_username": str(owner_username or "").strip().lower(),
+        "launch_id": str(launch_id or ""),
         "started_at": time.time(),
         "stage_text": f"Connecting to {region} guest service...",
     }
@@ -3195,7 +3277,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             }
             for a in accounts
         ]
-        gid = save_team_file(clan_id, region, team_accounts)
+        gid = save_team_file(clan_id, region, team_accounts, owner_username=owner_username)
         _update_launch_history(
             owner_username, launch_id, "completed",
             group_id=str(gid), account_count=len(accounts),
@@ -3364,9 +3446,7 @@ async def api_ping(request):
 def _resolve_weekly_baseline(ch: dict, cur_t: int, cur_w: int) -> int:
     """Resolve the initial weekly glory baseline for Started Glory / Was display."""
     if ch.get("weekly_baseline_locked"):
-        init_w = int(ch.get("initial_weekly_glory") or 0)
-        if init_w > 0:
-            return init_w
+        return max(0, int(ch.get("initial_weekly_glory") or 0))
 
     init_w = ch.get("initial_weekly_glory")
     if init_w is not None and int(init_w or 0) > 0:
@@ -3392,7 +3472,24 @@ def _resolve_weekly_baseline(ch: dict, cur_t: int, cur_w: int) -> int:
 
 
 async def api_stats(request):
-    accs = list(bot_state.accounts.values())
+    session = _current_user(request)
+    all_teams_raw = load_all_team_files()
+    teams_raw = _teams_visible_to_session(all_teams_raw, session) if session and not session.get("is_admin") else all_teams_raw
+    all_accs = list(bot_state.accounts.values())
+    if session and not session.get("is_admin"):
+        owned_group_ids = {str(t.get("group_id") or t.get("clan_id") or "") for t in teams_raw}
+        owned_account_ids = {
+            str(value) for t in teams_raw for account in (t.get("accounts") or [])
+            for value in (account.get("uid"), account.get("account_id")) if value not in (None, "", 0, "0")
+        }
+        accs = [a for a in all_accs if
+                str(a.get("group_id") or "") in owned_group_ids
+                or str(a.get("uid") or "") in owned_account_ids
+                or str(a.get("auth_uid") or "") in owned_account_ids]
+        logs = []
+    else:
+        accs = all_accs
+        logs = bot_state.logs[-150:]
     online = sum(
         1 for a in accs
         if not a.get("is_paused")
@@ -3402,7 +3499,6 @@ async def api_stats(request):
     uptime = max(1, int(time.time() - bot_state.start_time))
     uptime_h = max(0.016, uptime / 3600.0)
     clan_hist = _load_clan_history()
-    teams_raw = load_all_team_files()
     clan_summaries = {}
     for cid in {str(t.get("clan_id") or "") for t in teams_raw if t.get("clan_id")}:
         ch = clan_hist.get(cid, {})
@@ -3438,7 +3534,7 @@ async def api_stats(request):
             latest["weekly_baseline_locked"] = locked_w
             latest["total_gained"] = max(0, cur_t - init_t) if init_t > 0 else 0
             latest["weekly_gained"] = max(0, cur_w - init_w) if (locked_w or init_w > 0 or (init_t > 0 and cur_t >= init_t)) else 0
-            latest["history"] = ch.get("history", [])[-40:]
+            latest["history"] = ch.get("history", [])[-2200:]
             latest["sync_ok"] = bool(latest.get("sync_ok", ch.get("last_sync_ok", False)))
             latest["updated_at"] = int(latest.get("updated_at") or ch.get("last_sync_at") or 0)
         clan_summaries[cid] = latest
@@ -3466,13 +3562,13 @@ async def api_stats(request):
 
     data = {
         "accounts": enriched_accs,
-        "logs": bot_state.logs[-150:],
+        "logs": logs,
         "total_accounts": len(enriched_accs),
         "total_online": online,
-        "total_matches": bot_state.total_matches,
-        "total_matches_started": bot_state.matches_started,
+        "total_matches": bot_state.total_matches if not (session and not session.get("is_admin")) else sum(int(a.get("matches_played", a.get("matches", 0)) or 0) for a in accs),
+        "total_matches_started": bot_state.matches_started if not (session and not session.get("is_admin")) else sum(int(a.get("matches_started", 0) or 0) for a in accs),
         "total_active_matches": active_matches,
-        "total_gained_exp": bot_state.total_exp_gained,
+        "total_gained_exp": bot_state.total_exp_gained if not (session and not session.get("is_admin")) else sum(int(a.get("gained_exp", 0) or 0) for a in accs),
         "total_glory": real_weekly_glory if real_weekly_glory > 0 else real_bots_glory,
         "total_guild_glory": real_total_guild_glory,
         "real_weekly_glory": real_weekly_glory,
@@ -3480,12 +3576,12 @@ async def api_stats(request):
         "real_bots_glory": real_bots_glory,
         "glory_updated_at": max((int(c.get("updated_at", 0) or 0) for c in clan_summaries.values()), default=0),
         "uptime": uptime,
-        "exp_per_hour": int(bot_state.total_exp_gained / uptime_h),
-        "matches_per_hour": int(bot_state.matches_started / uptime_h),
+        "exp_per_hour": int((bot_state.total_exp_gained if not (session and not session.get("is_admin")) else sum(int(a.get("gained_exp", 0) or 0) for a in accs)) / uptime_h),
+        "matches_per_hour": int((bot_state.matches_started if not (session and not session.get("is_admin")) else sum(int(a.get("matches_played", a.get("matches", 0)) or 0) for a in accs)) / uptime_h),
         "creating": bot_state.creating,
-        "create_meta": bot_state.create_meta,
-        "create_progress": bot_state.create_progress[-30:],
-        "team_size": sum(len(ts["peers"]) for ts in _team_states.values()),
+        "create_meta": bot_state.create_meta if (not session or session.get("is_admin") or str(bot_state.create_meta.get("owner_username") or "") == str(session.get("username") or "")) else {"active": False, "stage_text": "Idle"},
+        "create_progress": bot_state.create_progress[-30:] if (not session or session.get("is_admin") or str(bot_state.create_meta.get("owner_username") or "") == str(session.get("username") or "")) else [],
+        "team_size": sum(len(ts["peers"]) for gid, ts in _team_states.items() if not (session and not session.get("is_admin")) or str(gid) in {str(t.get("group_id") or "") for t in teams_raw}),
         "max_concurrent_matches": br_engine.MAX_CONCURRENT_MATCHES,
         "clans": clan_summaries,
     }
@@ -3498,22 +3594,53 @@ async def api_stats(request):
 
 
 async def api_state(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    teams = _teams_visible_to_session(load_all_team_files(), session)
+    if session.get("is_admin"):
+        accounts = list(bot_state.accounts.values())
+        team_groups = list(_team_states.keys())
+        meta = bot_state.create_meta
+        progress = bot_state.create_progress[-40:]
+        creating = bot_state.creating
+    else:
+        allowed_groups = {str(t.get("group_id") or t.get("clan_id") or "") for t in teams}
+        allowed_ids = {str(v) for t in teams for a in (t.get("accounts") or [])
+                       for v in (a.get("uid"), a.get("account_id")) if v not in (None, "", 0, "0")}
+        accounts = [a for a in bot_state.accounts.values() if
+                    str(a.get("group_id") or "") in allowed_groups
+                    or str(a.get("uid") or "") in allowed_ids
+                    or str(a.get("auth_uid") or "") in allowed_ids]
+        team_groups = [gid for gid in _team_states.keys() if str(gid) in allowed_groups]
+        owns_active_launch = str(bot_state.create_meta.get("owner_username") or "").strip().lower() == str(session.get("username") or "").strip().lower()
+        meta = bot_state.create_meta if owns_active_launch else {"active": False, "stage_text": "Idle"}
+        progress = bot_state.create_progress[-40:] if owns_active_launch else []
+        creating = bool(bot_state.creating and owns_active_launch)
     data = {
-        "creating": bot_state.creating,
-        "create_meta": bot_state.create_meta,
-        "create_progress": bot_state.create_progress[-40:],
-        "accounts": list(bot_state.accounts.values()),
-        "team_groups": list(_team_states.keys()),
+        "ok": True,
+        "creating": creating,
+        "create_meta": meta,
+        "create_progress": progress,
+        "accounts": accounts,
+        "team_groups": team_groups,
     }
-    return aiohttp.web.json_response(data)
+    return aiohttp.web.json_response(data, headers={"Cache-Control": "no-store, max-age=0"})
 
 
 async def api_progress(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    owner = str(bot_state.create_meta.get("owner_username") or "").strip().lower()
+    if not session.get("is_admin") and owner != str(session.get("username") or "").strip().lower():
+        return aiohttp.web.json_response({"ok": True, "creating": False, "create_meta": {"active": False, "stage_text": "Idle"}, "create_progress": []}, headers={"Cache-Control": "no-store"})
     return aiohttp.web.json_response({
+        "ok": True,
         "creating": bot_state.creating,
         "create_meta": bot_state.create_meta,
         "create_progress": bot_state.create_progress[-50:],
-    })
+    }, headers={"Cache-Control": "no-store"})
 
 
 async def api_logs_clear(request):
@@ -4513,11 +4640,13 @@ async def api_start_guild(request):
 
 
 async def api_teams(request):
+    session = _current_user(request)
     teams = load_all_team_files()
+    if session and not session.get("is_admin"):
+        teams = _teams_visible_to_session(teams, session)
     hist = _load_clan_history()
     now = time.time()
-    first_sync_clans = set()
-    stale_clans = set()
+    refresh_clans = set()
     for t in teams:
         cid = str(t.get("clan_id") or "")
         reg = str(t.get("region") or "BD").upper()
@@ -4525,25 +4654,22 @@ async def api_teams(request):
             continue
         cached_c = _clan_info_cache.get(cid)
         ch_rec_pre = hist.get(cid, {})
-        if not cached_c or not ch_rec_pre.get("last_sync_ok"):
-            first_sync_clans.add((cid, reg))
-        elif (now - cached_c.get("ts", 0)) >= _CLAN_CACHE_TTL:
-            stale_clans.add((cid, reg))
+        if not cached_c or not ch_rec_pre.get("last_sync_ok") or (now - float(cached_c.get("ts") or 0)) >= _CLAN_CACHE_TTL:
+            refresh_clans.add((cid, reg))
 
-    if first_sync_clans:
+    if refresh_clans:
+        refresh_tasks = [asyncio.create_task(_refresh_clan_if_stale(c, r)) for c, r in refresh_clans]
         try:
-            await asyncio.wait_for(
-                asyncio.gather(*(fetch_clan_info_live(c, region=r) for c, r in first_sync_clans), return_exceptions=True),
-                timeout=5.0,
-            )
-            hist = _load_clan_history()
-            now = time.time()
+            await asyncio.wait(refresh_tasks, timeout=4.0)
         except Exception:
             pass
+        hist = _load_clan_history()
+        now = time.time()
 
     enriched = []
     for t in teams:
         t_copy = dict(t)
+        t_copy.pop("owner_username", None)
         cid = str(t.get("clan_id") or "")
         reg = str(t.get("region") or "BD").upper()
         cached_c = _clan_info_cache.get(cid)
@@ -4634,7 +4760,7 @@ async def api_teams(request):
             "weekly_baseline_locked": locked_w,
             "total_gained": max(0, cur_t - init_t) if init_t > 0 else 0,
             "weekly_gained": max(0, cur_w - init_w) if (locked_w or init_w > 0 or (init_t > 0 and cur_t >= init_t)) else 0,
-            "history": ch_rec.get("history", [])[-40:],
+            "history": ch_rec.get("history", [])[-2200:],
             "sync_ok": bool(c_data.get("sync_ok", ch_rec.get("last_sync_ok", False))),
             "updated_at": int(c_data.get("updated_at") or ch_rec.get("last_sync_at") or 0),
         }
@@ -4661,11 +4787,6 @@ async def api_teams(request):
         t_copy["uptime_seconds"] = max(1, int(now - max(float(t.get("created_at") or bot_state.start_time), bot_state.start_time)))
         enriched.append(t_copy)
 
-    for cid, reg in stale_clans:
-        try:
-            asyncio.create_task(fetch_clan_info_live(cid, region=reg))
-        except Exception:
-            pass
     return aiohttp.web.json_response(
         {"ok": True, "teams": enriched, "max_concurrent_matches": br_engine.MAX_CONCURRENT_MATCHES},
         headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache", "Expires": "0"},
@@ -4673,12 +4794,18 @@ async def api_teams(request):
 
 
 async def api_team_delete(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
     body = await request.json()
     group_id = str(body.get("group_id") or "").strip()
     clan_id = str(body.get("clan_id") or "").strip()
     if not group_id and not clan_id:
         return aiohttp.web.json_response({"ok": False, "error": "group_id or clan_id required"})
     paths = []
+    visible_group_ids = None
+    if not session.get("is_admin"):
+        visible_group_ids = {str(t.get("group_id") or t.get("clan_id") or "") for t in _teams_visible_to_session(load_all_team_files(), session)}
     if os.path.exists(TEAMS_DIR):
         for fname in os.listdir(TEAMS_DIR):
             if fname.startswith("group_") and fname.endswith(".json"):
@@ -4688,6 +4815,8 @@ async def api_team_delete(request):
                         d = json.load(f)
                     tgid = str(d.get("group_id") or d.get("clan_id") or "")
                     tcid = str(d.get("clan_id") or "")
+                    if visible_group_ids is not None and tgid not in visible_group_ids:
+                        continue
                     if group_id:
                         if tgid == group_id or fname == f"group_{group_id}.json":
                             paths.append(fp)
@@ -4767,6 +4896,9 @@ def _restart_team_accounts(t: dict) -> int:
 
 
 async def api_team_action(request):
+    session = _current_user(request)
+    if not session:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
     try:
         body = await request.json()
         group_id = str(body.get("group_id") or "").strip()
@@ -4775,7 +4907,8 @@ async def api_team_action(request):
         if action not in ("pause", "resume", "toggle_pause", "restart"):
             return aiohttp.web.json_response({"ok": False, "error": "Invalid action"})
         target_teams = []
-        for t in load_all_team_files():
+        source_teams = _teams_visible_to_session(load_all_team_files(), session)
+        for t in source_teams:
             tgid = str(t.get("group_id") or t.get("clan_id") or "")
             tcid = str(t.get("clan_id") or "")
             if group_id and tgid == group_id:
@@ -4841,7 +4974,9 @@ async def api_squad_info(request):
         return aiohttp.web.json_response({"ok": False, "error": "clan_id or group_id is required"})
     bots = []
     token_cache = _load_token_cache()
-    for t in load_all_team_files():
+    visible_teams = _teams_visible_to_session(load_all_team_files(), s)
+    matching_teams = []
+    for t in visible_teams:
         tgid = str(t.get("group_id") or t.get("clan_id") or "")
         tcid = str(t.get("clan_id") or "")
         if group_id:
@@ -4849,6 +4984,10 @@ async def api_squad_info(request):
                 continue
         elif clan_id and tcid != clan_id:
             continue
+        matching_teams.append(t)
+    if not matching_teams:
+        return aiohttp.web.json_response({"ok": False, "error": "Squad not found in your account"}, status=404)
+    for t in matching_teams:
         for a in t.get("accounts", []):
             auth_uid = str(a.get("uid", "")).strip()
             account_id = str(a.get("account_id", "")).strip()
@@ -4870,16 +5009,76 @@ async def api_squad_info(request):
 async def api_history(request):
     s = _current_user(request)
     if not s:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+    username = str(s.get("username") or "").strip().lower()
     users = load_users()
-    u = users.get(s["username"], {})
-    guilds = list(u.get("guilds", []))
-    guilds.sort(key=lambda g: g.get("at", 0), reverse=True)
-    all_teams = load_all_team_files()
-    for g in guilds:
-        gid = str(g.get("clan_id") or g.get("guild_id", ""))
-        g["current_bots"] = sum(len(t["accounts"]) for t in all_teams if str(t["clan_id"]) == gid)
-    return aiohttp.web.json_response({"ok": True, "history": guilds})
+    u = users.get(username, {})
+    launches = list(u.get("guilds", []) or [])
+    by_id = {}
+    for index, item in enumerate(launches):
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("launch_id") or f"legacy:{index}:{item.get('at', 0)}:{item.get('guild_id', item.get('clan_id', ''))}")
+        by_id[key] = dict(item)
+    try:
+        with _db_connect() as conn:
+            rows = conn.execute("SELECT record_json FROM launch_history WHERE username=? ORDER BY launch_at DESC, updated_at DESC", (username,)).fetchall()
+        for row in rows:
+            try:
+                record = json.loads(row["record_json"] or "{}")
+            except Exception:
+                continue
+            if not isinstance(record, dict):
+                continue
+            launch_id = str(record.get("launch_id") or "")
+            if launch_id:
+                merged = dict(by_id.get(launch_id, {}))
+                merged.update(record)
+                by_id[launch_id] = merged
+    except Exception:
+        pass
+
+    owned_teams = _teams_visible_to_session(load_all_team_files(), s, users=users)
+    teams_by_group = {str(t.get("group_id") or t.get("clan_id") or ""): t for t in owned_teams}
+    history = list(by_id.values())
+    history.sort(key=lambda item: float(item.get("at") or 0), reverse=True)
+    safe_history = []
+    now = time.time()
+    for item in history:
+        record = dict(item)
+        gid = str(record.get("group_id") or "").strip()
+        team = teams_by_group.get(gid) if gid else None
+        if team is None:
+            legacy_cid = str(record.get("clan_id") or record.get("guild_id") or "").strip()
+            legacy_matches = [t for t in owned_teams if str(t.get("clan_id") or "") == legacy_cid] if legacy_cid else []
+            if len(legacy_matches) == 1:
+                team = legacy_matches[0]
+                gid = str(team.get("group_id") or team.get("clan_id") or "")
+        account_rows = (team or {}).get("accounts", []) or []
+        account_ids = record.get("account_ids") or [str(a.get("account_id") or a.get("uid") or "") for a in account_rows if isinstance(a, dict)]
+        account_ids = [str(x) for x in account_ids if x not in (None, "", 0, "0")]
+        start_at = float(record.get("at") or record.get("started_at") or 0)
+        finish_at = float(record.get("finished_at") or 0)
+        status = str(record.get("status") or "started").lower()
+        elapsed_end = finish_at if finish_at > 0 else (now if status not in ("completed", "failed", "cancelled") else start_at)
+        duration = max(0, int(elapsed_end - start_at)) if start_at > 0 else 0
+        record.update({
+            "group_id": gid,
+            "account_ids": account_ids,
+            "account_count": int(record.get("account_count") or len(account_ids) or record.get("count") or 0),
+            "current_bots": len(account_rows),
+            "duration_seconds": duration,
+            "status": status,
+            "finished_at": finish_at or None,
+        })
+        # Network/device metadata is deliberately not returned to the customer UI.
+        record.pop("source_ip", None)
+        record.pop("user_agent", None)
+        record.pop("owner_username", None)
+        for secret_key in ("password", "passwords", "token", "tokens", "jwt_token", "access_token"):
+            record.pop(secret_key, None)
+        safe_history.append(record)
+    return aiohttp.web.json_response({"ok": True, "history": safe_history}, headers={"Cache-Control": "no-store, max-age=0"})
 
 
 async def api_notices(request):
@@ -4890,9 +5089,10 @@ async def api_notices(request):
 
 
 _clan_info_cache: Dict[str, dict] = {}
-_CLAN_CACHE_TTL = 8.0
+_CLAN_CACHE_TTL = 5.0
 _clan_match_refresh_ts: Dict[str, float] = {}
 _CLAN_MATCH_REFRESH_COOLDOWN = 12.0
+_clan_refresh_locks: Dict[str, asyncio.Lock] = {}
 _clan_history_memo: Optional[dict] = None
 _clan_history_memo_time: float = 0.0
 _CLAN_HISTORY_MEMO_TTL = 5.0
@@ -5054,6 +5254,17 @@ def _extract_guild_main_info(raw_bytes: bytes, cid: str, default_region: str) ->
     return None
 
 
+async def _refresh_clan_if_stale(clan_id: str, region: str = "BD") -> dict:
+    """Refresh one clan once across concurrent dashboard requests."""
+    cid = str(clan_id or "").strip()
+    lock = _clan_refresh_locks.setdefault(cid, asyncio.Lock())
+    async with lock:
+        cached = _clan_info_cache.get(cid)
+        if cached and (time.time() - float(cached.get("ts") or 0)) < _CLAN_CACHE_TTL:
+            return cached.get("data") or {}
+        return await fetch_clan_info_live(cid, region=region, force=True)
+
+
 async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = False) -> dict:
     cid = str(clan_id or "").strip()
     if not cid or not cid.isdigit():
@@ -5144,17 +5355,20 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
     cur_t = int(info_res.get("total_glory", 0) or 0)
     cur_w = int(info_res.get("weekly_glory", 0) or 0)
 
+    weekly_reset = False
     if sync_ok and (cur_t > 0 or cur_w > 0):
         if (not ch.get("initial_total_glory")) and cur_t > 0:
             ch["initial_total_glory"] = cur_t
-        prev_init_w = int(ch.get("initial_weekly_glory") or 0)
+        previous_points = list(ch.get("history") or [])
+        previous_weekly = int(previous_points[-1].get("weekly_glory") or 0) if previous_points else 0
         if not ch.get("weekly_baseline_locked"):
             resolved_w = _resolve_weekly_baseline(ch, cur_t, cur_w)
             ch["initial_weekly_glory"] = resolved_w
             ch["weekly_baseline_locked"] = True
-        elif cur_w > 0 and prev_init_w > 0 and cur_w < prev_init_w:
-            # Weekly glory rolled over (new week reset)
+        elif previous_weekly > 0 and cur_w < previous_weekly:
+            # Weekly counter reset: start a fresh chart baseline for the new week.
             ch["initial_weekly_glory"] = cur_w
+            weekly_reset = True
 
     init_t = int(ch.get("initial_total_glory") or 0)
     init_w = _resolve_weekly_baseline(ch, cur_t, cur_w)
@@ -5163,12 +5377,27 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
     weekly_gained = max(0, cur_w - init_w) if (locked_w or init_w > 0 or (init_t > 0 and cur_t >= init_t)) else 0
 
     pts = list(ch.get("history") or [])
+    if weekly_reset:
+        pts = [{
+            "t": int(now), "time": datetime.now().strftime("%H:%M"),
+            "total_glory": cur_t, "weekly_glory": cur_w,
+            "weekly_gained": 0, "total_gained": total_gained,
+        }]
+    elif not pts and locked_w:
+        # The initial value is a real baseline from the first successful sync,
+        # not a synthetic midpoint inserted by the browser.
+        baseline_time = int(float(ch.get("started_at") or now))
+        pts.append({
+            "t": baseline_time, "time": datetime.fromtimestamp(baseline_time).strftime("%H:%M"),
+            "total_glory": init_t, "weekly_glory": init_w,
+            "weekly_gained": 0, "total_gained": 0,
+        })
     last_pt = pts[-1] if pts else None
     should_append = (sync_ok or cur_t > 0 or cur_w > 0) and (
         last_pt is None
-        or (now - float(last_pt.get("t", 0))) >= 45
-        or last_pt.get("weekly_glory") != cur_w
-        or last_pt.get("total_glory") != cur_t
+        or (now - float(last_pt.get("t", 0))) >= 300
+        or int(last_pt.get("weekly_glory", -1) or 0) != cur_w
+        or int(last_pt.get("total_glory", -1) or 0) != cur_t
     )
     if should_append:
         pts.append({
@@ -5179,8 +5408,8 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
             "weekly_gained": weekly_gained,
             "total_gained": total_gained,
         })
-        if len(pts) > 40:
-            pts = pts[-40:]
+    week_cutoff = now - (7 * 24 * 60 * 60)
+    pts = [p for p in pts if float(p.get("t") or 0) >= week_cutoff][-2200:]
     ch["history"] = pts
     prev_li = ch.get("last_info") or {}
     if sync_ok or not prev_li or (cur_t > 0 or cur_w > 0):
@@ -5202,13 +5431,13 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
         "weekly_baseline_locked": locked_w,
         "total_gained": total_gained,
         "weekly_gained": weekly_gained,
-        "history": pts,
+        "history": pts[-2200:],
         "member_glory": ch.get("member_glory", {}),
         "sync_ok": bool(sync_ok or ch.get("last_sync_ok", False)),
         "updated_at": int(ch.get("last_sync_at") or 0),
     }
     _clan_info_cache[cid] = {
-        "ts": now if sync_ok else (now - _CLAN_CACHE_TTL + 2.0),
+        "ts": now,
         "data": out,
     }
     return out
@@ -5231,6 +5460,10 @@ async def api_clan_reset_baseline(request):
     region = str(body.get("region") or "BD").strip() or "BD"
     if not cid or not cid.isdigit():
         return aiohttp.web.json_response({"ok": False, "error": "Invalid clan_id"})
+    if not s.get("is_admin"):
+        visible_clans = {str(t.get("clan_id") or "") for t in _teams_visible_to_session(load_all_team_files(), s)}
+        if cid not in visible_clans:
+            return aiohttp.web.json_response({"ok": False, "error": "This guild is not part of your account"}, status=403)
     live = await fetch_clan_info_live(cid, region=region, force=True)
     hist = _load_clan_history()
     ch = hist.get(cid, {})
