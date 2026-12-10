@@ -195,26 +195,53 @@ def _clean_repo_path(value: str) -> str:
     return "/".join(parts)
 
 
-def _clean_upload_path(value: str) -> str:
-    value = str(value or "").replace("\\", "/").strip()
-    if not value or value.startswith("/") or "\x00" in value:
+def upload_exclusion_reason(value: str) -> str | None:
+    """Return why a selected path must be skipped, while rejecting unsafe paths."""
+    raw = str(value or "").replace("\\", "/").strip()
+    if not raw or raw.startswith("/") or "\x00" in raw:
         raise IntegrationError("An uploaded file has an invalid path.")
-    parts = value.split("/")
+    parts = raw.split("/")
     if len(parts) > 16 or any(part in ("", ".", "..") for part in parts):
         raise IntegrationError("An uploaded file path contains an invalid folder segment.")
-    blocked_dirs = {".git", ".venv", "venv", "__pycache__", "node_modules", "data", "backups", ".idea", ".vscode"}
-    if any(part.lower() in blocked_dirs for part in parts):
-        raise IntegrationError("Runtime, dependency and secret-storage folders cannot be uploaded from this panel.")
-    filename = parts[-1].lower()
-    blocked_names = {".env", ".env.local", ".env.production", "admin_security.json", "admin_login_guard.json", "vapid_private.pem", "vapid_private_env.pem"}
-    if filename in blocked_names or filename.endswith((".sqlite", ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".pem", ".key", ".p12", ".pfx")):
-        raise IntegrationError("A private credential, key or runtime database file was blocked from upload.")
-    if filename.startswith(".env.") or filename.endswith(".secret"):
-        raise IntegrationError("A secret/configuration file was blocked from upload.")
     for part in parts:
-        if len(part) > 160 or not re.fullmatch(r"[A-Za-z0-9._@ +()\-\[\]]+", part):
+        # Permit normal Unicode and punctuation in real project filenames, but reject
+        # control characters and Windows-reserved path characters.
+        if len(part) > 160 or any(ord(char) < 32 or ord(char) == 127 or char in '<>:\"|?*' for char in part):
             raise IntegrationError("An uploaded path contains unsupported characters.")
-    return "/".join(parts)
+
+    blocked_dirs = {
+        ".git", ".venv", "venv", "env", "__pycache__", "node_modules", "bower_components",
+        "vendor", "site-packages", "runtime", "data", "backups", ".idea", ".vscode",
+        ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", ".next", ".nuxt",
+        "coverage", "secret", "secrets", ".secrets", "secret-storage", "credential-store",
+        "credentials", ".ssh", "logs", "tmp", "temp", "cache", ".cache", "sessions",
+    }
+    if any(part.lower() in blocked_dirs for part in parts):
+        return "Runtime, dependency and secret-storage folders are automatically excluded from this upload."
+
+    filename = parts[-1].lower()
+    blocked_names = {
+        ".env", ".env.local", ".env.production", "admin_security.json", "admin_login_guard.json",
+        "vapid_private.pem", "vapid_private_env.pem", "service_account.json", "service-account.json",
+        "credentials.json", "secrets.json", "id_rsa", "id_ed25519", ".npmrc", ".pypirc", ".netrc",
+        ".ds_store", "thumbs.db", "desktop.ini",
+    }
+    if filename in blocked_names or filename.endswith((
+        ".sqlite", ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".pem", ".key", ".p12", ".pfx",
+        ".secret", ".secrets",
+    )):
+        return "A private credential, key, secret or runtime database file is automatically excluded."
+    if filename.startswith(".env."):
+        return "Environment secret files are automatically excluded."
+    return None
+
+
+def _clean_upload_path(value: str) -> str:
+    raw = str(value or "").replace("\\", "/").strip()
+    reason = upload_exclusion_reason(raw)
+    if reason:
+        raise IntegrationError(reason)
+    return raw
 
 
 async def github_upload(files: list[tuple[str, bytes]], target_path: str, message: str = "Update website from Matrix Glory Admin") -> dict:
@@ -225,9 +252,15 @@ async def github_upload(files: list[tuple[str, bytes]], target_path: str, messag
         raise IntegrationError(f"Select between 1 and {MAX_UPLOAD_FILES} files.")
     base_path = _clean_repo_path(target_path)
     clean_files: list[tuple[str, bytes]] = []
+    skipped_paths: list[str] = []
     seen: set[str] = set()
     total = 0
     for raw_path, content in files:
+        reason = upload_exclusion_reason(raw_path)
+        if reason:
+            if len(skipped_paths) < 200:
+                skipped_paths.append(str(raw_path)[:300])
+            continue
         rel = _clean_upload_path(raw_path)
         repo_path = "/".join(x for x in (base_path, rel) if x)
         if repo_path in seen:
@@ -240,6 +273,8 @@ async def github_upload(files: list[tuple[str, bytes]], target_path: str, messag
         if total > MAX_UPLOAD_TOTAL_BYTES:
             raise IntegrationError(f"Upload exceeds the {MAX_UPLOAD_TOTAL_BYTES // (1024 * 1024)} MB total limit.")
         clean_files.append((repo_path, blob))
+    if not clean_files:
+        raise IntegrationError("No eligible files remain. Runtime, dependency, secret and database files are excluded.")
     msg = re.sub(r"[\r\n\x00-\x1f]+", " ", str(message or "").strip())[:120]
     if not msg:
         msg = "Update website from Matrix Glory Admin"
@@ -270,7 +305,7 @@ async def github_upload(files: list[tuple[str, bytes]], target_path: str, messag
             raise IntegrationError("GitHub did not return a new commit.")
         # No force push: if somebody updated the branch concurrently, the update is rejected safely.
         await _github_request(client, "PATCH", f"{GITHUB_API}/repos/{quote(cfg['owner'])}/{quote(cfg['repo'])}/git/refs/heads/{quote(cfg['branch'], safe='/')}", cfg["token"], json={"sha": commit_sha, "force": False})
-    return {"ok": True, "commit_sha": commit_sha, "short_sha": commit_sha[:12], "parent_sha": parent_sha, "branch": cfg["branch"], "owner": cfg["owner"], "repo": cfg["repo"], "files": len(clean_files), "paths": [x[0] for x in clean_files], "html_url": f"https://github.com/{cfg['owner']}/{cfg['repo']}/commit/{commit_sha}"}
+    return {"ok": True, "commit_sha": commit_sha, "short_sha": commit_sha[:12], "parent_sha": parent_sha, "branch": cfg["branch"], "owner": cfg["owner"], "repo": cfg["repo"], "files": len(clean_files), "paths": [x[0] for x in clean_files], "skipped_count": len(skipped_paths), "skipped_paths": skipped_paths, "html_url": f"https://github.com/{cfg['owner']}/{cfg['repo']}/commit/{commit_sha}"}
 
 
 

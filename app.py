@@ -6371,21 +6371,32 @@ async def api_admin_payment_action(request):
         payment["status"] = "approved"
         payment["approved_at"] = time.time()
         payment["note"] = f"Payment verified. {amount} credits added to your balance."
-        notification_title = "Payment Verified"
-        notification_message = f"Your payment was verified successfully. {amount} credits have been added to your account."
+        notification_title = "Payment APPROVED"
+        notification_message = f"Your payment was approved. {amount} credits have been added to your balance. Payment ID: {payment_id}."
     elif action == "reject":
         payment["status"] = "rejected"
         payment["rejected_at"] = time.time()
         payment["note"] = "Payment was rejected by admin. No credits were added. Contact support if you need help."
-        notification_title = "Payment Not Approved"
-        notification_message = "Your payment could not be verified. No credits were added. Please contact support if you believe this is a mistake."
+        notification_title = "Payment REJECTED"
+        notification_message = f"Your payment was rejected. No credits were added. Payment ID: {payment_id}. Contact support if you believe this is a mistake."
     else:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid payment action"}, status=400)
     payment["processed_by"] = s.get("username", "admin")
     save_payments(payments)
+    # Save the in-app Inbox item first so the customer receives the status update
+    # even when Web Push is unavailable, denied, or a device endpoint has expired.
     nid = _create_user_notification(username, notification_title, notification_message, "/dashboard")
-    user_push = await _send_push_to_account(username, notification_title, notification_message, "/dashboard", nid)
-    return aiohttp.web.json_response({"ok": True, "payment": payment, "user_notification": {"id": nid, **user_push}})
+    try:
+        user_push = await _send_push_to_account(username, notification_title, notification_message, "/dashboard", nid)
+    except Exception as exc:
+        print(f"[Payments] Web Push delivery failed for {payment_id}: {exc}")
+        user_push = {"devices": 0, "sent": 0, "failed": 0, "error": "Push delivery unavailable; Inbox notification was saved."}
+    return aiohttp.web.json_response({
+        "ok": True,
+        "payment": payment,
+        "user_notification": {"id": nid, **user_push},
+        "notification_saved": True,
+    })
 
 async def api_admin_tickets(request):
     s = _current_user(request)
@@ -7154,6 +7165,8 @@ async def api_admin_github_upload(request):
         message = "Update website from Matrix Glory Admin"
         files = []
         total = 0
+        skipped_paths = []
+        client_skipped_count = 0
         while True:
             part = await reader.next()
             if part is None:
@@ -7162,18 +7175,33 @@ async def api_admin_github_upload(request):
                 target_path = (await part.text())[:400]
             elif part.name == "commit_message":
                 message = (await part.text())[:160]
+            elif part.name == "client_skipped_count":
+                try:
+                    client_skipped_count = max(0, min(200, int((await part.text()).strip() or "0")))
+                except ValueError:
+                    client_skipped_count = 0
             elif part.name in ("files", "folder_files") and part.filename:
                 filename = str(part.filename).replace("\\", "/")[:700]
+                exclusion = deployment_integrations.upload_exclusion_reason(filename)
+                if exclusion:
+                    if len(skipped_paths) < 200:
+                        skipped_paths.append(filename[:300])
+                    await part.release()
+                    continue
                 content = await part.read(decode=False)
                 total += len(content)
                 if len(files) >= deployment_integrations.MAX_UPLOAD_FILES:
-                    raise deployment_integrations.IntegrationError("You can upload at most 200 files in one update.")
+                    raise deployment_integrations.IntegrationError("You can upload at most 200 eligible files in one update.")
                 if total > deployment_integrations.MAX_UPLOAD_TOTAL_BYTES:
-                    raise deployment_integrations.IntegrationError("Upload exceeds the 35 MB total limit.")
+                    raise deployment_integrations.IntegrationError("Eligible upload files exceed the 35 MB total limit.")
                 files.append((filename, content))
         files = _expand_deployment_uploads(files)
         result = await deployment_integrations.github_upload(files, target_path, message)
-        _record_deployment_history("github_upload", "success", f"Committed {result['files']} file(s) to {result['owner']}/{result['repo']}:{result['branch']}", {"commit_sha": result["commit_sha"], "paths": result["paths"], "html_url": result["html_url"]})
+        all_skipped = list(dict.fromkeys(skipped_paths + list(result.get("skipped_paths") or [])))
+        total_skipped = client_skipped_count + len(all_skipped)
+        result["skipped_count"] = total_skipped
+        result["skipped_paths"] = all_skipped[:200]
+        _record_deployment_history("github_upload", "success", f"Committed {result['files']} file(s) to {result['owner']}/{result['repo']}:{result['branch']}", {"commit_sha": result["commit_sha"], "paths": result["paths"], "skipped_count": total_skipped, "skipped_paths": all_skipped[:100], "html_url": result["html_url"]})
         _audit_event("Website files committed to GitHub", request, actor="__admin__", category="admin_action", details={"repository": f"{result['owner']}/{result['repo']}", "branch": result["branch"], "files": result["files"], "commit": result["short_sha"]})
         return aiohttp.web.json_response(result)
     except deployment_integrations.IntegrationError as exc:
