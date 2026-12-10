@@ -1,8 +1,8 @@
 # Matrix Glory — Cloudflare, domain, SEO and deployment setup
 
-This project includes an owner-only **Website Deployment Center** in the Admin Panel. It can commit selected files/folders to GitHub, trigger a Railway deployment for the exact commit, check Cloudflare zone access, and add a Cloudflare Managed Challenge rule.
+This project includes an owner-only **Website Deployment Center** in the Admin Panel. It can commit selected files/folders to GitHub, check Namefi domain parking/DNS status, check Cloudflare zone access, and add a Cloudflare Managed Challenge rule. Railway Auto Deploy handles new GitHub commits; the panel does not require a Railway API token.
 
-The ZIP cannot sign in to your GitHub, Railway, Namefi or Cloudflare accounts. You must create credentials in those services and put them in Railway Variables. Never paste API tokens or secret keys into the website UI, GitHub repository, screenshots, or chat.
+The ZIP cannot sign in to your GitHub, Namefi or Cloudflare accounts. You must create credentials in those services and put them in Railway Variables. Railway hosting remains connected to GitHub and uses its built-in Auto Deploy; no Railway API token is required by this panel. Never paste API tokens or secret keys into the website UI, GitHub repository, screenshots, or chat.
 
 ## 1. Railway persistent settings and application variables
 
@@ -17,14 +17,9 @@ GITHUB_TOKEN=replace_with_github_token
 GITHUB_REPOSITORY=OWNER/REPOSITORY
 GITHUB_BRANCH=main
 
-# Railway Public API token
-RAILWAY_API_TOKEN=replace_with_railway_token
-# Railway normally injects these system variables automatically.
-# Add them manually only if they are absent in your service environment:
-# RAILWAY_PROJECT_ID=...
-# RAILWAY_ENVIRONMENT_ID=...
-# RAILWAY_SERVICE_ID=...
-RAILWAY_SERVICE_NAME=guild-glory-web
+# Namefi API key for the Admin Panel's read-only domain check
+NAMEFI_API_KEY=replace_with_namefi_api_key
+NAMEFI_DOMAIN=matrix-cheats.xyz
 
 # Cloudflare zone/WAF management
 CLOUDFLARE_API_TOKEN=replace_with_cloudflare_api_token
@@ -56,16 +51,16 @@ Limits: up to 200 files and 35 MB total per batch; 8 MB per individual file. ZIP
 
 If GitHub branch protection blocks direct pushes, the upload will fail safely. Adjust repository rules for the authorized automation account or use a branch that accepts the commit; do not disable protections for the whole repository without considering your workflow.
 
-## 3. Railway connection and automatic deployment
+## 3. Railway Auto Deploy (no Railway API token)
 
-1. In Railway, open the existing `guild-glory-web` service and confirm its **Source** is connected to the same GitHub repository and branch configured above. This is a one-time prerequisite; this integration does not silently change Railway's source repository or service settings.
-2. In that service's deploy/source settings, disable automatic deploy-on-push if you want the Admin Panel's **Check Update & Redeploy** button to be the only deployment trigger. Otherwise, a GitHub commit may start one automatic deployment and the button may start a second deployment.
-3. Create a Railway **Project token** scoped to the `production` environment of `Guild Glory Web` and set it as `RAILWAY_API_TOKEN`. Avoid an account-wide token.
-4. Railway usually injects `RAILWAY_PROJECT_ID`, `RAILWAY_ENVIRONMENT_ID`, and `RAILWAY_SERVICE_ID` into the service. Confirm those are present in the service variables/runtime; manually set them only if they are not injected.
-5. Redeploy once after adding the variables.
-6. In Admin Panel → **Website Deployment Center**, use **Check Railway**. Once connected, use **Check Update & Redeploy**. The app reads the configured GitHub branch HEAD and calls Railway's `serviceInstanceDeployV2` with that exact commit SHA.
+1. In Railway, open the existing `guild-glory-web` service and confirm its **Source** is `matrixprime420-boop/guild-glory-web`, branch `main`.
+2. Enable **Auto Deploy** for that connected branch in the Source settings.
+3. In the Admin Panel, use **Save Files to GitHub** to create the commit.
+4. Railway detects the new commit and starts its own build/deploy. Confirm final success in Railway → Deployments.
 
-The Railway API validates that the commit belongs to the service's connected GitHub repository. A successful API response means a deployment was triggered, not necessarily that the build completed successfully. Watch deployment status/history in the panel and verify the public health URL. A failed build leaves the previous successful Railway deployment serving traffic according to Railway's deployment behavior.
+The Admin Panel no longer uses `RAILWAY_API_TOKEN`, direct Railway GraphQL deployment calls, or Railway status polling. Its **GitHub Deployment** panel confirms the commit exists in the configured branch; it does not claim a Railway build succeeded. The GitHub commit itself triggers Auto Deploy if that setting is enabled.
+
+Keep the source connection and the `/data` persistent volume. Do not manually redeploy the same commit when Auto Deploy has already started a deployment.
 
 ## 4. Activate Cloudflare DNS for matrix-cheats.xyz (Namefi parking-page fix)
 
@@ -84,7 +79,15 @@ The supplied screenshot shows a Namefi domain-parking page. That is a registrar/
 
 Do not create a DNS record to a guessed IP. Railway's assigned target hostname is authoritative for this setup. Nameserver activation can take time depending on the registrar and DNS caches.
 
-## 5. Cloudflare API token and Managed Challenge
+## 5. Namefi API key for Check Domain
+
+1. Create/copy an API key from the Namefi account that owns `matrix-cheats.xyz`.
+2. In Railway → `guild-glory-web` → Variables, set `NAMEFI_API_KEY` and `NAMEFI_DOMAIN=matrix-cheats.xyz`.
+3. Admin Panel → Website Deployment Center → **Check Domain** calls Namefi's read-only parking-status endpoint and optionally reads A/AAAA/CNAME record summaries.
+
+This integration does not change DNS or disable parking. It only reports the current parking flag and web-record summary. Namefi documents `x-api-key` authentication and its DNS operations here: https://docs.namefi.io/docs/03-getting-started/05-dns-operations.
+
+## 6. Cloudflare API token and Managed Challenge
 
 Create a Cloudflare API token limited to the `matrix-cheats.xyz` zone with:
 
@@ -104,7 +107,7 @@ The rule applies a Cloudflare Managed Challenge to requests for the apex and `ww
 
 Managed Challenge is not a guarantee against every DDoS or application-layer abuse. Keep Railway/app rate limits, secure authentication and monitoring in place. For especially sensitive endpoints, create suitable Cloudflare rate-limiting rules in the dashboard after verifying your Cloudflare plan supports the desired rule/action. Avoid rules that challenge or block `/api/` in ways that break app requests after a visitor has passed the site challenge.
 
-## 6. Turnstile human verification
+## 7. Turnstile human verification
 
 1. In Cloudflare Dashboard → Turnstile, create a Managed widget.
 2. Add these allowed hostnames: `matrix-cheats.xyz` and `www.matrix-cheats.xyz`.
@@ -114,7 +117,7 @@ Managed Challenge is not a guarantee against every DDoS or application-layer abu
 
 The site key is public and is rendered in the browser. The secret key is only used by the server. The server calls Cloudflare Siteverify and validates success, hostname and the `auth` action. The widget mode should be **Managed**. The app does not need a Cloudflare Account Turnstile API permission because the widget is created in the dashboard; only its two widget keys are used at runtime. Turnstile tokens are short-lived and single-use; after a failed attempt the form resets the widget and requests a fresh token. If Cloudflare verification is down while `TURNSTILE_REQUIRED=1`, authentication fails closed.
 
-## 7. Google Search, favicon and sitemap
+## 8. Google Search, favicon and sitemap
 
 The app now serves:
 
@@ -134,7 +137,7 @@ After DNS and HTTPS work correctly:
 
 The site cannot guarantee that Google will show a particular favicon or exact snippet. A parked-domain page, inaccessible DNS, robots/noindex directives, or a challenge presented to Googlebot can prevent the desired result.
 
-## 8. What this ZIP cannot do without your accounts
+## 9. What this ZIP cannot do without your accounts
 
 - It cannot change Namefi nameservers, delete Namefi parking records, or inspect your registrar account.
 - It cannot invent Railway's generated public domain or your Cloudflare zone ID.
@@ -142,7 +145,7 @@ The site cannot guarantee that Google will show a particular favicon or exact sn
 - It cannot guarantee that a GitHub commit builds successfully; that depends on the repository, Railway build settings and runtime configuration.
 - It cannot guarantee Google ranking, a specific snippet, or a favicon display.
 
-Once the environment variables and one-time DNS/Railway source connection are set, routine file upload and GitHub commit + Railway deploy can be initiated from the website's Admin Panel.
+Once GitHub, Namefi and Cloudflare environment variables, the one-time Railway source connection and Auto Deploy setting are ready, routine file uploads and GitHub commits can be initiated from the Admin Panel; Railway builds the connected branch automatically.
 
 
 ## 9. Verified Railway project details

@@ -560,6 +560,10 @@ def _storage_init() -> None:
             legacy_key = "legacy-" + hashlib.sha256(material.encode("utf-8", errors="ignore")).hexdigest()
             conn.execute("INSERT OR IGNORE INTO user_presence_devices(device_key,username,ip,user_agent,first_seen,last_seen,last_path) VALUES(?,?,?,?,?,?,?)", (legacy_key, legacy["username"], legacy["ip"], legacy["user_agent"], legacy["first_seen"], legacy["last_seen"], legacy["last_path"]))
         conn.execute("CREATE TABLE IF NOT EXISTS ip_bans (ip TEXT PRIMARY KEY, reason TEXT NOT NULL, banned_at REAL NOT NULL, banned_by TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '')")
+        # First-party browser-device blocks survive code updates and are checked before every route.
+        conn.execute("CREATE TABLE IF NOT EXISTS device_bans (device_key TEXT PRIMARY KEY, username TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL, banned_at REAL NOT NULL, banned_by TEXT NOT NULL, user_agent TEXT NOT NULL DEFAULT '')")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_device_bans_user ON device_bans(username,banned_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_device_bans_ip ON device_bans(ip)")
         conn.execute("CREATE TABLE IF NOT EXISTS known_admin_clients (client_key TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL, ip TEXT NOT NULL, user_agent TEXT NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS admin_login_page_alerts (client_key TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_alert_at REAL NOT NULL, visit_count INTEGER NOT NULL DEFAULT 1, ip TEXT NOT NULL, user_agent TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_admin_page_alerts_seen ON admin_login_page_alerts(last_seen DESC)")
@@ -741,6 +745,7 @@ def _audit_event(action: str, request=None, actor: Optional[str] = None, categor
 
 PRESENCE_DEVICE_COOKIE = "mg_device"
 PRESENCE_DEVICE_COOKIE_MAX_AGE = 365 * 24 * 60 * 60
+PRESENCE_ONLINE_WINDOW_SECONDS = 75
 
 
 def _presence_legacy_key(username: str, ip: str, user_agent: str) -> str:
@@ -814,6 +819,25 @@ def _is_site_ip_banned(ip: str) -> bool:
             return conn.execute("SELECT 1 FROM ip_bans WHERE ip=?", (ip,)).fetchone() is not None
     except sqlite3.Error:
         return False
+
+
+def _is_device_banned(device_key: Optional[str]) -> bool:
+    """Check a first-party browser identifier; this complements rather than replaces account/IP blocks."""
+    if not device_key or not _valid_presence_device_key(str(device_key)):
+        return False
+    try:
+        with _db_connect() as conn:
+            return conn.execute("SELECT 1 FROM device_bans WHERE device_key=?", (str(device_key),)).fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def _device_ban_count(username: str) -> int:
+    try:
+        with _db_connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM device_bans WHERE username=?", (str(username),)).fetchone()[0])
+    except sqlite3.Error:
+        return 0
 
 
 def _owner_ip_addresses() -> set[str]:
@@ -1137,7 +1161,7 @@ def _maintenance_response(request_path: str = "/dashboard") -> aiohttp.web.Respo
 
 _SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;display:flex;gap:14px;align-items:flex-start;margin:14px auto;max-width:1100px;padding:17px 18px;border:1px solid rgba(216,207,188,.25);border-radius:18px;background:linear-gradient(125deg,rgba(44,45,36,.98),rgba(19,21,17,.98));color:#f7f1e4;font:13px/1.55 Inter,Arial,sans-serif;box-shadow:0 18px 48px #0007;overflow:hidden}#matrix-site-update:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#d8cfbc,#7cd7b0)}#matrix-site-update .msu-icon{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border:1px solid #d8cfbc33;border-radius:13px;background:#d8cfbc13;color:#e8dec6;font-size:17px}#matrix-site-update .msu-copy{min-width:0;flex:1}#matrix-site-update .msu-type{display:block;margin-bottom:3px;color:#c9c1a9;font-size:9px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase}#matrix-site-update b{display:block;margin-bottom:4px;color:#fffbf4;font-size:15px}#matrix-site-update .msu-version{display:inline-block;margin-left:7px;padding:2px 7px;border:1px solid #d8cfbc2b;border-radius:99px;color:#d8cfbc;font-size:9px;font-weight:800}#matrix-site-update p{margin:0;color:#d0ccbe;white-space:pre-wrap;overflow-wrap:anywhere}#matrix-site-update button{flex:0 0 auto;border:1px solid #bdb39155;border-radius:9px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800;cursor:pointer}#matrix-site-update[data-type="warning"]{border-color:#c98e7166}#matrix-site-update[data-type="warning"]:before{background:#dc9274}#matrix-site-update[data-type="discount"]:before{background:#75d5ad}#matrix-site-update[data-type="benefit"]:before{background:#82c8e8}@media(max-width:560px){#matrix-site-update{margin:10px 10px;padding:14px;gap:10px}#matrix-site-update .msu-icon{width:34px;height:34px;flex-basis:34px}}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-announcement-dismissed-'+(d.update_id||d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const themes={update:['fa-cloud-arrow-up','WEBSITE UPDATE'],discount:['fa-tags','SPECIAL DISCOUNT'],benefit:['fa-gift','EXTRA BENEFIT'],warning:['fa-triangle-exclamation','IMPORTANT WARNING'],info:['fa-circle-info','ANNOUNCEMENT']};const [icon,label]=themes[d.update_type]||themes.update;const box=document.createElement('aside');box.id='matrix-site-update';box.dataset.type=d.update_type||'update';const ic=document.createElement('div');ic.className='msu-icon';ic.innerHTML='<i class="fa-solid '+icon+'"></i>';const copy=document.createElement('div');copy.className='msu-copy';const type=document.createElement('small');type.className='msu-type';type.textContent=label;const title=document.createElement('b');title.textContent=d.update_title||label; if(d.update_version){const version=document.createElement('span');version.className='msu-version';version.textContent=d.update_version;title.appendChild(version)}const message=document.createElement('p');message.textContent=d.update_message;copy.append(type,title,message);const close=document.createElement('button');close.type='button';close.setAttribute('aria-label','Dismiss announcement');close.textContent='×';close.addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});box.append(ic,copy,close);document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
 
-_LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.97);backdrop-filter:blur(18px);color:#fffbf4;font-family:Inter,Arial,sans-serif}#matrix-live-maintenance .mlm-card{width:min(540px,100%);padding:32px;border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,wasMaintenance=false,busy=false;function show(message){if(!box){box=document.createElement('div');box.id='matrix-live-maintenance';box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.';wasMaintenance=true}function hide(){if(box){box.remove();box=null}wasMaintenance=false}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}let lastBeat=0;async function heartbeat(){if(document.visibilityState==='hidden'||Date.now()-lastBeat<20000)return;lastBeat=Date.now();try{await fetch('/api/presence/heartbeat',{method:'POST',credentials:'same-origin',cache:'no-store'})}catch(e){}}check();heartbeat();setInterval(check,1500);setInterval(heartbeat,20000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){check();heartbeat()}})})();</script>"""
+_LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.97);backdrop-filter:blur(18px);color:#fffbf4;font-family:Inter,Arial,sans-serif}#matrix-live-maintenance .mlm-card{width:min(540px,100%);padding:32px;border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,wasMaintenance=false,busy=false;function show(message){if(!box){box=document.createElement('div');box.id='matrix-live-maintenance';box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.';wasMaintenance=true}function hide(){if(box){box.remove();box=null}wasMaintenance=false}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}let lastBeat=0;async function heartbeat(){if(document.visibilityState==='hidden'||Date.now()-lastBeat<12000)return;lastBeat=Date.now();try{await fetch('/api/presence/heartbeat',{method:'POST',credentials:'same-origin',cache:'no-store'})}catch(e){}}check();heartbeat();setInterval(check,1500);setInterval(heartbeat,12000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){check();heartbeat()}})})();</script>"""
 
 _MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false;async function check(){if(busy)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){location.replace(location.pathname==='/'?'/':location.pathname)}}catch(e){}finally{busy=false}}check();setInterval(check,1500)})();</script>"""
 
@@ -1221,6 +1245,7 @@ def _current_user(request):
     if time.time() - created > max_age:
         _sessions.pop(token, None)
         return None
+    session["last_activity"] = time.time()
     return session
 
 
@@ -1327,24 +1352,35 @@ def _admin_security_ready() -> bool:
 
 
 def _get_client_ip(request) -> str:
-    """Resolve the client address; proxy headers are trusted only when configured."""
+    """Resolve the end-user IP from trusted Cloudflare/Railway proxy headers.
+
+    Cloudflare's CF-Connecting-IP is authoritative when the app is deployed behind
+    the configured proxy. X-Forwarded-For is only considered when TRUST_PROXY_HEADERS
+    is enabled; private proxy hops are never reported as a visitor's public IP.
+    """
     candidates = []
     if TRUST_PROXY_HEADERS:
-        cf_ip = request.headers.get("CF-Connecting-IP", "").strip()
-        if cf_ip:
-            candidates.append(cf_ip)
-        forwarded = request.headers.get("X-Forwarded-For", "").strip()
+        for header_name in ("CF-Connecting-IP", "True-Client-IP"):
+            value = str(request.headers.get(header_name, "") or "").split(",", 1)[0].strip()
+            if value:
+                candidates.append(value)
+        forwarded = str(request.headers.get("X-Forwarded-For", "") or "").strip()
         if forwarded:
-            # In the standard X-Forwarded-For chain, the original client is leftmost.
-            # Only trust this header when the configured proxy strips/overwrites spoofed input.
+            # Railway/Cloudflare proxy chain: the original client is the left-most entry.
             candidates.append(forwarded.split(",")[0].strip())
-        real_ip = request.headers.get("X-Real-IP", "").strip()
+        real_ip = str(request.headers.get("X-Real-IP", "") or "").split(",", 1)[0].strip()
         if real_ip:
             candidates.append(real_ip)
     candidates.append(str(request.remote or "").strip())
     for candidate in candidates:
         try:
-            return str(ipaddress.ip_address(candidate))
+            parsed = ipaddress.ip_address(candidate)
+            if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped:
+                parsed = parsed.ipv4_mapped
+            # Skip a private proxy/container address when no public client IP was forwarded.
+            if not parsed.is_global:
+                continue
+            return str(parsed)
         except ValueError:
             continue
     return "unknown"
@@ -4105,6 +4141,8 @@ async def api_admin_push_send(request):
 # User Auth APIs
 async def api_register(request):
     ip = _get_client_ip(request)
+    if _is_device_banned(_presence_cookie_key(request)):
+        return aiohttp.web.json_response({"ok": False, "banned": True, "error": "This browser/device is permanently blocked from creating accounts on MATRIX GLORY."}, status=403, headers={"Cache-Control": "no-store"})
     if _is_site_ip_banned(ip):
         return aiohttp.web.json_response({"ok": False, "error": "This network address is blocked from creating or accessing accounts."}, status=403)
     try:
@@ -4131,6 +4169,8 @@ async def api_register(request):
         "created": time.time(),
         "registered_ip": ip,
         "registered_user_agent": str(request.headers.get("User-Agent", "") or "")[:500],
+        "last_login_ip": ip,
+        "last_login_user_agent": str(request.headers.get("User-Agent", "") or "")[:500],
         "last_login": time.time(),
     }
     save_users(users)
@@ -4147,6 +4187,8 @@ async def api_register(request):
 
 async def api_login(request):
     ip = _get_client_ip(request)
+    if _is_device_banned(_presence_cookie_key(request)):
+        return aiohttp.web.json_response({"ok": False, "banned": True, "error": "This browser/device is permanently blocked from MATRIX GLORY."}, status=403, headers={"Cache-Control": "no-store"})
     if _is_site_ip_banned(ip):
         return aiohttp.web.json_response({"ok": False, "error": "This IP address is blocked from accessing MATRIX GLORY."}, status=403)
     try:
@@ -4165,6 +4207,9 @@ async def api_login(request):
     if not user_rec or user_rec.get("password") != _hash_password(p):
         _audit_event("Failed customer sign-in", request, actor=u or "anonymous", category="authentication", details={"username": u})
         return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
+    if user_rec.get("device_ban"):
+        _audit_event("Blocked sign-in: permanent device/account block", request, actor=u, category="security", details={"reason": str((user_rec.get("device_ban") or {}).get("reason") or "Device ban")[:200]})
+        return aiohttp.web.json_response({"ok": False, "banned": True, "error": "This account is permanently blocked by the site administrator."}, status=403)
     if user_rec.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Admin accounts must use the authorized owner unlock page."}, status=403)
     ban = user_rec.get("ban") or {}
@@ -4204,6 +4249,11 @@ async def api_me(request):
         return aiohttp.web.json_response({"ok": False, "error": "Not authenticated"})
     users = load_users()
     user_rec = users.get(s["username"], {})
+    if user_rec.get("device_ban") or _is_device_banned(_presence_cookie_key(request)):
+        for token, session_data in list(_sessions.items()):
+            if session_data.get("username") == s.get("username"):
+                _sessions.pop(token, None)
+        return aiohttp.web.json_response({"ok": False, "banned": True, "error": "Account/device access is permanently blocked."}, status=403)
     ban = user_rec.get("ban") or {}
     if ban and (ban.get("type") == "permanent" or float(ban.get("until") or 0) > time.time()):
         for token, session_data in list(_sessions.items()):
@@ -5261,6 +5311,9 @@ async def api_admin_security_status(request):
         site_bans = [dict(row) for row in conn.execute("SELECT ip,reason,banned_at,banned_by,username,user_agent FROM ip_bans" + exclusion + " ORDER BY banned_at DESC LIMIT 300", owner_ips).fetchall()]
         known_clients = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen FROM known_admin_clients" + exclusion + " ORDER BY last_seen DESC LIMIT 30", owner_ips).fetchall()]
         page_alerts = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen,last_alert_at,visit_count FROM admin_login_page_alerts" + exclusion + " ORDER BY last_seen DESC LIMIT 50", owner_ips).fetchall()]
+        device_bans = [dict(row) for row in conn.execute("SELECT username,MAX(ip) AS ip,MAX(reason) AS reason,MAX(banned_at) AS banned_at,COUNT(*) AS device_count FROM device_bans GROUP BY username ORDER BY MAX(banned_at) DESC LIMIT 150").fetchall()]
+        if owner_ips:
+            device_bans = [item for item in device_bans if not _is_owner_ip(str(item.get("ip") or ""))]
     for item in known_clients:
         item["device"] = _browser_label(item.get("user_agent", ""))
     for item in page_alerts:
@@ -5270,6 +5323,7 @@ async def api_admin_security_status(request):
                                       "password_changed_at": float(record.get("password_changed_at") or 0),
                                       "permanent_ip_bans": bans[:200],
                                       "site_ip_bans": site_bans,
+                                      "device_bans": device_bans,
                                       "known_admin_clients": known_clients,
                                       "admin_login_page_visits": page_alerts})
 
@@ -5373,6 +5427,82 @@ async def api_admin_ip_unban(request):
     return aiohttp.web.json_response({"ok": True, "removed": removed})
 
 
+async def api_admin_user_device_ban(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    username = str(body.get("username") or "").strip().lower()[:80]
+    reason = str(body.get("reason") or "Permanent account, known-device and observed-IP block by administrator").strip()[:300]
+    users = load_users()
+    user = users.get(username)
+    if not user or user.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Customer account not found or cannot be blocked."}, status=404)
+    now = time.time()
+    current_admin_ip = _get_client_ip(request)
+    owner_ips = _owner_ip_addresses()
+    with _db_connect() as conn:
+        device_rows = conn.execute("SELECT device_key,ip,user_agent FROM user_presence_devices WHERE username=?", (username,)).fetchall()
+        ips = set(str(row["ip"] or "") for row in device_rows if row["ip"])
+        ips.update(str(user.get(key) or "") for key in ("last_login_ip", "registered_ip") if user.get(key))
+        device_count = 0
+        for row in device_rows:
+            key = str(row["device_key"] or "")
+            if not key:
+                continue
+            conn.execute("INSERT INTO device_bans(device_key,username,ip,reason,banned_at,banned_by,user_agent) VALUES(?,?,?,?,?,?,?) ON CONFLICT(device_key) DO UPDATE SET username=excluded.username,ip=excluded.ip,reason=excluded.reason,banned_at=excluded.banned_at,banned_by=excluded.banned_by,user_agent=excluded.user_agent",
+                         (key, username, str(row["ip"] or ""), reason, now, "__admin__", str(row["user_agent"] or "")[:500]))
+            device_count += 1
+        blocked_ips = []
+        for ip in ips:
+            try:
+                canonical_ip = str(ipaddress.ip_address(ip))
+            except ValueError:
+                continue
+            if canonical_ip in owner_ips or canonical_ip == current_admin_ip:
+                continue
+            conn.execute("INSERT INTO ip_bans(ip,reason,banned_at,banned_by,username,user_agent) VALUES(?,?,?,?,?,?) ON CONFLICT(ip) DO UPDATE SET reason=excluded.reason,banned_at=excluded.banned_at,banned_by=excluded.banned_by,username=excluded.username,user_agent=excluded.user_agent",
+                         (canonical_ip, reason, now, "__admin__", username, str(user.get("last_login_user_agent") or user.get("registered_user_agent") or "")[:500]))
+            blocked_ips.append(canonical_ip)
+    user["device_ban"] = {"reason": reason, "created": now, "blocked_devices": device_count, "blocked_ips": len(blocked_ips), "type": "permanent"}
+    # Preserve any separate moderation ban record; device_ban is enforced independently at login and /api/me.
+    save_users(users)
+    for token, data in list(_sessions.items()):
+        if str(data.get("username") or "").lower() == username:
+            _sessions.pop(token, None)
+    _audit_event("Account, known devices and observed IPs permanently blocked", request, actor="__admin__", category="security",
+                 details={"username": username, "devices": device_count, "ips": blocked_ips, "reason": reason})
+    return aiohttp.web.json_response({"ok": True, "username": username, "blocked_devices": device_count, "blocked_ips": blocked_ips,
+                                      "account_permanently_blocked": True,
+                                      "note": "Existing account access is blocked from every network. Known browser cookies and observed IPs are also blocked. A cleared browser on a brand-new VPN IP cannot be reliably identified by IP controls alone."})
+
+
+async def api_admin_user_device_unban(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    username = str(body.get("username") or "").strip().lower()[:80]
+    users = load_users()
+    user = users.get(username)
+    if not user or user.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Customer account not found."}, status=404)
+    with _db_connect() as conn:
+        removed_devices = conn.execute("DELETE FROM device_bans WHERE username=?", (username,)).rowcount
+        removed_ips = conn.execute("DELETE FROM ip_bans WHERE username=?", (username,)).rowcount
+    user.pop("device_ban", None)
+    save_users(users)
+    _audit_event("Account device/IP access block released", request, actor="__admin__", category="security",
+                 details={"username": username, "devices_released": removed_devices, "ips_released": removed_ips})
+    return aiohttp.web.json_response({"ok": True, "username": username, "devices_released": removed_devices, "ips_released": removed_ips})
+
+
 async def api_admin_audit_logs(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
@@ -5415,7 +5545,7 @@ async def api_admin_audit_logs(request):
         row["device"] = _browser_label(row.get("user_agent", ""))
     now = time.time()
     for item in presence:
-        item["online"] = now - float(item.get("last_seen") or 0) <= 90
+        item["online"] = now - float(item.get("last_seen") or 0) <= PRESENCE_ONLINE_WINDOW_SECONDS
         item["device"] = _browser_label(item.get("user_agent", ""))
         item["is_anonymous"] = str(item.get("username", "")).startswith("visitor:")
         if item["is_anonymous"]:
@@ -5565,13 +5695,15 @@ async def api_admin_users(request):
     now = time.time()
     owner_ips = sorted(_owner_ip_addresses())
     owner_placeholders = ",".join("?" for _ in owner_ips)
-    presence_sql = "SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence_devices"
+    presence_sql = "SELECT device_key,username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence_devices"
     if owner_ips:
         presence_sql += f" WHERE ip NOT IN ({owner_placeholders})"
     presence_sql += " ORDER BY last_seen DESC"
     with _db_connect() as conn:
         presence_rows = [dict(row) for row in conn.execute(presence_sql, owner_ips).fetchall()]
         banned_ips = {row["ip"] for row in conn.execute("SELECT ip FROM ip_bans").fetchall()}
+        device_banned_users = {str(row[0]) for row in conn.execute("SELECT DISTINCT username FROM device_bans").fetchall()}
+        device_ban_counts = {str(row[0]): int(row[1]) for row in conn.execute("SELECT username,COUNT(*) FROM device_bans GROUP BY username").fetchall()}
     grouped_presence = {}
     for row in presence_rows:
         grouped_presence.setdefault(str(row.get("username") or ""), []).append(row)
@@ -5580,12 +5712,18 @@ async def api_admin_users(request):
         devices = grouped_presence.get(username, [])
         # Rows are sorted newest-first. Any active browser means the account is online.
         latest = devices[0] if devices else {}
-        active = [item for item in devices if now - float(item.get("last_seen") or 0) <= 90]
+        active = [item for item in devices if now - float(item.get("last_seen") or 0) <= PRESENCE_ONLINE_WINDOW_SECONDS]
         if active:
             latest = active[0]
         presence_seen = float(latest.get("last_seen") or 0)
         last_login_seen = float(record.get("last_login") or 0)
-        last_seen = max(presence_seen, last_login_seen)
+        session_seen = max((float(data.get("last_activity") or data.get("created") or 0) for data in _sessions.values()
+                            if str(data.get("username") or "").lower() == str(username).lower() and not data.get("is_admin")), default=0.0)
+        last_seen = max(presence_seen, last_login_seen, session_seen)
+        active_session_count = sum(1 for data in _sessions.values()
+                                   if str(data.get("username") or "").lower() == str(username).lower()
+                                   and not data.get("is_admin")
+                                   and now - float(data.get("last_activity") or data.get("created") or 0) <= PRESENCE_ONLINE_WINDOW_SECONDS)
         # When the most recent account login is newer than the last heartbeat,
         # show that login's saved network/browser metadata instead of stale data.
         use_login_meta = bool(last_login_seen > presence_seen)
@@ -5598,10 +5736,13 @@ async def api_admin_users(request):
         out.append({
             "username": username, "credits": record.get("credits", 0), "guilds": record.get("guilds", []),
             "created": record.get("created", 0), "is_admin": bool(record.get("is_admin")),
-            "ban": record.get("ban") or None, "ip": ip, "ip_banned": bool(ip and ip in banned_ips),
+            "ban": record.get("ban") or None, "device_ban": record.get("device_ban") or None,
+            "device_banned": bool(record.get("device_ban") or username in device_banned_users),
+            "blocked_device_count": int(device_ban_counts.get(username, 0)),
+            "ip": ip, "ip_banned": bool(ip and ip in banned_ips),
             "last_seen": last_seen, "last_path": latest.get("last_path") or "",
             "user_agent": ua, "device": _browser_label(ua) if ua else ("Last login · device details unavailable" if last_seen else "Unknown device"),
-            "online": bool(active), "active_devices": len(active), "tracked_devices": len(devices),
+            "online": bool(active or active_session_count), "active_devices": max(len(active), active_session_count), "tracked_devices": len(devices),
             "last_login": float(record.get("last_login") or 0)
         })
     out.sort(key=lambda x: x.get("created", 0), reverse=True)
@@ -6023,30 +6164,22 @@ async def api_admin_site_controls(request):
 
 
 async def api_presence_heartbeat(request):
-    """Update a browser-specific presence row and persist its first-party device cookie."""
+    """Refresh the current first-party browser presence and its cookie."""
     session = _current_user(request)
     username = str(session.get("username") or "") if session and not session.get("is_admin") else ""
     ip = _get_client_ip(request)
     device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
     authenticated = bool(username)
+    ua = str(request.headers.get("User-Agent", "") or "")[:500]
     if not _is_owner_ip(ip):
-        ua = str(request.headers.get("User-Agent", "") or "")[:500]
         if authenticated:
             presence_name = username
-        elif not session:
-            # Replace the pre-cookie anonymous fingerprint row instead of
-            # leaving a duplicate stale visitor behind after the first heartbeat.
-            legacy_visitor = hashlib.sha256((ip + "|" + ua).encode("utf-8", errors="ignore")).hexdigest()[:12].upper()
-            presence_name = "visitor:" + hashlib.sha256(device_key.encode("utf-8", errors="ignore")).hexdigest()[:12].upper()
         else:
-            presence_name = ""
-            legacy_visitor = ""
-        if presence_name:
-            _record_presence_for_device(presence_name, request, device_key)
-            if not authenticated and not session:
-                with _db_connect() as conn:
-                    conn.execute("DELETE FROM user_presence_devices WHERE username=? AND ip=? AND user_agent=? AND device_key LIKE 'legacy-%'", ("visitor:" + legacy_visitor, ip, ua))
-    response = aiohttp.web.json_response({"ok": True, "authenticated": authenticated}, headers={"Cache-Control": "no-store"})
+            # Anonymous visitors are tracked independently per browser cookie.
+            presence_name = "visitor:" + hashlib.sha256(device_key.encode("utf-8", errors="ignore")).hexdigest()[:12].upper()
+        _record_presence_for_device(presence_name, request, device_key)
+    response = aiohttp.web.json_response({"ok": True, "authenticated": authenticated,
+        "online_window_seconds": PRESENCE_ONLINE_WINDOW_SECONDS, "server_time": time.time()}, headers={"Cache-Control": "no-store"})
     if not _presence_cookie_key(request) and not _is_owner_ip(ip):
         _set_presence_device_cookie(response, request, device_key)
     return response
@@ -6308,10 +6441,15 @@ async def site_maintenance_middleware(request, handler):
     client_ip = _get_client_ip(request)
     admin_ip_blocked = _is_admin_ip_banned(client_ip)
     site_ip_blocked = _is_site_ip_banned(client_ip)
-    if admin_ip_blocked or site_ip_blocked:
+    device_ip_blocked = _is_device_banned(_presence_cookie_key(request))
+    if admin_ip_blocked or site_ip_blocked or device_ip_blocked:
+        message = ("This browser/device and account are blocked from MATRIX GLORY. Contact the site administrator if you believe this is an error."
+                   if device_ip_blocked else "This network address is permanently blocked from this website. Contact the site administrator if you believe this is an error.")
         if request.path in ("/api/auth/register", "/api/auth/login"):
-            return aiohttp.web.json_response({"ok": False, "banned": True, "error": "This IP address is permanently blocked from this website. Contact the site administrator if this is a mistake."}, status=403, headers={"Cache-Control": "no-store"})
-        return aiohttp.web.Response(status=404, text="Not found", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
+            return aiohttp.web.json_response({"ok": False, "banned": True, "error": message}, status=403, headers={"Cache-Control": "no-store"})
+        if request.path.startswith("/api/"):
+            return aiohttp.web.json_response({"ok": False, "banned": True, "error": message}, status=403, headers={"Cache-Control": "no-store"})
+        return aiohttp.web.Response(status=403, text="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta name='robots' content='noindex,nofollow'><title>Access blocked · Matrix Glory</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#10110d;color:#f7f1e4;font:15px system-ui;padding:24px}main{max-width:520px;padding:30px;border:1px solid #6d6755;border-radius:20px;background:#202117}h1{font-size:22px}p{color:#c8c2b2;line-height:1.7}</style></head><body><main><h1>Access blocked</h1><p>" + message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</p></main></body></html>", content_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
 
     session = _current_user(request)
     if session:
@@ -6375,8 +6513,14 @@ async def api_admin_deployment_config(request):
 async def api_admin_deployment_history(request):
     if not _admin_deployment_authorized(request):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        limit = max(1, min(50, int(request.query.get("limit", "5"))))
+        offset = max(0, min(10_000_000, int(request.query.get("offset", "0"))))
+    except (TypeError, ValueError):
+        limit, offset = 5, 0
     with _db_connect() as conn:
-        rows = conn.execute("SELECT id,occurred_at,kind,status,summary,details_json FROM deployment_history ORDER BY occurred_at DESC LIMIT 50").fetchall()
+        total = int(conn.execute("SELECT COUNT(*) FROM deployment_history").fetchone()[0])
+        rows = conn.execute("SELECT id,occurred_at,kind,status,summary,details_json FROM deployment_history ORDER BY occurred_at DESC,id DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
     result = []
     for row in rows:
         try:
@@ -6384,7 +6528,9 @@ async def api_admin_deployment_history(request):
         except Exception:
             details = {}
         result.append({"id": row["id"], "occurred_at": row["occurred_at"], "kind": row["kind"], "status": row["status"], "summary": row["summary"], "details": details})
-    return aiohttp.web.json_response({"ok": True, "history": result})
+    next_offset = offset + len(result)
+    return aiohttp.web.json_response({"ok": True, "history": result, "total": total, "offset": offset,
+                                      "next_offset": next_offset, "has_more": next_offset < total})
 
 
 async def api_admin_github_check(request):
@@ -6608,6 +6754,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/security/unban-ip", api_admin_unban_ip)
     app.router.add_post("/api/admin/security/ip-ban", api_admin_ip_ban)
     app.router.add_post("/api/admin/security/ip-unban", api_admin_ip_unban)
+    app.router.add_post("/api/admin/security/device-ban", api_admin_user_device_ban)
+    app.router.add_post("/api/admin/security/device-unban", api_admin_user_device_unban)
     app.router.add_get("/api/admin/audit", api_admin_audit_logs)
     app.router.add_get("/api/admin/database/status", api_admin_database_status)
     app.router.add_get("/api/admin/database/backups", api_admin_database_backups)

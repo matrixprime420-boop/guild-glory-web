@@ -4,6 +4,8 @@
 
 # Persistent storage (Railway volume is already mounted at /data)
 DATA_DIR=/data
+# Trust Railway/Cloudflare-provided client IP headers for visitor IP and geolocation.
+TRUST_PROXY_HEADERS=1
 
 # GitHub file browser / bulk upload / commit integration
 GITHUB_TOKEN=PASTE_FINE_GRAINED_GITHUB_TOKEN_HERE
