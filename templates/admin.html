@@ -786,11 +786,12 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
     </div>
 
     <div class="card section-card" id="audit-logs-card">
-      <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div style="display:flex;align-items:center;gap:10px"><div class="card-ic"><i class="fa-solid fa-clipboard-list"></i></div><div class="card-title">Persistent Audit Trail</div></div><button class="adm-chip-btn gold" type="button" onclick="loadAuditLogs()"><i class="fa-solid fa-rotate"></i> Refresh Live Logs</button></div>
-      <div class="stat-strip"><div class="stat-box"><div class="lbl">Total Events</div><div class="val" id="audit-total">0</div></div><div class="stat-box"><div class="lbl">Online Users</div><div class="val" id="audit-online">0</div></div><div class="stat-box"><div class="lbl">Tracked Visitors</div><div class="val" id="audit-presence-total">0</div></div></div>
-      <div class="credit-assign" style="grid-template-columns:minmax(140px,220px) 1fr auto"><div class="field"><label>Event Category</label><select id="audit-filter"><option value="all">All Events</option><option value="visit">Page Visits</option><option value="authentication">Authentication / Logins</option><option value="launch">Squad Launches</option><option value="security">Security</option><option value="admin_action">Admin Actions</option><option value="user_action">User Actions</option><option value="settings">Settings</option><option value="database">Database Actions</option></select></div><div class="field"><label>Search IP, account, action, URL or device</label><input id="audit-search" type="search" placeholder="Search audit records…"></div><button class="btn btn-gold" type="button" onclick="loadAuditLogs()"><i class="fa-solid fa-filter"></i> Apply</button></div>
-      <div class="card-head"><div class="card-title">Live Visitor Presence</div></div><div id="audit-presence-box" class="scroll" style="max-height:270px"><div class="empty">Loading visitor activity…</div></div>
-      <div class="card-head"><div class="card-title">Detailed Audit Events</div></div><div id="audit-logs-box" class="scroll" style="max-height:560px"><div class="empty">Loading audit events…</div></div><div style="display:flex;justify-content:center;padding:12px"><button class="adm-chip-btn" id="audit-load-more" type="button" onclick="loadAuditLogs(true)" hidden>Load Older Events</button></div>
+      <div class="card-head audit-main-head"><div class="audit-heading"><div class="card-ic"><i class="fa-solid fa-clipboard-list"></i></div><div><div class="card-title">Audit Logs & Visitor Activity</div><div class="audit-subtitle">Persistent activity trail · live visitor presence · approximate network location</div></div></div><button class="adm-chip-btn gold audit-refresh" type="button" onclick="refreshAuditLogs(this)"><i class="fa-solid fa-rotate"></i><span>Refresh Logs</span></button></div>
+      <div class="audit-stats"><div class="audit-stat"><span>Total Events</span><b id="audit-total">0</b></div><div class="audit-stat"><span>Currently Online</span><b id="audit-online">0</b></div><div class="audit-stat"><span>Tracked Visitors</span><b id="audit-presence-total">0</b></div></div>
+      <div class="audit-toolbar"><div class="field"><label for="audit-filter">Event Category</label><select id="audit-filter"><option value="all">All Events</option><option value="visit">Page Visits</option><option value="authentication">Authentication / Logins</option><option value="launch">Squad Launches</option><option value="security">Security</option><option value="admin_action">Admin Actions</option><option value="user_action">User Actions</option><option value="settings">Settings</option><option value="database">Database Actions</option><option value="activity">Other Activity</option></select></div><div class="field"><label for="audit-search">Search IP, account, event, URL or device</label><input id="audit-search" type="search" placeholder="Search visitor or activity details…"></div><button class="btn btn-gold audit-apply" type="button" onclick="loadAuditLogs()"><i class="fa-solid fa-filter"></i><span>Apply Filter</span></button></div>
+      <section class="audit-section"><div class="audit-section-head"><div><h3>Live Visitor Activity</h3><p>Latest visits, account status, IP, device and estimated location</p></div><span class="audit-live"><i></i> LIVE</span></div><div id="audit-presence-box" class="audit-presence-grid"><div class="empty">Loading visitor activity…</div></div></section>
+      <section class="audit-section"><div class="audit-section-head"><div><h3>Detailed Event History</h3><p>Searchable audit entries with request context and event metadata</p></div><span class="audit-count" id="audit-matched-count">Latest records</span></div><div id="audit-logs-box" class="audit-event-list"><div class="empty">Loading audit events…</div></div><div class="audit-load-wrap"><button class="adm-chip-btn" id="audit-load-more" type="button" onclick="loadAuditLogs(true)" hidden>Load Older Events</button></div></section>
+      <div class="audit-footnote"><i class="fa-solid fa-location-dot"></i> Location is an approximate IP-based estimate; mobile carrier routing, VPNs and proxies can show a different city than the visitor’s actual location.</div>
     </div>
 
     <div class="card section-card" id="admin-security-card">
@@ -844,7 +845,8 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
       <div class="card-body">
         <div class="info"><i class="fa-solid fa-shield-halved"></i><div>A complete operational-data reset creates a backup ZIP first. Your admin login, site payment/region configuration, maintenance/update settings and VAPID key are preserved.</div></div>
         <div id="database-health" class="info"><i class="fa-solid fa-spinner fa-spin"></i><div>Loading persistent database health…</div></div>
-        <button class="btn" type="button" onclick="loadDatabaseStatus()"><i class="fa-solid fa-rotate"></i> Refresh Database Health</button>
+        <div class="database-actions"><button class="btn" id="database-health-refresh" type="button" onclick="refreshDatabaseHealth(this)"><i class="fa-solid fa-rotate"></i> Refresh Database Health</button><button class="btn btn-gold" id="database-backup-create" type="button" onclick="createDatabaseBackup(this)"><i class="fa-solid fa-box-archive"></i> Create Backup Now</button><button class="btn" id="database-backup-download" type="button" onclick="downloadLatestDatabaseBackup(this)" disabled><i class="fa-solid fa-download"></i> Download Latest Backup</button></div>
+        <div id="database-backup-list" class="database-backup-list"><div class="empty">Loading backup history…</div></div>
         <div class="database-warning"><b>Warning — irreversible data reset:</b> all customer accounts except the admin account, user credits, guild/squad records, bot account credentials, token/device caches, glory totals/history, coupons, payment records, support tickets, push subscriptions, notification inboxes and live logs will be cleared. Running squads will be stopped. A backup ZIP is created before deletion.</div>
         <button class="btn btn-danger" type="button" onclick="resetApplicationDatabase()"><i class="fa-solid fa-triangle-exclamation"></i> Reset All Application Data</button>
         <div id="database-reset-result" class="msg" aria-live="polite"></div>
@@ -977,7 +979,7 @@ function showAdminPage(key,updateHash=true){
   if(key==="overview") loadStats();
   if(key==="audit") loadAuditLogs();
   if(key==="security") loadSecurityStatus();
-  if(key==="database") loadDatabaseStatus();
+  if(key==="database"){loadDatabaseStatus();loadDatabaseBackups();}
   if(key==="history") loadHistory();
   if(key==="site-control"){loadSiteSettings();loadSiteControls();}
 }
@@ -985,7 +987,7 @@ async function refreshAdminPage(key,button){
   const tasks={
     overview:[loadStats,loadUsers],users:[loadUsers,loadStats],payments:[loadPayments,loadStats],squads:[loadSquads,loadStats],
     support:[loadSupportTickets],push:[loadAdminPushCenter],coupons:[loadCoupons,loadStats],notices:[loadNotices],
-    "site-control":[loadSiteSettings,loadSiteControls],engine:[loadEngineSettings],logs:[loadLogs],history:[loadHistory],audit:[loadAuditLogs],database:[loadStats,loadDatabaseStatus],security:[loadSecurityStatus]
+    "site-control":[loadSiteSettings,loadSiteControls],engine:[loadEngineSettings],logs:[loadLogs],history:[loadHistory],audit:[loadAuditLogs],database:[loadStats,loadDatabaseStatus,loadDatabaseBackups],security:[loadSecurityStatus]
   }[key]||[];
   if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-rotate"></i> Refreshing';}
   try{const results=await Promise.allSettled(tasks.map(fn=>fn()));const failed=results.some(x=>x.status==="rejected");toast(failed?"Some data could not be refreshed":((ADMIN_PAGE_INFO[key]?.title||"Page")+" refreshed"),failed?"error":"success");}
@@ -1004,27 +1006,52 @@ async function runRefreshAction(button,fn){
 function adminBase64KeyToBytes(value){const padding="=".repeat((4-value.length%4)%4);const raw=atob((value+padding).replace(/-/g,"+").replace(/_/g,"/"));const out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);return out;}
 async function refreshAdminPaymentAlerts(){
     const btn=document.getElementById("admin-push-toggle"),status=document.getElementById("admin-push-status");if(!btn||!status)return;
-    try{const r=await fetch("/api/admin/push/admin-status",{cache:"no-store"});const d=await r.json();if(!d.ok)return;
-        if(d.devices>0){btn.innerHTML='<i class="fa-solid fa-bell"></i> Payment Alerts On';btn.classList.add("admin-push-on");status.textContent=`${d.devices} admin device(s) subscribed`;}
-        else{btn.innerHTML='<i class="fa-regular fa-bell"></i> Enable Payment Alerts';btn.classList.remove("admin-push-on");status.textContent="Notifications go only to this admin account";}
-    }catch(e){status.textContent="Admin push status unavailable";}
+    try{
+        let subscription=null;
+        if(window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window){
+            const registration=await navigator.serviceWorker.register("/sw.js",{scope:"/"});
+            await navigator.serviceWorker.ready;
+            subscription=await registration.pushManager.getSubscription();
+            // Existing granted subscriptions survive file and service-worker updates; re-link silently.
+            if(subscription && Notification.permission==="granted"){
+                const sync=await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
+                if(!sync.ok)throw new Error("Could not sync this admin notification device");
+            }
+        }
+        const r=await fetch("/api/admin/push/admin-status",{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not read notification status");
+        const permissionState=("Notification" in window)?Notification.permission:"unsupported";
+        if(subscription){btn.innerHTML='<i class="fa-solid fa-bell-slash"></i> Disable Payment Alerts';btn.classList.add("admin-push-on");status.textContent=`This device is active · ${d.devices} admin device(s) total`;}
+        else{btn.innerHTML='<i class="fa-regular fa-bell"></i> Enable Payment Alerts';btn.classList.remove("admin-push-on");status.textContent=d.devices?`${d.devices} other admin device(s) active`:(permissionState==="granted"?"Permission granted · device not subscribed":"This device only");}
+    }catch(e){status.textContent=e.message||"Admin push status unavailable";}
 }
 async function toggleAdminPaymentAlerts(){
     const btn=document.getElementById("admin-push-toggle"),status=document.getElementById("admin-push-status");if(!btn)return;
     if(!window.isSecureContext||!("Notification" in window)||!("serviceWorker" in navigator)||!("PushManager" in window)){toast("Admin push needs HTTPS and a supported browser","error");return;}
-    btn.disabled=true;const old=btn.innerHTML;
+    btn.disabled=true;
     try{
-        if(Notification.permission==="denied")throw new Error("Notifications are blocked in browser site settings.");
-        const permission=await Notification.requestPermission();if(permission!=="granted")throw new Error("Notification permission was not granted.");
         const reg=await navigator.serviceWorker.register("/sw.js",{scope:"/"});await navigator.serviceWorker.ready;
-        const kr=await fetch("/api/push/public-key",{cache:"no-store"});const kd=await kr.json();if(!kd.ok||!kd.enabled||!kd.public_key)throw new Error(kd.error||kd.message||"Push service is not ready.");
-        const expected=adminBase64KeyToBytes(kd.public_key);let sub=await reg.pushManager.getSubscription();
-        if(sub&&sub.options&&sub.options.applicationServerKey){const existing=new Uint8Array(sub.options.applicationServerKey);if(existing.length!==expected.length||!existing.every((v,i)=>v===expected[i])){await sub.unsubscribe();sub=null;}}
-        if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:expected});
-        const sr=await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:sub.toJSON(),user_agent:navigator.userAgent})});const sd=await sr.json();if(!sd.ok)throw new Error(sd.error||"Could not save admin device subscription");
-        toast("Payment alerts enabled on this admin device","success");if(status)status.textContent="This admin device will receive new payment alerts.";await refreshAdminPaymentAlerts();
-    }catch(e){toast(e.message||"Could not enable admin alerts","error");if(status)status.textContent=e.message||"Setup failed";}
-    finally{btn.disabled=false;if(!btn.innerHTML||btn.innerHTML.includes("fa-spinner"))btn.innerHTML=old;}
+        let sub=await reg.pushManager.getSubscription();
+        if(sub){
+            const response=await fetch("/api/push/unsubscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint})});
+            const data=await response.json();if(!data.ok)throw new Error(data.error||"Could not disable server subscription");
+            await sub.unsubscribe();toast("Payment alerts disabled on this admin device","success");
+        }else{
+            if(Notification.permission==="denied")throw new Error("Notifications are blocked in browser site settings. Allow this site there first.");
+            if(Notification.permission!=="granted"){
+                let permission=Notification.permission;
+                if(permission==="default")permission=await Notification.requestPermission();
+                if(permission!=="granted")throw new Error("Notification permission was not granted.");
+            }
+            const kr=await fetch("/api/push/public-key",{cache:"no-store"});const kd=await kr.json();if(!kd.ok||!kd.enabled||!kd.public_key)throw new Error(kd.error||kd.message||"Push service is not ready.");
+            const expected=adminBase64KeyToBytes(kd.public_key);
+            if(sub&&sub.options&&sub.options.applicationServerKey){const existing=new Uint8Array(sub.options.applicationServerKey);if(existing.length!==expected.length||!existing.every((v,i)=>v===expected[i])){await sub.unsubscribe();sub=null;}}
+            if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:expected});
+            const sr=await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:sub.toJSON(),user_agent:navigator.userAgent})});const sd=await sr.json();if(!sd.ok)throw new Error(sd.error||"Could not save admin device subscription");
+            toast("Payment alerts enabled on this admin device","success");
+        }
+        await refreshAdminPaymentAlerts();
+    }catch(e){toast(e.message||"Could not update admin alerts","error");if(status)status.textContent=e.message||"Setup failed";}
+    finally{btn.disabled=false;}
 }
 
 function showAdminContent(){
@@ -1048,11 +1075,13 @@ function showAdminContent(){
         loadAdminPushCenter();
         if(_currentAdminPage==="audit" && _auditOffset===0) loadAuditLogs();
         if(_currentAdminPage==="users") loadUsers();
+        if(_currentAdminPage==="security") loadSecurityStatus();
+        if(_currentAdminPage==="database") { loadDatabaseStatus(); loadDatabaseBackups(); }
     }, 5000);
 }
 
 async function refreshAll(){
-    await Promise.allSettled([loadStats(),loadSquads(),loadLogs(),loadEngineSettings(),loadCoupons(),loadUsers(),loadNotices(),loadHistory(),loadSiteSettings(),loadPayments(),loadSupportTickets(),loadAdminPushCenter(),loadSiteControls(),loadSecurityStatus(),loadAuditLogs(),loadDatabaseStatus()]);
+    return await Promise.allSettled([loadStats(),loadSquads(),loadLogs(),loadEngineSettings(),loadCoupons(),loadUsers(),loadNotices(),loadHistory(),loadSiteSettings(),loadPayments(),loadSupportTickets(),loadAdminPushCenter(),loadSiteControls(),loadSecurityStatus(),loadAuditLogs(),loadDatabaseStatus(),loadDatabaseBackups()]);
 }
 
 async function checkSession(){
@@ -1778,7 +1807,7 @@ async function loadUsers(){
             const seen=u.last_seen?new Date(Number(u.last_seen)*1000).toLocaleString():"Never seen";
             return `<div class="row" style="flex-wrap:wrap;gap:10px">
                 <div style="flex:1;min-width:220px"><div class="user-name">${esc(u.username)} <span style="color:#ecd084;font-family:JetBrains Mono,monospace;font-size:12px">(${Number(u.credits||0).toLocaleString()} cr)</span> <span class="user-state-tag ${u.online?'':'banned'}">${u.online?'ONLINE':'OFFLINE'}</span></div>
-                    <div class="user-meta">${(u.guilds||[]).length} squads launched · ${esc(u.ip||"No IP recorded")} · ${esc(u.device||"Unknown device")}<br>Last seen: ${esc(seen)}${u.last_path?" · "+esc(u.last_path):""}<br><span class="user-state-tag ${isBanned?'banned':''}">${esc(banLabel)}</span>${isBanned&&ban.reason?`<br>Reason: ${esc(ban.reason)}`:""}</div></div>
+                    <div class="user-meta">${(u.guilds||[]).length} squads launched · ${esc(u.ip||"No IP recorded")} · ${esc(u.device||"Unknown device")} · ${esc(u.location||u.country||"Location pending")}<br>Last seen: ${esc(seen)}${u.last_path?" · "+esc(u.last_path):""}<br><span class="user-state-tag ${isBanned?'banned':''}">${esc(banLabel)}</span>${isBanned&&ban.reason?`<br>Reason: ${esc(ban.reason)}`:""}</div></div>
                 <div class="user-credit-inline"><input id="credit-inline-${esc(u.username)}" type="number" min="-9007199254740991" max="9007199254740991" step="1" value="10" aria-label="Custom credit adjustment for ${esc(u.username)}"><button class="adm-sm gold" type="button" onclick="applyInlineCredit('${esc(u.username)}')"><i class="fa-solid fa-coins"></i> Apply</button></div>
                 <div class="adm-acts">
                     <button class="adm-sm" type="button" onclick="admQuickCredit('${esc(u.username)}',10)">+10</button>
@@ -1805,7 +1834,7 @@ async function loadHistory(loadOlder=false){
             const ts = h.at ? new Date(h.at*1000).toLocaleString() : "—";
             return `<div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:10px">
                 <div style="flex:1;min-width:240px"><div class="user-name">@${esc(h.username)} → ${esc(h.guild_name || h.guild_id || "Unknown guild")}</div>
-                    <div class="user-meta">Launch ID: ${esc(h.launch_id||"—")} · Guild ID: ${esc(h.guild_id||"—")} · Group ID: ${esc(h.group_id||"Pending")}<br>${esc(h.region||"BD")} · ${Number(h.account_count||h.count||0)} bots · ${Number(h.credits_spent||0)} credit(s) spent · ${esc(h.status||"recorded")}<br>Credit balance: ${h.credits_before==null?"—":Number(h.credits_before).toLocaleString()} → ${h.credits_after==null?"—":Number(h.credits_after).toLocaleString()}<br>Source IP: ${esc(h.ip||"Not recorded")} · ${esc(h.device||"Unknown device")}<br>${esc(h.user_agent||"No user-agent captured")}<br>${h.finished_at?"Finished: "+esc(new Date(Number(h.finished_at)*1000).toLocaleString()):"Processing…"}${h.failure_reason?"<br>Failure: "+esc(h.failure_reason):""}<br>${ts}</div></div>
+                    <div class="user-meta">Launch ID: ${esc(h.launch_id||"—")} · Guild ID: ${esc(h.guild_id||"—")} · Group ID: ${esc(h.group_id||"Pending")}<br>${esc(h.region||"BD")} · ${Number(h.account_count||h.count||0)} bots · ${Number(h.credits_spent||0)} credit(s) spent · ${esc(h.status||"recorded")}<br>Credit balance: ${h.credits_before==null?"—":Number(h.credits_before).toLocaleString()} → ${h.credits_after==null?"—":Number(h.credits_after).toLocaleString()}<br>Source IP: ${esc(h.ip||"Not recorded")} · ${esc(h.location||h.country||"Location pending")} · ${esc(h.device||"Unknown device")}<br>${esc(h.user_agent||"No user-agent captured")}<br>${h.finished_at?"Finished: "+esc(new Date(Number(h.finished_at)*1000).toLocaleString()):"Processing…"}${h.failure_reason?"<br>Failure: "+esc(h.failure_reason):""}<br>${ts}</div></div>
             </div>`;
         }).join("");
         if(loadOlder&&rowHtml)box.insertAdjacentHTML("beforeend",rowHtml);else box.innerHTML=rowHtml||'<div class="empty"><i class="fa-solid fa-clock-rotate-left"></i>No history yet</div>';
@@ -1855,15 +1884,15 @@ async function loadSecurityStatus(){
         if(summary)summary.innerHTML=`<i class="fa-solid fa-shield-halved"></i><div><b>Owner Authenticator:</b> ${d.two_factor?"Enabled":"Not configured"}<br><b>Password last changed:</b> ${esc(changed)}<br><b>Permanent IP blocks:</b> ${Number((d.permanent_ip_bans||[]).length)} shown</div>`;
         const siteList=document.getElementById("site-ip-bans-list"),clientList=document.getElementById("known-admin-clients-list");
         const siteBans=Array.isArray(d.site_ip_bans)?d.site_ip_bans:[];
-        if(siteList)siteList.innerHTML=siteBans.length?siteBans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.username||"Visitor")} · ${esc(item.reason||"Blocked")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip)}','${esc(item.username||"")}',true)"><i class="fa-solid fa-unlock"></i> Unblock</button></div>`).join(""):'<div class="empty">No manually blocked website IPs.</div>';
+        if(siteList)siteList.innerHTML=siteBans.length?siteBans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.username||"Visitor")} · ${esc(item.location||item.country||"Location pending")} · ${esc(item.reason||"Blocked")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip)}','${esc(item.username||"")}',true)"><i class="fa-solid fa-unlock"></i> Unblock</button></div>`).join(""):'<div class="empty">No manually blocked website IPs.</div>';
         const clients=Array.isArray(d.known_admin_clients)?d.known_admin_clients:[];
-        if(clientList)clientList.innerHTML=clients.length?clients.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")}</b><small>${esc(item.device||"Unknown browser")} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div></div>`).join(""):'<div class="empty">No admin access clients recorded yet.</div>';
+        if(clientList)clientList.innerHTML=clients.length?clients.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")}</b><small>${esc(item.device||"Unknown browser")} · ${esc(item.location||item.country||"Location pending")} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div></div>`).join(""):'<div class="empty">No admin access clients recorded yet.</div>';
         const pageVisits=Array.isArray(d.admin_login_page_visits)?d.admin_login_page_visits:[],pageVisitList=document.getElementById("admin-login-page-visits-list");
-        if(pageVisitList)pageVisitList.innerHTML=pageVisits.length?pageVisits.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")} <span class="user-state-tag banned">LOGIN PAGE VISIT</span></b><small>${esc(item.device||"Unknown browser")} · Visits: ${Number(item.visit_count||0)} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"} · Last alert: ${item.last_alert_at?new Date(item.last_alert_at*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip||"")}','',false)"><i class="fa-solid fa-ban"></i> Block IP</button></div>`).join(""):'<div class="empty">No unauthenticated admin login-page visits recorded.</div>';
+        if(pageVisitList)pageVisitList.innerHTML=pageVisits.length?pageVisits.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")} <span class="user-state-tag banned">LOGIN PAGE VISIT</span></b><small>${esc(item.device||"Unknown browser")} · ${esc(item.location||item.country||"Location pending")} · Visits: ${Number(item.visit_count||0)} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"} · Last alert: ${item.last_alert_at?new Date(item.last_alert_at*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip||"")}','',false)"><i class="fa-solid fa-ban"></i> Block IP</button></div>`).join(""):'<div class="empty">No unauthenticated admin login-page visits recorded.</div>';
         const bans=Array.isArray(d.permanent_ip_bans)?d.permanent_ip_bans:[];
         if(list){
             if(!bans.length){list.innerHTML='<div class="empty"><i class="fa-solid fa-shield-check"></i>No permanently blocked IP addresses.</div>';}
-            else list.innerHTML=bans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.reason||"Admin login protection")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"} · ${Number(item.attempts||3)} failed attempts</small></div><button class="adm-sm gold" type="button" onclick="releaseAdminIp('${esc(item.ip)}')"><i class="fa-solid fa-unlock"></i> Release IP</button></div>`).join("");
+            else list.innerHTML=bans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.location||item.country||"Location pending")} · ${esc(item.reason||"Admin login protection")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"} · ${Number(item.attempts||3)} failed attempts</small></div><button class="adm-sm gold" type="button" onclick="releaseAdminIp('${esc(item.ip)}')"><i class="fa-solid fa-unlock"></i> Release IP</button></div>`).join("");
         }
     }catch(e){if(summary)summary.innerHTML=`<i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.message||"Security status unavailable")}</div>`;}
 }
@@ -1880,24 +1909,71 @@ async function toggleUserIPBan(ip,username,isBanned,userAgent=""){
     try{const endpoint=isBanned?"/api/admin/security/ip-unban":"/api/admin/security/ip-ban";const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip,username,user_agent:userAgent,reason:`Blocked from All Users for @${username}`})});const d=await r.json();if(!d.ok)throw new Error(d.error||"IP action failed");toast(isBanned?"IP access restored":"IP blocked across the website", "success");await Promise.all([loadUsers(),loadSecurityStatus(),loadAuditLogs()]);}catch(e){toast(e.message||"Network error","error");}
 }
 let _auditOffset=0,_auditFilterKey="";
+function auditLocation(item){return item.location||item.country||"Location pending";}
+function auditTimestamp(value){return value?new Date(Number(value)*1000).toLocaleString():"—";}
+async function refreshAuditLogs(button){return runRefreshAction(button,loadAuditLogs);}
 async function loadAuditLogs(loadOlder=false){
     const box=document.getElementById("audit-logs-box"),presenceBox=document.getElementById("audit-presence-box");if(!box||!presenceBox)return;
-    try{const category=document.getElementById("audit-filter")?.value||"all",q=document.getElementById("audit-search")?.value||"",filterKey=category+"\n"+q;if(!loadOlder||filterKey!==_auditFilterKey){_auditOffset=0;_auditFilterKey=filterKey;}const url="/api/admin/audit?limit=300&offset="+_auditOffset+"&category="+encodeURIComponent(category)+"&q="+encodeURIComponent(q);const r=await fetch(url,{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not load audit logs");
-      document.getElementById("audit-total").textContent=Number(d.total||0).toLocaleString();document.getElementById("audit-online").textContent=Number(d.online_users||0).toLocaleString();document.getElementById("audit-presence-total").textContent=(d.presence||[]).length.toLocaleString();
-      const presence=Array.isArray(d.presence)?d.presence:[];presenceBox.innerHTML=presence.length?presence.map(v=>`<div class="row" style="flex-wrap:wrap"><div style="flex:1;min-width:180px"><div class="user-name">${esc(v.username||"Anonymous visitor")} <span class="user-state-tag ${v.online?'':'banned'}">${v.online?'ONLINE':'OFFLINE'}</span></div><div class="user-meta">${esc(v.ip||"IP unavailable")} · ${esc(v.device||"Unknown device")} · Last seen ${v.last_seen?new Date(Number(v.last_seen)*1000).toLocaleString():"—"}<br>${esc(v.last_path||"No page recorded")}<br>${esc(v.user_agent||"")}</div></div></div>`).join(""):'<div class="empty">No visitor presence records yet.</div>';
-      const logs=Array.isArray(d.logs)?d.logs:[];const logHtml=logs.map(x=>`<div class="row" style="align-items:flex-start;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div class="user-name">${esc(x.action||"Event")} <span class="user-state-tag">${esc(x.category||"event")}</span></div><div class="user-meta">${esc(x.actor||"anonymous")} · ${esc(x.ip||"IP unavailable")} · ${esc(x.device||"Unknown device")}<br>${esc(x.method||"GET")} ${esc(x.path||"")} · ${x.occurred_at?new Date(Number(x.occurred_at)*1000).toLocaleString():"—"}<br>${esc(x.user_agent||"")}<br>${esc(JSON.stringify(x.details||{}))}</div></div></div>`).join("");if(loadOlder&&logHtml)box.insertAdjacentHTML("beforeend",logHtml);else box.innerHTML=logHtml||'<div class="empty">No audit events match the selected filter.</div>';_auditOffset=Number(d.next_offset||0);const more=document.getElementById("audit-load-more");if(more){more.hidden=!d.has_more;more.textContent=`Load Older Events (${Math.max(0,Number(d.matched_total||0)-_auditOffset).toLocaleString()} remaining)`;}
+    try{
+        const category=document.getElementById("audit-filter")?.value||"all",q=document.getElementById("audit-search")?.value||"",filterKey=category+"\n"+q;
+        if(!loadOlder||filterKey!==_auditFilterKey){_auditOffset=0;_auditFilterKey=filterKey;}
+        const url="/api/admin/audit?limit=120&offset="+_auditOffset+"&category="+encodeURIComponent(category)+"&q="+encodeURIComponent(q);
+        const r=await fetch(url,{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not load audit logs");
+        document.getElementById("audit-total").textContent=Number(d.total||0).toLocaleString();
+        document.getElementById("audit-online").textContent=Number(d.online_users||0).toLocaleString();
+        document.getElementById("audit-presence-total").textContent=(d.presence||[]).length.toLocaleString();
+        const presence=Array.isArray(d.presence)?d.presence:[];
+        presenceBox.innerHTML=presence.length?presence.map(v=>{
+            const isAnon=Boolean(v.is_anonymous)||String(v.username||"").startsWith("Anonymous visitor");
+            return `<article class="audit-presence-card"><div class="audit-presence-top"><div class="audit-visitor-name"><i class="fa-solid ${isAnon?'fa-user-secret':'fa-user'}"></i><b>${esc(v.username||"Anonymous visitor")}</b></div><span class="audit-status ${v.online?'online':'offline'}"><i></i>${v.online?'ONLINE':'OFFLINE'}</span></div><div class="audit-ip-line"><i class="fa-solid fa-network-wired"></i><code>${esc(v.ip||"IP unavailable")}</code></div><div class="audit-location"><i class="fa-solid fa-location-dot"></i>${esc(auditLocation(v))}</div><div class="audit-meta-grid"><span><i class="fa-solid fa-laptop-mobile"></i>${esc(v.device||"Unknown device")}</span><span><i class="fa-regular fa-clock"></i>Seen ${esc(auditTimestamp(v.last_seen))}</span><span class="audit-path"><i class="fa-solid fa-arrow-pointer"></i>${esc(v.last_path||"No page recorded")}</span></div><div class="audit-visitor-foot">First visit: ${esc(auditTimestamp(v.first_seen))}${v.isp?' · '+esc(v.isp):''}</div></article>`;
+        }).join(""):'<div class="empty audit-empty">No visitor presence records yet. New visits will appear here automatically.</div>';
+        const logs=Array.isArray(d.logs)?d.logs:[];
+        const logHtml=logs.map(x=>{
+            const categoryName=String(x.category||"event").replace(/_/g," ");
+            return `<article class="audit-event-card"><div class="audit-event-top"><div class="audit-event-title"><b>${esc(x.action||"Event")}</b><span class="audit-category" data-category="${esc(x.category||"activity")}">${esc(categoryName)}</span></div><time>${esc(auditTimestamp(x.occurred_at))}</time></div><div class="audit-event-details"><span><i class="fa-solid fa-user"></i>${esc(x.actor||"anonymous")}</span><span><i class="fa-solid fa-network-wired"></i>${esc(x.ip||"IP unavailable")}</span><span><i class="fa-solid fa-location-dot"></i>${esc(auditLocation(x))}</span><span><i class="fa-solid fa-laptop"></i>${esc(x.device||"Unknown device")}</span><span class="audit-request"><i class="fa-solid fa-arrow-right-arrow-left"></i>${esc(x.method||"GET")} ${esc(x.path||"/")}</span></div><details class="audit-more"><summary>View event details and browser information</summary><div class="audit-more-content"><div><b>Browser / User agent</b><p>${esc(x.user_agent||"Not recorded")}</p></div><div><b>Event metadata</b><pre>${esc(JSON.stringify(x.details||{},null,2))}</pre></div><div><b>Event ID</b><code>#${Number(x.id||0)}</code></div></div></details></article>`;
+        }).join("");
+        if(loadOlder&&logHtml)box.insertAdjacentHTML("beforeend",logHtml);else box.innerHTML=logHtml||'<div class="empty audit-empty">No audit events match this filter.</div>';
+        const matched=document.getElementById("audit-matched-count");if(matched)matched.textContent=`${Number(d.matched_total||0).toLocaleString()} matching events`;
+        _auditOffset=Number(d.next_offset||0);const more=document.getElementById("audit-load-more");if(more){more.hidden=!d.has_more;more.textContent=`Load Older Events (${Math.max(0,Number(d.matched_total||0)-_auditOffset).toLocaleString()} remaining)`;}
     }catch(e){box.innerHTML=`<div class="empty">${esc(e.message||"Audit log unavailable")}</div>`;}
 }
 async function loadDatabaseStatus(){
     const el=document.getElementById("database-health");if(!el)return;
-    try{const r=await fetch("/api/admin/database/status",{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Database status unavailable");const fmt=n=>{n=Number(n||0);return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(2)+" MB"};el.innerHTML=`<i class="fa-solid fa-database"></i><div><b>${esc(d.engine)}</b><br>Database: ${esc(d.database_file)} · ${fmt(d.database_bytes)}<br>Storage directory: ${esc(d.data_directory)}<br>Stored records: ${Number(d.stored_records||0).toLocaleString()} · Audit events: ${Number(d.audit_events||0).toLocaleString()} · Launch history: ${Number(d.launch_records||0).toLocaleString()} · IP blocks: ${Number(d.ip_blocks||0)}<br>Last backup: ${d.last_backup?new Date(Number(d.last_backup)*1000).toLocaleString():"No backup yet"}<br>Persistent volume: <b>${d.persistent_volume_configured?"Configured by environment":"Not confirmed — configure DATA_DIR on a persistent volume"}</b></div>`;}catch(e){el.innerHTML=`<i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.message||"Database health unavailable")}</div>`;}
+    try{const r=await fetch("/api/admin/database/status?_="+Date.now(),{cache:"no-store"});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Database status unavailable");
+        const fmt=n=>{n=Number(n||0);return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(2)+" MB"};
+        el.innerHTML=`<i class="fa-solid fa-database"></i><div><b>${esc(d.engine)}</b><br>Database: ${esc(d.database_file)} · ${fmt(d.database_bytes)}<br>Storage directory: ${esc(d.data_directory)}<br>Storage mode: <b>${esc(d.storage_mode||"Application data path")}</b><br>Stored records: ${Number(d.stored_records||0).toLocaleString()} · Audit events: ${Number(d.audit_events||0).toLocaleString()} · Launch history: ${Number(d.launch_records||0).toLocaleString()} · IP blocks: ${Number(d.ip_blocks||0)}<br>Last backup: ${d.last_backup?new Date(Number(d.last_backup)*1000).toLocaleString():"No backup yet"}</div>`;
+    }catch(e){el.innerHTML=`<i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.message||"Database health unavailable")}</div>`;throw e;}
+}
+async function loadDatabaseBackups(){
+    const box=document.getElementById("database-backup-list"),download=document.getElementById("database-backup-download");if(!box)return;
+    const r=await fetch("/api/admin/database/backups?_="+Date.now(),{cache:"no-store"});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Backup list unavailable");
+    if(download)download.disabled=!d.latest;
+    const fmt=n=>{n=Number(n||0);return n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(2)+" MB"};
+    box.innerHTML=(d.backups||[]).length?d.backups.map(item=>`<div class="database-backup-row"><div><b><i class="fa-solid fa-file-zipper"></i>${esc(item.name)}</b><small>${esc(new Date(Number(item.created)*1000).toLocaleString())} · ${fmt(item.size)}</small></div><button class="adm-sm gold" type="button" onclick="downloadDatabaseBackup('${esc(item.name)}')"><i class="fa-solid fa-download"></i> Download</button></div>`).join(""):'<div class="empty">No backup created yet. Use “Create Backup Now” to create the first backup.</div>';
+}
+async function refreshDatabaseHealth(button){
+    if(button){button.disabled=true;button.classList.add("refreshing");}
+    try{await Promise.all([loadDatabaseStatus(),loadDatabaseBackups()]);toast("Database health refreshed","success");}
+    catch(e){toast(e.message||"Database health refresh failed","error");}
+    finally{if(button){button.disabled=false;button.classList.remove("refreshing");}}
+}
+async function createDatabaseBackup(button){
+    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Creating Backup';}
+    try{const r=await fetch("/api/admin/database/backup/create",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Backup creation failed");toast("Backup created successfully","success");await Promise.all([loadDatabaseStatus(),loadDatabaseBackups()]);}
+    catch(e){toast(e.message||"Could not create backup","error");}
+    finally{if(button){button.disabled=false;button.classList.remove("refreshing");button.innerHTML='<i class="fa-solid fa-box-archive"></i> Create Backup Now';}}
+}
+function downloadDatabaseBackup(name){if(!/^database-backup-[a-z0-9-]+\.zip$/i.test(String(name||""))){toast("Invalid backup file","error");return;}window.location.href="/api/admin/database/backup/"+encodeURIComponent(name);}
+async function downloadLatestDatabaseBackup(button){
+    try{const r=await fetch("/api/admin/database/backups",{cache:"no-store"});const d=await r.json();if(!r.ok||!d.ok||!d.latest)throw new Error("No backup is available yet");downloadDatabaseBackup(d.latest.name);}
+    catch(e){toast(e.message||"Could not find the latest backup","error");}
 }
 
 const refreshButton=document.getElementById("refresh-admin");
 async function manualRefreshAdmin(){
     refreshButton.disabled=true;refreshButton.classList.add("refreshing");
     refreshButton.innerHTML='<i class="fa-solid fa-circle-notch fa-spin"></i> Refreshing';
-    try{await refreshAll();toast("All admin data refreshed","success");}
+    try{const results=await refreshAll();const failed=results.some(item=>item.status==="rejected");toast(failed?"Some admin data could not be refreshed":"All admin data refreshed",failed?"error":"success");}
     catch(e){toast("Some admin data could not be refreshed","error");}
     finally{refreshButton.disabled=false;refreshButton.classList.remove("refreshing");refreshButton.innerHTML='<i class="fa-solid fa-rotate"></i> Refresh data';}
 }
@@ -1920,5 +1996,63 @@ document.getElementById("pw-toggle").addEventListener("click",()=>{
     password.type=visible?"text":"password";button.setAttribute("aria-pressed",String(visible));button.setAttribute("aria-label",visible?"Hide password":"Show password");button.innerHTML=visible?'<i class="fa-solid fa-eye-slash"></i>':'<i class="fa-solid fa-eye"></i>';
 });
 </script>
+
+<script>
+(()=>{let last=0;async function beat(){if(document.visibilityState!=="visible"||Date.now()-last<20000)return;last=Date.now();try{await fetch("/api/presence/heartbeat",{method:"POST",credentials:"same-origin",cache:"no-store"})}catch(e){}}beat();setInterval(beat,20000);document.addEventListener("visibilitychange",beat)})();
+</script>
+<style id="matrix-admin-audit-database-polish">
+/* Unified dark selects: consistent on Chrome Android, desktop Chrome and Firefox. */
+#admin-content select:not(.push-user-select),#ban-modal select:not(.push-user-select){
+  width:100%;min-width:0;min-height:44px;padding:0 42px 0 13px;border:1px solid rgba(216,225,238,.16);border-radius:12px;
+  color:#edf4f7;background-color:#111720;appearance:none;-webkit-appearance:none;outline:none;color-scheme:dark;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%2378e5af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 13px center;background-size:16px;box-shadow:inset 0 1px rgba(255,255,255,.035);font:700 12px/1.2 Inter,system-ui,sans-serif;cursor:pointer;
+}
+#admin-content select:not(.push-user-select):focus,#ban-modal select:not(.push-user-select):focus{border-color:#45e4a0;box-shadow:0 0 0 3px rgba(69,228,160,.11)}
+#admin-content select option,#ban-modal select option{background:#10161f;color:#eef3f7;padding:10px}
+#admin-content .push-user-select{color-scheme:dark;background-color:#111720;border-color:rgba(216,225,238,.16);color:#edf4f7}
+
+/* Responsive Audit Logs and Visitor Activity */
+#audit-logs-card{overflow:hidden}
+.audit-main-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.audit-heading{display:flex;align-items:center;gap:11px;min-width:0}
+.audit-subtitle{margin-top:4px;color:#8996a6;font-size:10px;line-height:1.5}
+.audit-refresh{display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.audit-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:0 18px 18px}
+.audit-stat{min-width:0;padding:14px 15px;border:1px solid rgba(220,230,245,.09);border-radius:13px;background:linear-gradient(145deg,rgba(36,45,57,.57),rgba(14,19,26,.68))}
+.audit-stat span{display:block;color:#97a4b4;font-size:9px;font-weight:850;letter-spacing:.9px;text-transform:uppercase}
+.audit-stat b{display:block;margin-top:6px;color:#65e7ad;font:900 clamp(19px,2.5vw,25px)/1.1 'JetBrains Mono',monospace}
+.audit-toolbar{display:grid;grid-template-columns:minmax(180px,250px) minmax(220px,1fr) auto;align-items:end;gap:12px;margin:0 18px 18px;padding:15px;border:1px solid rgba(220,230,245,.1);border-radius:14px;background:rgba(3,7,12,.38)}
+.audit-toolbar .field{min-width:0;margin:0}.audit-toolbar .field label{display:block;margin:0 0 7px;color:#aeb9c7;font-size:10px;font-weight:850;letter-spacing:.25px}
+.audit-toolbar input{width:100%;min-width:0;height:44px;padding:0 13px;border:1px solid rgba(216,225,238,.16);border-radius:12px;background:#0d131b;color:#eff4f8;font-size:12px;outline:none}
+.audit-toolbar input:focus{border-color:#45e4a0;box-shadow:0 0 0 3px rgba(69,228,160,.1)}
+.audit-apply{height:44px;min-width:112px;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.audit-section{padding:0 18px 18px}.audit-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 11px}
+.audit-section-head h3{margin:0;color:#edf3f8;font-size:13px;font-weight:900}.audit-section-head p{margin:4px 0 0;color:#8996a6;font-size:10px;line-height:1.45}
+.audit-live{display:inline-flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid rgba(69,228,160,.2);border-radius:99px;background:rgba(69,228,160,.07);color:#75eab4;font-size:9px;font-weight:900;letter-spacing:1px}
+.audit-live i,.audit-status i{width:7px;height:7px;border-radius:50%;background:#53e7a2;box-shadow:0 0 10px rgba(83,231,162,.65)}
+.audit-presence-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-height:460px;overflow:auto;padding:2px 3px 4px}
+.audit-presence-card,.audit-event-card{min-width:0;border:1px solid rgba(216,225,238,.1);border-radius:14px;background:linear-gradient(145deg,rgba(22,29,39,.82),rgba(11,15,22,.9));box-shadow:inset 0 1px rgba(255,255,255,.025)}
+.audit-presence-card{padding:13px 14px}.audit-presence-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.audit-visitor-name{display:flex;align-items:center;gap:8px;min-width:0;color:#eef4f8}.audit-visitor-name i{color:#66e5aa}.audit-visitor-name b{overflow-wrap:anywhere;font-size:12px}
+.audit-status{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border-radius:99px;font-size:8px;font-weight:950;letter-spacing:.75px;white-space:nowrap}
+.audit-status.online{background:rgba(68,230,155,.1);color:#6deab1}.audit-status.offline{background:rgba(160,170,185,.1);color:#9ca8b7}.audit-status.offline i{background:#7e8998;box-shadow:none}
+.audit-ip-line,.audit-location{display:flex;align-items:center;gap:8px;min-width:0;margin-top:10px;color:#aeb9c8;font-size:10px;overflow-wrap:anywhere}.audit-ip-line i,.audit-location i{flex:0 0 auto;color:#60e5aa}.audit-ip-line code{color:#e3ecf4;font:700 11px 'JetBrains Mono',monospace;overflow-wrap:anywhere}
+.audit-meta-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:11px}.audit-meta-grid span{display:flex;align-items:flex-start;gap:6px;min-width:0;color:#8e9aaa;font-size:9px;line-height:1.45;overflow-wrap:anywhere}.audit-meta-grid i{flex:0 0 auto;margin-top:1px;color:#8794a4}.audit-meta-grid .audit-path{grid-column:1/-1}.audit-visitor-foot{margin-top:11px;padding-top:9px;border-top:1px solid rgba(220,230,245,.07);color:#778495;font-size:9px;line-height:1.45;overflow-wrap:anywhere}
+.audit-event-list{display:grid;gap:9px;max-height:750px;overflow:auto;padding:2px 3px 4px}
+.audit-event-card{padding:13px 14px}.audit-event-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.audit-event-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.audit-event-title b{color:#eff4f9;font-size:12px;overflow-wrap:anywhere}.audit-event-top time{flex:0 0 auto;color:#8c98a8;font-size:9px;text-align:right}
+.audit-category{display:inline-flex;align-items:center;padding:4px 8px;border:1px solid rgba(120,138,160,.22);border-radius:99px;background:rgba(100,120,145,.09);color:#b7c4d2;font-size:8px;font-weight:900;letter-spacing:.45px;text-transform:uppercase}
+.audit-category[data-category="security"]{border-color:rgba(255,120,141,.25);background:rgba(255,120,141,.08);color:#ffa2b0}.audit-category[data-category="authentication"]{border-color:rgba(99,178,255,.24);background:rgba(99,178,255,.08);color:#9bd0ff}.audit-category[data-category="visit"]{border-color:rgba(69,228,160,.2);background:rgba(69,228,160,.07);color:#7debb7}.audit-category[data-category="database"]{border-color:rgba(168,121,255,.24);background:rgba(168,121,255,.08);color:#c5a7ff}
+.audit-event-details{display:flex;flex-wrap:wrap;gap:8px 15px;margin-top:10px}.audit-event-details span{display:inline-flex;align-items:center;gap:6px;min-width:0;color:#9ba8b8;font-size:9px;overflow-wrap:anywhere}.audit-event-details i{color:#62dfa6}.audit-event-details .audit-request{flex-basis:100%;color:#d0d9e2;font-family:'JetBrains Mono',monospace;font-size:9px}
+.audit-more{margin-top:10px;border-top:1px solid rgba(220,230,245,.07);padding-top:8px}.audit-more summary{cursor:pointer;color:#8fe2b6;font-size:9px;font-weight:850;list-style:none}.audit-more summary::-webkit-details-marker{display:none}.audit-more summary:after{content:'＋';float:right;color:#70dfa9}.audit-more[open] summary:after{content:'−'}.audit-more-content{display:grid;gap:9px;margin-top:10px}.audit-more-content b{display:block;margin-bottom:4px;color:#aebaca;font-size:9px}.audit-more-content p,.audit-more-content pre{margin:0;color:#8e9aaa;font:9px/1.55 'JetBrains Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}.audit-more-content pre{max-height:190px;overflow:auto;padding:10px;border:1px solid rgba(220,230,245,.08);border-radius:9px;background:#080d13}.audit-more-content code{color:#85e8b7;font:10px 'JetBrains Mono',monospace}
+.audit-load-wrap{display:flex;justify-content:center;padding:12px 0 0}.audit-count{color:#8895a5;font-size:9px}.audit-footnote{display:flex;gap:8px;align-items:flex-start;margin:0 18px 18px;padding:11px 13px;border:1px solid rgba(168,121,255,.14);border-radius:11px;background:rgba(168,121,255,.045);color:#909bb0;font-size:9px;line-height:1.55}.audit-footnote i{color:#b796ff;margin-top:1px;flex:0 0 auto}.audit-empty{grid-column:1/-1;padding:24px;text-align:center}
+.database-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:12px 0}.database-actions .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px}.database-actions .btn:disabled{opacity:.45;cursor:not-allowed}
+.database-backup-list{display:grid;gap:8px;margin:10px 0 16px}.database-backup-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:11px 13px;border:1px solid rgba(220,230,245,.09);border-radius:12px;background:rgba(7,11,17,.42)}.database-backup-row>div{min-width:0}.database-backup-row b{display:block;color:#e9f0f6;font-size:10px;overflow-wrap:anywhere}.database-backup-row b i{margin-right:7px;color:#66e3a8}.database-backup-row small{display:block;margin-top:5px;color:#8d9aab;font-size:9px}.database-warning{border-radius:12px}
+@media(max-width:900px){.audit-toolbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.audit-apply{grid-column:1/-1;width:100%}.audit-presence-grid{grid-template-columns:1fr}}
+@media(max-width:600px){.audit-main-head{align-items:flex-start}.audit-main-head .audit-refresh{width:100%}.audit-stats{gap:7px;padding:0 12px 13px}.audit-stat{padding:11px 10px}.audit-stat span{font-size:8px;letter-spacing:.3px}.audit-stat b{font-size:19px}.audit-toolbar{grid-template-columns:minmax(0,1fr);gap:10px;margin:0 12px 14px;padding:12px}.audit-apply{grid-column:auto}.audit-section{padding:0 12px 14px}.audit-section-head{align-items:flex-start}.audit-section-head p{font-size:9px}.audit-presence-grid{max-height:480px;grid-template-columns:minmax(0,1fr)}.audit-event-list{max-height:760px}.audit-event-top{display:block}.audit-event-top time{display:block;margin-top:6px;text-align:left}.audit-event-details{gap:8px 10px}.audit-footnote{margin:0 12px 14px}.database-actions{display:grid;grid-template-columns:1fr}.database-actions .btn{width:100%}.database-backup-row{align-items:flex-start}.database-backup-row .adm-sm{flex:0 0 auto}}
+@media(min-width:761px){#audit-logs-card{max-width:100%}.audit-presence-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:380px){.audit-stats{grid-template-columns:1fr 1fr}.audit-stat:last-child{grid-column:1/-1}.audit-meta-grid{grid-template-columns:1fr}.audit-meta-grid .audit-path{grid-column:auto}.audit-event-details span{flex-basis:100%}.database-backup-row{flex-direction:column}.database-backup-row .adm-sm{width:100%}}
+</style>
+
 </body>
 </html>
