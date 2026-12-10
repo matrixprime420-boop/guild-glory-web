@@ -12,3 +12,8 @@ __pycache__/
 *.sqlite3-shm
 vapid_private.pem
 vapid_private_env.pem
+
+# Local integration secrets (never commit)
+.env
+.env.*
+!.env.example

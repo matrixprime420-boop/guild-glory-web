@@ -11,6 +11,7 @@ import hmac
 import itertools
 import ipaddress
 import importlib.util
+import io
 import json
 import os
 import random
@@ -76,6 +77,7 @@ import StartMatch_pb2
 import reqClan_pb2
 import infoClan_pb2
 from message_ids import MESSAGE_ID_TO_NAME
+import deployment_integrations as deployment_integrations
 
 # Configure durable storage before importing helper modules that define file paths.
 _PRE_IMPORT_CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -565,6 +567,8 @@ def _storage_init() -> None:
         conn.execute("CREATE TABLE IF NOT EXISTS launch_history (record_key TEXT PRIMARY KEY, username TEXT NOT NULL, launch_at REAL NOT NULL, updated_at REAL NOT NULL, record_json TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_launch_history_time ON launch_history(launch_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_launch_history_user ON launch_history(username, launch_at DESC)")
+        conn.execute("CREATE TABLE IF NOT EXISTS deployment_history (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at REAL NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, details_json TEXT NOT NULL)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_deployment_history_time ON deployment_history(occurred_at DESC)")
 
     # Copy old source-root JSON data and team files into the new persistent folder.
     known_files = ["accounts.json", "token_cache.json", "devices.json", "glory.json", "clan_state.json", "clan_history.json", "users.json", "coupons.json", "notices.json", "site_settings.json", "payments.json", "support_tickets.json", "push_subscriptions.json", "user_notifications.json", "push_history.json", "site_controls.json", "admin_security.json", "admin_login_guard.json"]
@@ -1142,6 +1146,29 @@ def _serve_user_template(path: str, include_announcement: bool = True) -> aiohtt
     try:
         with open(path, "r", encoding="utf-8") as f:
             html = f.read()
+        if os.path.basename(path).lower() == "login.html":
+            html = re.sub(r"<title>.*?</title>", "<title>Matrix Cheats | Matrix Glory Official Website</title>", html, count=1, flags=re.I | re.S)
+            seo_head = (
+                '<link rel="icon" href="/favicon.ico" sizes="any">'
+                '<link rel="icon" type="image/png" sizes="48x48" href="/assets/favicon-48.png">'
+                '<link rel="apple-touch-icon" href="/assets/favicon-180.png">'
+                '<link rel="canonical" href="https://matrix-cheats.xyz/">'
+                '<meta name="description" content="Visit the official Matrix Cheats website. Access Matrix Glory tools, your account dashboard, product updates and customer support.">'
+                '<meta name="robots" content="index,follow,max-image-preview:large">'
+                '<meta property="og:type" content="website"><meta property="og:site_name" content="Matrix Cheats">'
+                '<meta property="og:title" content="Matrix Cheats | Matrix Glory">'
+                '<meta property="og:description" content="Official Matrix Cheats website for Matrix Glory tools, account access and support.">'
+                '<meta property="og:url" content="https://matrix-cheats.xyz/">'
+                '<meta property="og:image" content="https://matrix-cheats.xyz/assets/guild-emblem.png">'
+                '<meta property="og:locale" content="en_US">'
+                '<meta name="twitter:card" content="summary"><meta name="twitter:title" content="Matrix Cheats | Matrix Glory">'
+                '<meta name="twitter:description" content="Official Matrix Cheats website for Matrix Glory tools, account access and support.">'
+                '<meta name="twitter:image" content="https://matrix-cheats.xyz/assets/guild-emblem.png">'
+                '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Matrix Cheats","alternateName":"Matrix Glory","url":"https://matrix-cheats.xyz/"}</script>'
+            )
+            html = html.replace("</head>", seo_head + "</head>", 1)
+        else:
+            html = html.replace("</head>", '<link rel="icon" href="/favicon.ico" sizes="any"><meta name="robots" content="noindex,nofollow">' + "</head>", 1)
         injected = _LIVE_MAINTENANCE_SCRIPT
         if include_announcement and controls.get("update_message"):
             injected += _SITE_UPDATE_SCRIPT
@@ -3257,8 +3284,41 @@ async def serve_admin(request):
     path = os.path.join(TEMPLATES_DIR, "admin.html")
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
-            return aiohttp.web.Response(text=f.read(), content_type="text/html")
+            html = f.read()
+        html = html.replace("</head>", '<link rel="icon" href="/favicon.ico" sizes="any"><meta name="robots" content="noindex,nofollow"></head>', 1)
+        return aiohttp.web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
     return aiohttp.web.Response(text="<h1>JXE GLORY ADMIN</h1><p>admin.html not found</p>", content_type="text/html")
+
+
+async def serve_robots(request):
+    body = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /admin-panel\n"
+        "Disallow: /dashboard\n"
+        "Disallow: /index\n"
+        "Disallow: /api/\n"
+        "Sitemap: https://matrix-cheats.xyz/sitemap.xml\n"
+    )
+    return aiohttp.web.Response(text=body, content_type="text/plain", headers={"Cache-Control": "public, max-age=3600"})
+
+
+async def serve_sitemap(request):
+    body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + (
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">"
+        "<url><loc>https://matrix-cheats.xyz/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>"
+        "</urlset>"
+    )
+    return aiohttp.web.Response(text=body, content_type="application/xml", headers={"Cache-Control": "public, max-age=3600"})
+
+
+async def serve_favicon(request):
+    path = os.path.join(ASSETS_DIR, "favicon.ico")
+    if not os.path.isfile(path):
+        path = os.path.join(ASSETS_DIR, "favicon.png")
+    if os.path.isfile(path):
+        return aiohttp.web.FileResponse(path, headers={"Cache-Control": "public, max-age=604800"})
+    raise aiohttp.web.HTTPNotFound()
 
 
 async def api_ping(request):
@@ -4051,6 +4111,11 @@ async def api_register(request):
         body = await request.json()
     except Exception:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid request"}, status=400)
+    try:
+        await deployment_integrations.validate_turnstile(str(body.get("turnstile_token", "")), ip, "auth")
+    except deployment_integrations.IntegrationError as exc:
+        _audit_event("Cloudflare verification rejected registration", request, actor="anonymous", category="security", details={"reason": str(exc)[:160]})
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=403)
     u = str(body.get("username", "")).strip().lower()
     p = str(body.get("password", "")).strip()
     if not u or len(u) < 3 or len(u) > 32 or not re.fullmatch(r"[a-z0-9_.-]+", u) or len(p) < 4 or u in {"admin", "__admin__"}:
@@ -4070,7 +4135,14 @@ async def api_register(request):
     }
     save_users(users)
     _audit_event("Account registered", request, actor=u, category="authentication", details={"username": u})
-    return aiohttp.web.json_response({"ok": True})
+    token = _make_session_token()
+    _sessions[token] = {"username": u, "is_admin": False, "created": time.time()}
+    response = aiohttp.web.json_response({"ok": True, "signed_in": True})
+    device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
+    _record_presence_for_device(u, request, device_key)
+    _set_presence_device_cookie(response, request, device_key)
+    _set_admin_session_cookie(response, request, token)
+    return response
 
 
 async def api_login(request):
@@ -4081,6 +4153,11 @@ async def api_login(request):
         body = await request.json()
     except Exception:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid request"}, status=400)
+    try:
+        await deployment_integrations.validate_turnstile(str(body.get("turnstile_token", "")), ip, "auth")
+    except deployment_integrations.IntegrationError as exc:
+        _audit_event("Cloudflare verification rejected sign-in", request, actor="anonymous", category="security", details={"reason": str(exc)[:160]})
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=403)
     u = str(body.get("username", "")).strip().lower()
     p = str(body.get("password", "")).strip()
     users = load_users()
@@ -4149,6 +4226,8 @@ async def api_public_config(request):
         "payment_id": settings["payment_id"],
         "whatsapp_url": settings.get("whatsapp_url", ""),
         "telegram_url": settings.get("telegram_url", ""),
+        "turnstile_enabled": bool(deployment_integrations.cloudflare_config().get("site_key") and deployment_integrations.cloudflare_config().get("secret_key")),
+        "turnstile_site_key": deployment_integrations.cloudflare_config().get("site_key", ""),
         "regions": [
             {"code": code, "label": label}
             for code, label in REGION_OPTIONS.items()
@@ -5128,6 +5207,11 @@ async def api_admin_login(request):
         return aiohttp.web.json_response({"ok": False, "error": "Owner Authenticator is not configured. Set ADMIN_TOTP_SECRET in Railway Variables before admin login."}, status=503)
     try:
         body = await request.json()
+        try:
+            await deployment_integrations.validate_turnstile(str(body.get("turnstile_token", "")), ip, "auth")
+        except deployment_integrations.IntegrationError as exc:
+            _audit_event("Cloudflare verification rejected admin sign-in", request, actor="anonymous", category="security", details={"reason": str(exc)[:160]})
+            return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=403)
         password = str(body.get("password", ""))
         otp = str(body.get("otp", ""))
         password_ok = _verify_admin_password(password)
@@ -6213,6 +6297,12 @@ async def api_admin_history(request):
 # ==================== WEB APPLICATION INITIALIZATION ====================
 @aiohttp.web.middleware
 async def site_maintenance_middleware(request, handler):
+    # Keep the public hostname canonical so both www and apex resolve to the same SEO URL.
+    if request.host.lower().split(":", 1)[0] == "www.matrix-cheats.xyz":
+        return aiohttp.web.HTTPMovedPermanently(
+            location="https://matrix-cheats.xyz" + request.rel_url.path_qs,
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
     # IP blocks reject every application route server-side. This prevents loading
     # fresh pages/APIs, but cannot erase source already delivered to a browser.
     client_ip = _get_client_ip(request)
@@ -6260,13 +6350,241 @@ async def site_maintenance_middleware(request, handler):
     return response
 
 
+def _admin_deployment_authorized(request):
+    session = _current_user(request)
+    return bool(session and session.get("is_admin"))
+
+
+def _record_deployment_history(kind: str, status: str, summary: str, details: Optional[dict] = None) -> None:
+    try:
+        with _db_connect() as conn:
+            conn.execute(
+                "INSERT INTO deployment_history(occurred_at,kind,status,summary,details_json) VALUES(?,?,?,?,?)",
+                (time.time(), str(kind)[:40], str(status)[:40], str(summary)[:240], json.dumps(details or {}, ensure_ascii=False, default=_json_storage_default)[:12000]),
+            )
+    except Exception as exc:
+        print(f"[Deployment] Could not persist deployment history: {exc}")
+
+
+async def api_admin_deployment_config(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    return aiohttp.web.json_response({"ok": True, "integrations": deployment_integrations.integration_status()})
+
+
+async def api_admin_deployment_history(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    with _db_connect() as conn:
+        rows = conn.execute("SELECT id,occurred_at,kind,status,summary,details_json FROM deployment_history ORDER BY occurred_at DESC LIMIT 50").fetchall()
+    result = []
+    for row in rows:
+        try:
+            details = json.loads(row["details_json"] or "{}")
+        except Exception:
+            details = {}
+        result.append({"id": row["id"], "occurred_at": row["occurred_at"], "kind": row["kind"], "status": row["status"], "summary": row["summary"], "details": details})
+    return aiohttp.web.json_response({"ok": True, "history": result})
+
+
+async def api_admin_github_check(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        result = await deployment_integrations.github_check()
+        _record_deployment_history("github_check", "success", f"Checked {result['owner']}/{result['repo']}:{result['branch']}", {"head_sha": result.get("head_sha"), "short_sha": result.get("head_short")})
+        return aiohttp.web.json_response(result)
+    except deployment_integrations.IntegrationError as exc:
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+async def api_admin_github_tree(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        result = await deployment_integrations.github_tree(request.query.get("path", ""))
+        return aiohttp.web.json_response(result)
+    except deployment_integrations.IntegrationError as exc:
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+def _expand_deployment_uploads(files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+    """Expand optional ZIP archives safely; never extract to the filesystem."""
+    expanded: list[tuple[str, bytes]] = []
+    for filename, content in files:
+        if not str(filename).lower().endswith(".zip"):
+            expanded.append((filename, content))
+            continue
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                members = [item for item in archive.infolist() if not item.is_dir()]
+                if len(members) > deployment_integrations.MAX_UPLOAD_FILES:
+                    raise deployment_integrations.IntegrationError("ZIP contains more than 200 files.")
+                files_in_archive = []
+                total_unpacked = 0
+                for item in members:
+                    relative = str(item.filename or "").replace("\\", "/")
+                    if relative.startswith("__MACOSX/") or relative.endswith(".DS_Store"):
+                        continue
+                    # Unix symlinks are not accepted in uploaded archives.
+                    unix_mode = (item.external_attr >> 16) & 0xFFFF
+                    if (unix_mode & 0o170000) == 0o120000:
+                        raise deployment_integrations.IntegrationError("ZIP archives containing symbolic links are not accepted.")
+                    if item.file_size > deployment_integrations.MAX_UPLOAD_FILE_BYTES:
+                        raise deployment_integrations.IntegrationError(f"{relative} is larger than the 8 MB per-file limit.")
+                    total_unpacked += int(item.file_size or 0)
+                    if total_unpacked > deployment_integrations.MAX_UPLOAD_TOTAL_BYTES:
+                        raise deployment_integrations.IntegrationError("ZIP expands beyond the 35 MB total limit.")
+                    files_in_archive.append((relative, archive.read(item)))
+                # Drop a single common wrapper directory (typical ZIP-from-folder layout).
+                path_parts = [name.split("/") for name, _ in files_in_archive]
+                if path_parts and all(len(parts) > 1 and parts[0] == path_parts[0][0] for parts in path_parts):
+                    wrapper = path_parts[0][0]
+                    files_in_archive = [(name[len(wrapper) + 1:], data) for name, data in files_in_archive]
+                expanded.extend(files_in_archive)
+        except deployment_integrations.IntegrationError:
+            raise
+        except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+            raise deployment_integrations.IntegrationError(f"{filename} is not a valid readable ZIP archive.") from exc
+    if not expanded:
+        raise deployment_integrations.IntegrationError("No uploadable files were found. Do not include only empty folders or metadata files.")
+    if len(expanded) > deployment_integrations.MAX_UPLOAD_FILES:
+        raise deployment_integrations.IntegrationError("Expanded upload contains more than 200 files.")
+    return expanded
+
+
+async def api_admin_github_upload(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        reader = await request.multipart()
+        target_path = ""
+        message = "Update website from Matrix Glory Admin"
+        files = []
+        total = 0
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            if part.name == "target_path":
+                target_path = (await part.text())[:400]
+            elif part.name == "commit_message":
+                message = (await part.text())[:160]
+            elif part.name in ("files", "folder_files") and part.filename:
+                filename = str(part.filename).replace("\\", "/")[:700]
+                content = await part.read(decode=False)
+                total += len(content)
+                if len(files) >= deployment_integrations.MAX_UPLOAD_FILES:
+                    raise deployment_integrations.IntegrationError("You can upload at most 200 files in one update.")
+                if total > deployment_integrations.MAX_UPLOAD_TOTAL_BYTES:
+                    raise deployment_integrations.IntegrationError("Upload exceeds the 35 MB total limit.")
+                files.append((filename, content))
+        files = _expand_deployment_uploads(files)
+        result = await deployment_integrations.github_upload(files, target_path, message)
+        _record_deployment_history("github_upload", "success", f"Committed {result['files']} file(s) to {result['owner']}/{result['repo']}:{result['branch']}", {"commit_sha": result["commit_sha"], "paths": result["paths"], "html_url": result["html_url"]})
+        _audit_event("Website files committed to GitHub", request, actor="__admin__", category="admin_action", details={"repository": f"{result['owner']}/{result['repo']}", "branch": result["branch"], "files": result["files"], "commit": result["short_sha"]})
+        return aiohttp.web.json_response(result)
+    except deployment_integrations.IntegrationError as exc:
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
+    except Exception as exc:
+        return aiohttp.web.json_response({"ok": False, "error": "Upload failed safely: " + str(exc)[:180]}, status=500)
+
+
+def _sync_railway_deployment_history(deployments: list[dict]) -> None:
+    """Update matching trigger records when Railway reports a final deployment state."""
+    if not deployments:
+        return
+    final_success = {"SUCCESS", "SUCCEEDED", "COMPLETED"}
+    final_failure = {"FAILED", "CRASHED", "CANCELED", "CANCELLED", "REMOVED"}
+    try:
+        with _db_connect() as conn:
+            rows = conn.execute("SELECT id,details_json FROM deployment_history WHERE kind='railway_deploy' ORDER BY occurred_at DESC LIMIT 30").fetchall()
+            for row in rows:
+                try:
+                    details = json.loads(row["details_json"] or "{}")
+                except Exception:
+                    details = {}
+                deployment_id = str(details.get("deployment_id") or "")
+                match = next((item for item in deployments if str(item.get("id") or "") == deployment_id), None)
+                if not match:
+                    continue
+                remote_status = str(match.get("status") or "UNKNOWN").upper()
+                if remote_status in final_success:
+                    stored_status = "success"
+                elif remote_status in final_failure:
+                    stored_status = "failed"
+                else:
+                    stored_status = "deploying"
+                details["railway_status"] = remote_status
+                details["railway_checked_at"] = time.time()
+                summary = f"Railway deployment {deployment_id} · {remote_status}"[:240]
+                conn.execute("UPDATE deployment_history SET status=?,summary=?,details_json=? WHERE id=?", (stored_status, summary, json.dumps(details, ensure_ascii=False, default=_json_storage_default)[:12000], row["id"]))
+    except Exception as exc:
+        print(f"[Deployment] Could not sync Railway deployment status: {exc}")
+
+
+async def api_admin_railway_status(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        result = await deployment_integrations.railway_status()
+        _sync_railway_deployment_history(result.get("deployments") or [])
+        return aiohttp.web.json_response(result)
+    except deployment_integrations.IntegrationError as exc:
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+async def api_admin_railway_deploy(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        commit_sha = str(body.get("commit_sha") or "").strip()
+        if not commit_sha:
+            github = await deployment_integrations.github_check()
+            commit_sha = github["head_sha"]
+        result = await deployment_integrations.railway_deploy(commit_sha)
+        _record_deployment_history("railway_deploy", "triggered", f"Triggered Railway deployment for {result['service_name']}", {"deployment_id": result["deployment_id"], "commit_sha": result["commit_sha"], "dashboard_url": result["dashboard_url"]})
+        _audit_event("Railway deployment triggered from Admin Panel", request, actor="__admin__", category="admin_action", details={"deployment_id": result["deployment_id"], "commit": result["commit_sha"][:12]})
+        return aiohttp.web.json_response(result)
+    except deployment_integrations.IntegrationError as exc:
+        _record_deployment_history("railway_deploy", "failed", str(exc)[:220], {})
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+async def api_admin_cloudflare_check(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        result = await deployment_integrations.cloudflare_zone_check()
+        return aiohttp.web.json_response(result)
+    except deployment_integrations.IntegrationError as exc:
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
+async def api_admin_cloudflare_apply(request):
+    if not _admin_deployment_authorized(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        result = await deployment_integrations.cloudflare_apply_managed_challenge()
+        _record_deployment_history("cloudflare_waf", "success", result.get("message", "Cloudflare Managed Challenge configured"), {"zone": result.get("zone"), "rule_id": result.get("rule_id"), "ruleset_id": result.get("ruleset_id")})
+        _audit_event("Cloudflare Managed Challenge configuration checked/applied", request, actor="__admin__", category="security", details={"zone": result.get("zone"), "already_configured": result.get("already_configured")})
+        return aiohttp.web.json_response(result)
+    except deployment_integrations.IntegrationError as exc:
+        _record_deployment_history("cloudflare_waf", "failed", str(exc)[:220], {})
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+
 def create_web_app() -> aiohttp.web.Application:
     _storage_init()
     try:
         br_engine.GLORY_COUNT = int(_load_glory())
     except Exception:
         pass
-    app = aiohttp.web.Application(middlewares=[site_maintenance_middleware])
+    app = aiohttp.web.Application(middlewares=[site_maintenance_middleware], client_max_size=45 * 1024 * 1024)
 
     # Route mappings
     app.router.add_get("/", serve_login)
@@ -6276,6 +6594,9 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/admin-panel", serve_admin)
     app.router.add_get("/admin-panel/", serve_admin)
     app.router.add_get("/sw.js", serve_service_worker)
+    app.router.add_get("/robots.txt", serve_robots)
+    app.router.add_get("/sitemap.xml", serve_sitemap)
+    app.router.add_get("/favicon.ico", serve_favicon)
 
     # Static assets
     if os.path.exists(ASSETS_DIR):
@@ -6367,6 +6688,16 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/site/status", api_site_status)
     app.router.add_post("/api/admin/database/reset", api_admin_database_reset)
     app.router.add_get("/api/admin/database/backup/{name}", api_admin_database_backup_download)
+    # Owner-only website deployment integrations. Tokens are environment-only and never returned.
+    app.router.add_get("/api/admin/deployment/config", api_admin_deployment_config)
+    app.router.add_get("/api/admin/deployment/history", api_admin_deployment_history)
+    app.router.add_get("/api/admin/deployment/github/check", api_admin_github_check)
+    app.router.add_get("/api/admin/deployment/github/tree", api_admin_github_tree)
+    app.router.add_post("/api/admin/deployment/github/upload", api_admin_github_upload)
+    app.router.add_get("/api/admin/deployment/railway/status", api_admin_railway_status)
+    app.router.add_post("/api/admin/deployment/railway/deploy", api_admin_railway_deploy)
+    app.router.add_get("/api/admin/deployment/cloudflare/check", api_admin_cloudflare_check)
+    app.router.add_post("/api/admin/deployment/cloudflare/apply", api_admin_cloudflare_apply)
 
     return app
 
