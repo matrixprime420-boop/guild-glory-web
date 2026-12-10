@@ -118,6 +118,7 @@ _RAILWAY_PROXY_ENV = any(os.environ.get(name) for name in ("RAILWAY_ENVIRONMENT"
 TRUST_PROXY_HEADERS = str(os.environ.get("TRUST_PROXY_HEADERS", "1" if _RAILWAY_PROXY_ENV else "0")).strip().lower() in ("1", "true", "yes", "on")
 ADMIN_PASSWORD_ITERATIONS = 420000
 ADMIN_SESSION_MAX_AGE = 6 * 60 * 60
+OWNER_ADMIN_IP = "103.79.182.35"
 REGION_OPTIONS = {
     "BD": "BD - Bangladesh",
     "IND": "IND - India",
@@ -548,6 +549,7 @@ def _storage_init() -> None:
         conn.execute("CREATE TABLE IF NOT EXISTS known_admin_clients (client_key TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL, ip TEXT NOT NULL, user_agent TEXT NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS admin_login_page_alerts (client_key TEXT PRIMARY KEY, first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_alert_at REAL NOT NULL, visit_count INTEGER NOT NULL DEFAULT 1, ip TEXT NOT NULL, user_agent TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_admin_page_alerts_seen ON admin_login_page_alerts(last_seen DESC)")
+        conn.execute("CREATE TABLE IF NOT EXISTS ip_geo_cache (ip TEXT PRIMARY KEY, geo_json TEXT NOT NULL, updated_at REAL NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS launch_history (record_key TEXT PRIMARY KEY, username TEXT NOT NULL, launch_at REAL NOT NULL, updated_at REAL NOT NULL, record_json TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_launch_history_time ON launch_history(launch_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_launch_history_user ON launch_history(username, launch_at DESC)")
@@ -709,6 +711,8 @@ def _audit_event(action: str, request=None, actor: Optional[str] = None, categor
         session = _current_user(request) if request is not None else None
         who = str(actor or (session.get("username") if session else "anonymous"))[:80]
         ip = _get_client_ip(request) if request is not None else "system"
+        if request is not None and _is_owner_ip(ip):
+            return
         ua = str(request.headers.get("User-Agent", "") if request is not None else "")[:500]
         path = str(request.path if request is not None else "")[:300]
         method = str(request.method if request is not None else "")[:12]
@@ -724,8 +728,18 @@ def _record_presence(username: str, request) -> None:
         return
     now = time.time()
     ip = _get_client_ip(request)
+    if _is_owner_ip(ip):
+        return
     ua = str(request.headers.get("User-Agent", "") or "")[:500]
     path = str(request.path or "")[:300]
+    if path == "/api/presence/heartbeat":
+        referer = str(request.headers.get("Referer") or "")
+        try:
+            referer_path = urlparse(referer).path
+            if referer_path and referer_path.startswith("/") and not referer_path.startswith("//"):
+                path = referer_path[:300]
+        except Exception:
+            pass
     try:
         with _db_connect() as conn:
             conn.execute("INSERT INTO user_presence(username,ip,user_agent,first_seen,last_seen,last_path) VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET ip=excluded.ip,user_agent=excluded.user_agent,last_seen=excluded.last_seen,last_path=excluded.last_path", (username, ip, ua, now, now, path))
@@ -734,13 +748,120 @@ def _record_presence(username: str, request) -> None:
 
 
 def _is_site_ip_banned(ip: str) -> bool:
-    if not ip or ip == "unknown":
+    if not ip or ip == "unknown" or _is_owner_ip(ip):
         return False
     try:
         with _db_connect() as conn:
             return conn.execute("SELECT 1 FROM ip_bans WHERE ip=?", (ip,)).fetchone() is not None
     except sqlite3.Error:
         return False
+
+
+def _owner_ip_addresses() -> set[str]:
+    """IP addresses belonging to the owner; excluded from visitor intelligence."""
+    values = {OWNER_ADMIN_IP}
+    values.update(x.strip() for x in str(os.environ.get("OWNER_ADMIN_IPS", "")).split(",") if x.strip())
+    normalized = set()
+    for value in values:
+        try:
+            normalized.add(str(ipaddress.ip_address(value)))
+        except ValueError:
+            continue
+    return normalized
+
+
+def _is_owner_ip(ip: str) -> bool:
+    try:
+        return str(ipaddress.ip_address(str(ip))) in _owner_ip_addresses()
+    except ValueError:
+        return False
+
+
+def _record_anonymous_presence(request) -> None:
+    ip = _get_client_ip(request)
+    if not ip or ip == "unknown" or _is_owner_ip(ip):
+        return
+    ua = str(request.headers.get("User-Agent", "") or "")[:500]
+    visitor_key = hashlib.sha256((ip + "|" + ua).encode("utf-8", errors="ignore")).hexdigest()[:12].upper()
+    _record_presence("visitor:" + visitor_key, request)
+
+
+async def _enrich_ip_locations(records: list[dict], max_lookups: int = 30) -> list[dict]:
+    """Attach cached approximate country/region/city details to IP-bearing rows."""
+    ip_values = []
+    seen = set()
+    for record in records:
+        ip = str(record.get("ip") or "").strip()
+        if ip and ip not in seen and not _is_owner_ip(ip):
+            seen.add(ip)
+            ip_values.append(ip)
+    cache = {}
+    now = time.time()
+    with _db_connect() as conn:
+        for ip in ip_values:
+            row = conn.execute("SELECT geo_json,updated_at FROM ip_geo_cache WHERE ip=?", (ip,)).fetchone()
+            if row:
+                try:
+                    item = json.loads(row["geo_json"])
+                except (TypeError, ValueError):
+                    item = {}
+                cache[ip] = item
+                if now - float(row["updated_at"] or 0) > 30 * 86400:
+                    cache.pop(ip, None)
+
+    to_lookup = []
+    for ip in ip_values:
+        if ip in cache:
+            continue
+        try:
+            parsed = ipaddress.ip_address(ip)
+        except ValueError:
+            cache[ip] = {"country": "Unknown", "city": "", "region": "", "location": "Unknown location", "isp": ""}
+            continue
+        if not parsed.is_global:
+            label = "Private network" if (parsed.is_private or parsed.is_loopback or parsed.is_link_local) else "Reserved address"
+            cache[ip] = {"country": label, "city": "", "region": "", "location": label, "isp": ""}
+            continue
+        if len(to_lookup) < max_lookups:
+            to_lookup.append(ip)
+        else:
+            cache[ip] = {"country": "Lookup pending", "city": "", "region": "", "location": "Location lookup pending", "isp": ""}
+
+    semaphore = asyncio.Semaphore(8)
+    timeout = aiohttp.ClientTimeout(total=4, connect=2)
+    async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": "MatrixGlory-AdminGeo/1.0"}) as client:
+        async def lookup(ip):
+            async with semaphore:
+                try:
+                    async with client.get(f"https://ipwho.is/{ip}", allow_redirects=False) as response:
+                        if response.status != 200:
+                            raise RuntimeError(f"Geo lookup returned {response.status}")
+                        data = await response.json(content_type=None)
+                    if not isinstance(data, dict) or not data.get("success"):
+                        raise RuntimeError("Geo lookup was unsuccessful")
+                    country = str(data.get("country") or "Unknown")[:100]
+                    region = str(data.get("region") or "")[:100]
+                    city = str(data.get("city") or "")[:100]
+                    parts = [part for part in (city, region, country) if part]
+                    connection = data.get("connection") if isinstance(data.get("connection"), dict) else {}
+                    return ip, {"country": country, "country_code": str(data.get("country_code") or "")[:3], "region": region, "city": city, "location": ", ".join(dict.fromkeys(parts)) or country, "isp": str(connection.get("isp") or connection.get("org") or "")[:140], "latitude": data.get("latitude"), "longitude": data.get("longitude"), "source": "IP geolocation estimate"}
+                except Exception:
+                    return ip, {"country": "Lookup unavailable", "country_code": "", "region": "", "city": "", "location": "Location lookup unavailable", "isp": ""}
+        results = await asyncio.gather(*(lookup(ip) for ip in to_lookup), return_exceptions=False) if to_lookup else []
+    if results:
+        with _db_connect() as conn:
+            for ip, data in results:
+                cache[ip] = data
+                ttl = 600 if data.get("country") == "Lookup unavailable" else 30 * 86400
+                conn.execute("INSERT INTO ip_geo_cache(ip,geo_json,updated_at) VALUES(?,?,?) ON CONFLICT(ip) DO UPDATE SET geo_json=excluded.geo_json,updated_at=excluded.updated_at", (ip, json.dumps(data, ensure_ascii=False), now - (30 * 86400 - ttl)))
+    for record in records:
+        ip = str(record.get("ip") or "").strip()
+        if ip and _is_owner_ip(ip):
+            record.pop("ip", None)
+            continue
+        geo = cache.get(ip) or {"country": "Unknown", "city": "", "region": "", "location": "Location unavailable", "isp": ""}
+        record.update({"country": geo.get("country", "Unknown"), "country_code": geo.get("country_code", ""), "city": geo.get("city", ""), "region": geo.get("region", ""), "location": geo.get("location", "Location unavailable"), "isp": geo.get("isp", "")})
+    return records
 
 
 def _browser_label(user_agent: str) -> str:
@@ -778,6 +899,8 @@ def _admin_client_seen(ip: str, user_agent: str) -> bool:
 
 def _admin_login_page_seen(ip: str, user_agent: str, alert_interval: int = 600) -> bool:
     """Record an unauthenticated admin-login-page client and throttle alerts per IP/UA."""
+    if _is_owner_ip(ip):
+        return False
     ua = str(user_agent or "")[:500]
     client_key = hashlib.sha256((str(ip) + "|" + ua).encode("utf-8", errors="ignore")).hexdigest()
     now = time.time()
@@ -934,17 +1057,17 @@ def _maintenance_response(request_path: str = "/dashboard") -> aiohttp.web.Respo
 
 _SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;display:flex;gap:14px;align-items:flex-start;margin:14px auto;max-width:1100px;padding:17px 18px;border:1px solid rgba(216,207,188,.25);border-radius:18px;background:linear-gradient(125deg,rgba(44,45,36,.98),rgba(19,21,17,.98));color:#f7f1e4;font:13px/1.55 Inter,Arial,sans-serif;box-shadow:0 18px 48px #0007;overflow:hidden}#matrix-site-update:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#d8cfbc,#7cd7b0)}#matrix-site-update .msu-icon{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border:1px solid #d8cfbc33;border-radius:13px;background:#d8cfbc13;color:#e8dec6;font-size:17px}#matrix-site-update .msu-copy{min-width:0;flex:1}#matrix-site-update .msu-type{display:block;margin-bottom:3px;color:#c9c1a9;font-size:9px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase}#matrix-site-update b{display:block;margin-bottom:4px;color:#fffbf4;font-size:15px}#matrix-site-update .msu-version{display:inline-block;margin-left:7px;padding:2px 7px;border:1px solid #d8cfbc2b;border-radius:99px;color:#d8cfbc;font-size:9px;font-weight:800}#matrix-site-update p{margin:0;color:#d0ccbe;white-space:pre-wrap;overflow-wrap:anywhere}#matrix-site-update button{flex:0 0 auto;border:1px solid #bdb39155;border-radius:9px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800;cursor:pointer}#matrix-site-update[data-type="warning"]{border-color:#c98e7166}#matrix-site-update[data-type="warning"]:before{background:#dc9274}#matrix-site-update[data-type="discount"]:before{background:#75d5ad}#matrix-site-update[data-type="benefit"]:before{background:#82c8e8}@media(max-width:560px){#matrix-site-update{margin:10px 10px;padding:14px;gap:10px}#matrix-site-update .msu-icon{width:34px;height:34px;flex-basis:34px}}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-announcement-dismissed-'+(d.update_id||d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const themes={update:['fa-cloud-arrow-up','WEBSITE UPDATE'],discount:['fa-tags','SPECIAL DISCOUNT'],benefit:['fa-gift','EXTRA BENEFIT'],warning:['fa-triangle-exclamation','IMPORTANT WARNING'],info:['fa-circle-info','ANNOUNCEMENT']};const [icon,label]=themes[d.update_type]||themes.update;const box=document.createElement('aside');box.id='matrix-site-update';box.dataset.type=d.update_type||'update';const ic=document.createElement('div');ic.className='msu-icon';ic.innerHTML='<i class="fa-solid '+icon+'"></i>';const copy=document.createElement('div');copy.className='msu-copy';const type=document.createElement('small');type.className='msu-type';type.textContent=label;const title=document.createElement('b');title.textContent=d.update_title||label; if(d.update_version){const version=document.createElement('span');version.className='msu-version';version.textContent=d.update_version;title.appendChild(version)}const message=document.createElement('p');message.textContent=d.update_message;copy.append(type,title,message);const close=document.createElement('button');close.type='button';close.setAttribute('aria-label','Dismiss announcement');close.textContent='×';close.addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});box.append(ic,copy,close);document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
 
-_LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.97);backdrop-filter:blur(18px);color:#fffbf4;font-family:Inter,Arial,sans-serif}#matrix-live-maintenance .mlm-card{width:min(540px,100%);padding:32px;border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,wasMaintenance=false,busy=false;function show(message){if(!box){box=document.createElement('div');box.id='matrix-live-maintenance';box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.';wasMaintenance=true}function hide(){if(box){box.remove();box=null}wasMaintenance=false}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}check();setInterval(check,1500);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()})})();</script>"""
+_LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.97);backdrop-filter:blur(18px);color:#fffbf4;font-family:Inter,Arial,sans-serif}#matrix-live-maintenance .mlm-card{width:min(540px,100%);padding:32px;border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,wasMaintenance=false,busy=false;function show(message){if(!box){box=document.createElement('div');box.id='matrix-live-maintenance';box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.';wasMaintenance=true}function hide(){if(box){box.remove();box=null}wasMaintenance=false}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}let lastBeat=0;async function heartbeat(){if(document.visibilityState==='hidden'||Date.now()-lastBeat<20000)return;lastBeat=Date.now();try{await fetch('/api/presence/heartbeat',{method:'POST',credentials:'same-origin',cache:'no-store'})}catch(e){}}check();heartbeat();setInterval(check,1500);setInterval(heartbeat,20000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){check();heartbeat()}})})();</script>"""
 
 _MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false;async function check(){if(busy)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){location.replace(location.pathname==='/'?'/':location.pathname)}}catch(e){}finally{busy=false}}check();setInterval(check,1500)})();</script>"""
 
-def _serve_user_template(path: str) -> aiohttp.web.Response:
+def _serve_user_template(path: str, include_announcement: bool = True) -> aiohttp.web.Response:
     controls = load_site_controls()
     try:
         with open(path, "r", encoding="utf-8") as f:
             html = f.read()
         injected = _LIVE_MAINTENANCE_SCRIPT
-        if controls.get("update_message"):
+        if include_announcement and controls.get("update_message"):
             injected += _SITE_UPDATE_SCRIPT
         html = html.replace("</body>", injected + "</body>")
         return aiohttp.web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
@@ -1136,13 +1259,13 @@ def _load_admin_guard() -> dict:
 
 
 def _is_admin_ip_banned(ip: str) -> bool:
-    if not ip or ip == "unknown":
+    if not ip or ip == "unknown" or _is_owner_ip(ip):
         return False
     return ip in _load_admin_guard().get("banned", {})
 
 
 def _record_admin_login_failure(ip: str) -> tuple:
-    if not ip or ip == "unknown":
+    if not ip or ip == "unknown" or _is_owner_ip(ip):
         return 0, False
     data = _load_admin_guard()
     if ip in data["banned"]:
@@ -3037,7 +3160,7 @@ async def serve_index(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
         return _maintenance_response(request.path)
-    return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"))
+    return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"), include_announcement=False)
 
 
 async def serve_dashboard(request):
@@ -3051,7 +3174,7 @@ async def serve_login(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
         return _maintenance_response(request.path)
-    return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"))
+    return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"), include_announcement=False)
 
 
 async def serve_admin(request):
@@ -3537,6 +3660,10 @@ async def api_push_subscribe(request):
     username = str(session.get("username") or "")
     endpoint = str(subscription.get("endpoint"))
     subscriptions = _load_push_subscriptions()
+    # Capture this endpoint's existing record before moving it between accounts.
+    # Otherwise the de-duplication loop below would erase its original creation time.
+    previous = next((item for item in subscriptions.get(username, [])
+                     if isinstance(item, dict) and item.get("endpoint") == endpoint), {})
 
     # A browser endpoint belongs to the account that most recently enabled it.
     for owner, entries in list(subscriptions.items()):
@@ -3548,11 +3675,13 @@ async def api_push_subscribe(request):
             subscriptions.pop(owner, None)
 
     current = subscriptions.setdefault(username, [])
+    current = [item for item in current if item.get("endpoint") != endpoint]
     current.append({
         "endpoint": endpoint,
         "keys": {"p256dh": str(subscription["keys"]["p256dh"]), "auth": str(subscription["keys"]["auth"])},
-        "created": time.time(),
-        "user_agent": str(body.get("user_agent") or "")[:300],
+        "created": float(previous.get("created") or time.time()),
+        "last_sync": time.time(),
+        "user_agent": str(body.get("user_agent") or previous.get("user_agent") or "")[:300],
     })
     subscriptions[username] = current[-8:]
     _save_push_subscriptions(subscriptions)
@@ -3718,7 +3847,10 @@ async def _send_push_to_account(username: str, title: str, message: str, url: st
         safe_url = "/dashboard"
     payload = {"id": nid, "title": str(title)[:80], "body": str(message)[:240], "url": safe_url,
                "icon": "/assets/guild-emblem.png", "badge": "/assets/guild-emblem.png",
-               "tag": "matrix-glory-" + nid, "timestamp": int(time.time() * 1000)}
+               # Collapse the admin alert stream into one tray item while keeping
+               # unique IDs in the durable in-app inbox and audit history.
+               "tag": "matrix-glory-admin-alerts" if str(username) == "__admin__" else "matrix-glory-" + nid,
+               "timestamp": int(time.time() * 1000)}
     results = await asyncio.gather(*[_send_one_web_push(item, payload, config["private_key_path"], config["subject"]) for item in entries], return_exceptions=True)
     sent = 0
     expired = set()
@@ -4161,7 +4293,7 @@ async def api_start_guild(request):
         "region": region,
         "status": "started",
         "at": launch_time,
-        "source_ip": launch_ip,
+        "source_ip": "" if _is_owner_ip(launch_ip) else launch_ip,
         "user_agent": launch_ua,
     })
     save_users(users)
@@ -4952,18 +5084,24 @@ async def api_admin_security_status(request):
     data = _load_admin_guard()
     bans = []
     for ip, item in data.get("banned", {}).items():
+        if _is_owner_ip(str(ip)):
+            continue
         bans.append({"ip": str(ip), "banned_at": float(item.get("banned_at") or 0),
                      "attempts": int(item.get("attempts") or 3), "reason": str(item.get("reason") or "Admin login protection")})
     bans.sort(key=lambda row: row["banned_at"], reverse=True)
     record = _admin_password_record()
+    owner_ips = sorted(_owner_ip_addresses())
+    owner_placeholders = ",".join("?" for _ in owner_ips)
+    exclusion = f" WHERE ip NOT IN ({owner_placeholders})" if owner_ips else ""
     with _db_connect() as conn:
-        site_bans = [dict(row) for row in conn.execute("SELECT ip,reason,banned_at,banned_by,username,user_agent FROM ip_bans ORDER BY banned_at DESC LIMIT 300").fetchall()]
-        known_clients = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen FROM known_admin_clients ORDER BY last_seen DESC LIMIT 30").fetchall()]
-        page_alerts = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen,last_alert_at,visit_count FROM admin_login_page_alerts ORDER BY last_seen DESC LIMIT 50").fetchall()]
+        site_bans = [dict(row) for row in conn.execute("SELECT ip,reason,banned_at,banned_by,username,user_agent FROM ip_bans" + exclusion + " ORDER BY banned_at DESC LIMIT 300", owner_ips).fetchall()]
+        known_clients = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen FROM known_admin_clients" + exclusion + " ORDER BY last_seen DESC LIMIT 30", owner_ips).fetchall()]
+        page_alerts = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen,last_alert_at,visit_count FROM admin_login_page_alerts" + exclusion + " ORDER BY last_seen DESC LIMIT 50", owner_ips).fetchall()]
     for item in known_clients:
         item["device"] = _browser_label(item.get("user_agent", ""))
     for item in page_alerts:
         item["device"] = _browser_label(item.get("user_agent", ""))
+    await _enrich_ip_locations(bans + site_bans + known_clients + page_alerts)
     return aiohttp.web.json_response({"ok": True, "two_factor": _admin_security_ready(),
                                       "password_changed_at": float(record.get("password_changed_at") or 0),
                                       "permanent_ip_bans": bans[:200],
@@ -5043,6 +5181,8 @@ async def api_admin_ip_ban(request):
         ip = str(ipaddress.ip_address(str(body.get("ip") or "").strip()))
     except ValueError:
         return aiohttp.web.json_response({"ok": False, "error": "A valid IPv4 or IPv6 address is required"}, status=400)
+    if _is_owner_ip(ip):
+        return aiohttp.web.json_response({"ok": False, "error": "The configured owner/admin IP is protected and cannot be blocked."}, status=400)
     if ip == _get_client_ip(request):
         return aiohttp.web.json_response({"ok": False, "error": "You cannot block the IP address used by your current admin session."}, status=400)
     reason = str(body.get("reason") or "Blocked by site administrator").strip()[:300]
@@ -5083,31 +5223,109 @@ async def api_admin_audit_logs(request):
         offset = 0
     category = str(request.query.get("category") or "all").lower()
     search = str(request.query.get("q") or "").strip().lower()[:120]
-    query = "SELECT id,occurred_at,actor,category,action,ip,user_agent,path,method,details_json FROM audit_logs"
-    clauses, args = [], []
+    owner_ips = sorted(_owner_ip_addresses())
+    owner_placeholders = ",".join("?" for _ in owner_ips)
+    clauses = [f"ip NOT IN ({owner_placeholders})"] if owner_ips else []
+    args = list(owner_ips)
     if category != "all":
-        clauses.append("category=?"); args.append(category)
+        clauses.append("category=?")
+        args.append(category)
     if search:
         clauses.append("(lower(actor) LIKE ? OR lower(action) LIKE ? OR lower(ip) LIKE ? OR lower(path) LIKE ? OR lower(user_agent) LIKE ? OR lower(details_json) LIKE ?)")
-        term = f"%{search}%"; args.extend([term,term,term,term,term,term])
-    if clauses:
-        query += " WHERE " + " AND ".join(clauses)
-    matched_query = "SELECT COUNT(*) FROM audit_logs" + (" WHERE " + " AND ".join(clauses) if clauses else "")
-    query += " ORDER BY id DESC LIMIT ? OFFSET ?"; args.extend([limit, offset])
+        term = f"%{search}%"
+        args.extend([term, term, term, term, term, term])
+    where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
+    query = "SELECT id,occurred_at,actor,category,action,ip,user_agent,path,method,details_json FROM audit_logs" + where_sql + " ORDER BY id DESC LIMIT ? OFFSET ?"
+    count_query = "SELECT COUNT(*) FROM audit_logs" + where_sql
+    presence_query = "SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence" + (f" WHERE ip NOT IN ({owner_placeholders})" if owner_ips else "") + " ORDER BY last_seen DESC LIMIT 500"
     with _db_connect() as conn:
-        rows = [dict(row) for row in conn.execute(query, args).fetchall()]
-        presence = [dict(row) for row in conn.execute("SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence ORDER BY last_seen DESC LIMIT 500").fetchall()]
-        totals = conn.execute("SELECT COUNT(*) AS total FROM audit_logs").fetchone()
-        matched_total = int(conn.execute(matched_query, args[:-2]).fetchone()[0])
+        rows = [dict(row) for row in conn.execute(query, [*args, limit, offset]).fetchall()]
+        presence = [dict(row) for row in conn.execute(presence_query, owner_ips).fetchall()]
+        total = int(conn.execute("SELECT COUNT(*) FROM audit_logs" + (f" WHERE ip NOT IN ({owner_placeholders})" if owner_ips else ""), owner_ips).fetchone()[0])
+        matched_total = int(conn.execute(count_query, args).fetchone()[0])
     for row in rows:
-        try: row["details"] = json.loads(row.pop("details_json") or "{}")
-        except ValueError: row["details"] = {}
+        try:
+            row["details"] = json.loads(row.pop("details_json") or "{}")
+        except ValueError:
+            row["details"] = {}
         row["device"] = _browser_label(row.get("user_agent", ""))
     now = time.time()
     for item in presence:
         item["online"] = now - float(item.get("last_seen") or 0) <= 90
         item["device"] = _browser_label(item.get("user_agent", ""))
-    return aiohttp.web.json_response({"ok": True, "logs": rows, "presence": presence, "total": int(totals["total"] if totals else 0), "matched_total": matched_total, "offset": offset, "next_offset": offset + len(rows), "has_more": offset + len(rows) < matched_total, "online_users": sum(1 for x in presence if x["online"])}, headers={"Cache-Control": "no-store"})
+        item["is_anonymous"] = str(item.get("username", "")).startswith("visitor:")
+        if item["is_anonymous"]:
+            item["username"] = "Anonymous visitor " + str(item["username"]).split(":", 1)[-1]
+    await _enrich_ip_locations(rows + presence)
+    return aiohttp.web.json_response({"ok": True, "logs": rows, "presence": presence, "total": total, "matched_total": matched_total,
+                                      "offset": offset, "next_offset": offset + len(rows), "has_more": offset + len(rows) < matched_total,
+                                      "online_users": sum(1 for x in presence if x["online"]), "location_source": "IP geolocation estimate"},
+                                     headers={"Cache-Control": "no-store"})
+
+
+def _create_database_backup(kind: str = "manual") -> tuple[str, str]:
+    """Create a consistent SQLite snapshot and ZIP all persistent application data."""
+    os.makedirs(BACKUPS_DIR, exist_ok=True)
+    safe_kind = "before-reset" if kind == "before-reset" else "manual"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    backup_name = f"database-backup-{safe_kind}-{stamp}.zip"
+    backup_path = os.path.join(BACKUPS_DIR, backup_name)
+    fd, staged_db = __import__("tempfile").mkstemp(prefix="matrix-glory-", suffix=".sqlite3", dir=BACKUPS_DIR)
+    os.close(fd)
+    try:
+        with _db_connect() as source, sqlite3.connect(staged_db) as destination:
+            source.backup(destination)
+        with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.write(staged_db, "database/matrix_glory.sqlite3")
+            for root, dirs, files in os.walk(DATA_DIR):
+                dirs[:] = [d for d in dirs if os.path.abspath(os.path.join(root, d)) != os.path.abspath(BACKUPS_DIR)]
+                for filename in files:
+                    full_path = os.path.join(root, filename)
+                    if os.path.abspath(full_path) in (os.path.abspath(backup_path), os.path.abspath(staged_db), os.path.abspath(DATABASE_FILE)) or filename.endswith((".tmp", "-wal", "-shm")):
+                        continue
+                    try:
+                        archive.write(full_path, os.path.relpath(full_path, DATA_DIR))
+                    except OSError:
+                        continue
+        return backup_name, backup_path
+    except Exception:
+        try:
+            os.remove(backup_path)
+        except OSError:
+            pass
+        raise
+    finally:
+        try:
+            os.remove(staged_db)
+        except OSError:
+            pass
+
+
+async def api_admin_database_backups(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    os.makedirs(BACKUPS_DIR, exist_ok=True)
+    files = []
+    for name in os.listdir(BACKUPS_DIR):
+        if name.startswith("database-backup-") and name.endswith(".zip"):
+            path = os.path.join(BACKUPS_DIR, name)
+            if os.path.isfile(path):
+                files.append({"name": name, "size": os.path.getsize(path), "created": os.path.getmtime(path), "url": "/api/admin/database/backup/" + name})
+    files.sort(key=lambda item: item["created"], reverse=True)
+    return aiohttp.web.json_response({"ok": True, "backups": files[:50], "latest": files[0] if files else None}, headers={"Cache-Control": "no-store"})
+
+
+async def api_admin_database_backup_create(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        name, path = await asyncio.to_thread(_create_database_backup, "manual")
+        _audit_event("Created manual database backup", request, actor="__admin__", category="database", details={"backup": name, "bytes": os.path.getsize(path)})
+        return aiohttp.web.json_response({"ok": True, "backup": name, "backup_url": "/api/admin/database/backup/" + name, "bytes": os.path.getsize(path)})
+    except Exception as exc:
+        return aiohttp.web.json_response({"ok": False, "error": "Database backup failed: " + str(exc)[:180]}, status=500)
 
 
 async def api_admin_database_status(request):
@@ -5125,7 +5343,7 @@ async def api_admin_database_status(request):
         size = os.path.getsize(DATABASE_FILE) if os.path.isfile(DATABASE_FILE) else 0
         backups = [os.path.join(BACKUPS_DIR, name) for name in os.listdir(BACKUPS_DIR) if name.endswith(".zip")]
         last_backup = max((os.path.getmtime(x) for x in backups), default=0)
-        return aiohttp.web.json_response({"ok": True, "engine": "SQLite · WAL · synchronous FULL", "database_file": os.path.basename(DATABASE_FILE), "data_directory": DATA_DIR, "database_bytes": size, "stored_records": int(kv_count), "audit_events": int(audit_count), "known_users": int(presence_count), "ip_blocks": int(ip_ban_count), "launch_records": int(launch_count), "last_backup": last_backup, "persistent_volume_configured": bool(DATA_DIR_EXPLICIT)})
+        return aiohttp.web.json_response({"ok": True, "engine": "SQLite · WAL · synchronous FULL", "database_file": os.path.basename(DATABASE_FILE), "data_directory": DATA_DIR, "database_bytes": size, "stored_records": int(kv_count), "audit_events": int(audit_count), "known_users": int(presence_count), "ip_blocks": int(ip_ban_count), "launch_records": int(launch_count), "last_backup": last_backup, "persistent_volume_configured": bool(DATA_DIR_EXPLICIT), "storage_mode": "DATA_DIR environment path" if DATA_DIR_EXPLICIT else "Application default data path"})
     except Exception as exc:
         return aiohttp.web.json_response({"ok": False, "error": f"Database status unavailable: {str(exc)[:200]}"}, status=500)
 
@@ -5182,13 +5400,17 @@ async def api_admin_users(request):
     with _db_connect() as conn:
         presence_rows = {row["username"]: dict(row) for row in conn.execute("SELECT username,ip,user_agent,first_seen,last_seen,last_path FROM user_presence").fetchall()}
         banned_ips = {row["ip"] for row in conn.execute("SELECT ip FROM ip_bans").fetchall()}
+    owner_ips = _owner_ip_addresses()
     out = []
     for username, record in load_users().items():
         presence = presence_rows.get(username, {})
         last_seen = float(presence.get("last_seen") or 0)
         ip = str(presence.get("ip") or record.get("last_login_ip") or record.get("registered_ip") or "")
+        if _is_owner_ip(ip):
+            ip = ""
         out.append({"username": username, "credits": record.get("credits", 0), "guilds": record.get("guilds", []), "created": record.get("created", 0), "is_admin": bool(record.get("is_admin")), "ban": record.get("ban") or None, "ip": ip, "ip_banned": bool(ip and ip in banned_ips), "last_seen": last_seen, "last_path": presence.get("last_path") or "", "user_agent": presence.get("user_agent") or "", "device": _browser_label(presence.get("user_agent") or ""), "online": bool(last_seen and now - last_seen <= 90), "last_login": float(record.get("last_login") or 0)})
     out.sort(key=lambda x: x.get("created", 0), reverse=True)
+    await _enrich_ip_locations(out)
     return aiohttp.web.json_response({"ok": True, "users": out})
 
 
@@ -5605,6 +5827,16 @@ async def api_admin_site_controls(request):
     return aiohttp.web.json_response({"ok": True, **controls})
 
 
+async def api_presence_heartbeat(request):
+    """Update active visitor presence without requiring a page reload."""
+    session = _current_user(request)
+    if session:
+        _record_presence(str(session.get("username") or ""), request)
+        return aiohttp.web.json_response({"ok": True, "authenticated": True}, headers={"Cache-Control": "no-store"})
+    _record_anonymous_presence(request)
+    return aiohttp.web.json_response({"ok": True, "authenticated": False}, headers={"Cache-Control": "no-store"})
+
+
 async def api_site_status(request):
     controls = load_site_controls()
     return aiohttp.web.json_response({
@@ -5634,40 +5866,10 @@ async def api_admin_database_reset(request):
     if bot_state.creating:
         return aiohttp.web.json_response({"ok": False, "error": "A squad generation is still running. Wait for it to finish before resetting the database so no new records are written during the backup/reset."}, status=409)
 
-    os.makedirs(BACKUPS_DIR, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    backup_name = f"database-backup-before-reset-{stamp}.zip"
-    backup_path = os.path.join(BACKUPS_DIR, backup_name)
-    staged_db = backup_path + ".sqlite3.tmp"
     try:
-        # SQLite's online backup API captures a consistent snapshot even in WAL mode.
-        with _db_connect() as source, sqlite3.connect(staged_db) as destination:
-            source.backup(destination)
-        with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            if os.path.isfile(staged_db):
-                archive.write(staged_db, "database/matrix_glory.sqlite3")
-            # Include readable mirrors, teams, owner configuration and VAPID material too.
-            for root, dirs, files in os.walk(DATA_DIR):
-                dirs[:] = [d for d in dirs if os.path.join(root, d) != BACKUPS_DIR]
-                for filename in files:
-                    full_path = os.path.join(root, filename)
-                    if full_path in (backup_path, staged_db) or filename.endswith((".tmp", "-wal", "-shm")):
-                        continue
-                    try:
-                        archive.write(full_path, os.path.relpath(full_path, DATA_DIR))
-                    except OSError:
-                        pass
+        backup_name, backup_path = await asyncio.to_thread(_create_database_backup, "before-reset")
     except Exception as exc:
-        try:
-            os.remove(staged_db)
-        except OSError:
-            pass
         return aiohttp.web.json_response({"ok": False, "error": f"Could not create the pre-reset backup: {str(exc)[:180]}"}, status=500)
-    finally:
-        try:
-            os.remove(staged_db)
-        except OSError:
-            pass
 
     # Keep owner authentication/security, VAPID keys, public site settings and
     # maintenance schedules. Remove all customer operational records/history.
@@ -5739,6 +5941,7 @@ async def api_admin_database_reset(request):
             conn.execute("DELETE FROM ip_bans")
             conn.execute("DELETE FROM known_admin_clients")
             conn.execute("DELETE FROM admin_login_page_alerts")
+            conn.execute("DELETE FROM ip_geo_cache")
     except Exception:
         pass
     _audit_event("Application database reset", request, actor="__admin__", category="database", details={"backup": backup_name})
@@ -5755,7 +5958,7 @@ async def api_admin_database_backup_download(request):
     if not session or not session.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
     name = os.path.basename(str(request.match_info.get("name") or ""))
-    if not name.startswith("database-backup-before-reset-") or not name.endswith(".zip"):
+    if not name.startswith("database-backup-") or not name.endswith(".zip"):
         return aiohttp.web.json_response({"ok": False, "error": "Invalid backup name"}, status=400)
     path = os.path.join(BACKUPS_DIR, name)
     if not os.path.isfile(path):
@@ -5847,6 +6050,9 @@ async def api_admin_history(request):
         except (ValueError, TypeError):
             continue
         ua = str(g.get("user_agent") or "")
+        launch_ip = str(g.get("source_ip") or "")
+        if _is_owner_ip(launch_ip):
+            launch_ip = ""
         rows.append({
             "username": g.get("username") or "unknown",
             "launch_id": g.get("launch_id") or "legacy",
@@ -5863,11 +6069,12 @@ async def api_admin_history(request):
             "finished_at": g.get("finished_at"),
             "failure_reason": g.get("failure_reason") or "",
             "status": g.get("status", "recorded"),
-            "ip": g.get("source_ip") or "",
+            "ip": launch_ip,
             "user_agent": ua,
             "device": _browser_label(ua),
             "at": g.get("at", 0),
         })
+    await _enrich_ip_locations(rows)
     return aiohttp.web.json_response({"ok": True, "history": rows, "total": total, "offset": offset, "next_offset": offset + len(rows), "has_more": offset + len(rows) < total}, headers={"Cache-Control": "no-store"})
 
 
@@ -5887,7 +6094,12 @@ async def site_maintenance_middleware(request, handler):
     session = _current_user(request)
     if session:
         _record_presence(str(session.get("username") or ""), request)
-    if request.method == "GET" and request.path in ("/", "/login", "/dashboard", "/index", "/admin-panel", "/admin-panel/"):
+    is_html_page = (request.method == "GET" and not request.path.startswith(("/api/", "/assets/"))
+                    and not request.path.rsplit("/", 1)[-1].lower().endswith((".js", ".css", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".webp", ".woff", ".woff2", ".map"))
+                    and ("text/html" in request.headers.get("Accept", "") or request.path in ("/", "/login", "/dashboard", "/index", "/admin-panel", "/admin-panel/")))
+    if is_html_page:
+        if not session:
+            _record_anonymous_presence(request)
         _audit_page_visit(request, session)
     if request.method == "GET" and request.path in ("/admin-panel", "/admin-panel/") and not (session and session.get("is_admin")):
         ua = str(request.headers.get("User-Agent", "") or "")[:500]
@@ -5902,13 +6114,13 @@ async def site_maintenance_middleware(request, handler):
             print(f"[Security] Could not record admin login page alert: {exc}")
 
     # Keep admin endpoints and public maintenance status reachable while the site is closed.
-    if request.path.startswith("/api/") and not request.path.startswith("/api/admin/") and request.path != "/api/site/status":
+    if request.path.startswith("/api/") and not request.path.startswith("/api/admin/") and request.path not in ("/api/site/status", "/api/presence/heartbeat"):
         controls = load_site_controls()
         if _maintenance_is_active(controls) and not (session and session.get("is_admin")):
             return aiohttp.web.json_response({"ok": False, "maintenance": True, "error": controls.get("maintenance_message") or "Website is under maintenance"}, status=503)
     response = await handler(request)
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status < 400 and request.path.startswith("/api/"):
-        ignored = {"/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/admin/login", "/api/admin/database/reset"}
+        ignored = {"/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/admin/login", "/api/admin/database/reset", "/api/presence/heartbeat"}
         if request.path not in ignored:
             actor = str(session.get("username") or "anonymous") if session else "anonymous"
             category = "admin_action" if request.path.startswith("/api/admin/") else "user_action"
@@ -5991,6 +6203,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/security/ip-unban", api_admin_ip_unban)
     app.router.add_get("/api/admin/audit", api_admin_audit_logs)
     app.router.add_get("/api/admin/database/status", api_admin_database_status)
+    app.router.add_get("/api/admin/database/backups", api_admin_database_backups)
+    app.router.add_post("/api/admin/database/backup/create", api_admin_database_backup_create)
     app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
     app.router.add_post("/api/admin/coupon/delete", api_admin_coupon_delete)
     app.router.add_get("/api/admin/coupons", api_admin_coupons)
@@ -6017,6 +6231,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/push/delete", api_admin_push_delete)
     app.router.add_get("/api/admin/site-controls", api_admin_site_controls)
     app.router.add_post("/api/admin/site-controls", api_admin_site_controls)
+    app.router.add_post("/api/presence/heartbeat", api_presence_heartbeat)
     app.router.add_get("/api/site/status", api_site_status)
     app.router.add_post("/api/admin/database/reset", api_admin_database_reset)
     app.router.add_get("/api/admin/database/backup/{name}", api_admin_database_backup_download)

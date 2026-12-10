@@ -44,3 +44,9 @@ Only enable `TRUST_PROXY_HEADERS=1` behind a trusted reverse proxy that strips a
 ## Audit and notification notes
 
 Audit events and signed-in user-presence snapshots are stored persistently in SQLite. Online means a signed-in user was last observed within 90 seconds. Browser push permission survives normal content updates only when the same HTTPS origin and VAPID key are retained and the user has not cleared/revoked the browser permission. Chrome's Possible spam warning is controlled by Chrome and cannot be disabled by site code.
+
+## Visitor IP display and owner exclusion
+
+The admin Audit Logs, Visitor Activity, All Users and Security views omit the configured owner address `103.79.182.35`. Additional owner addresses can be added with the comma-separated `OWNER_ADMIN_IPS` environment variable. Public visitor IPs are enriched with approximate city/region/country information through the IP geolocation service `ipwho.is`; results are cached in SQLite. City-level IP geolocation is an estimate and can be inaccurate for mobile carriers, VPNs, proxies or shared networks.
+
+Visitor presence is refreshed from the browser while the page remains active. The admin views poll data in the background, so no manual page reload is required. Browser push permission and each browser's push subscription are separate: the application reuses existing subscriptions after deployments, but browser site settings can still revoke permission or subscriptions.

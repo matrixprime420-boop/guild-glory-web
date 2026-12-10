@@ -150,3 +150,7 @@ The dashboard Inbox stores messages even when the browser push service is unavai
 ### Database reset
 
 The admin's **Reset All Database** action asks for the exact confirmation `RESET ALL DATA`, creates a pre-reset backup ZIP in `DATA_DIR/backups/`, then clears customer accounts, account/team data, glory and clan history, coupons, payment/support records, push subscriptions/inbox/history, audit logs and visitor presence. Owner authentication, core site settings, maintenance/announcement settings, and the VAPID key are retained. Customer and visitor audit/presence/history, IP blocks, failed-login blocks, and known admin-browser records are cleared. Keep a separate off-host copy of backups for disaster recovery.
+
+### Owner IP visibility and visitor location
+
+The admin dashboard excludes owner IP `103.79.182.35` from visitor/audit/security IP lists. Set `OWNER_ADMIN_IPS` to a comma-separated list if the owner uses additional fixed addresses. Visitor city, region and country labels are approximate IP geolocation estimates cached in SQLite.
