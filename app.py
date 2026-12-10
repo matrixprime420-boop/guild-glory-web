@@ -30,7 +30,6 @@ import traceback
 import uuid
 import warnings
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -69,7 +68,6 @@ import aiohttp.web
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 import httpx
-from cryptography.fernet import Fernet, InvalidToken
 from protobuf_decoder.protobuf_decoder import Parser
 
 import JXEFF_pb2
@@ -109,8 +107,6 @@ COUPONS_FILE = os.path.join(DATA_DIR, "coupons.json")
 NOTICES_FILE = os.path.join(DATA_DIR, "notices.json")
 SITE_SETTINGS_FILE = os.path.join(DATA_DIR, "site_settings.json")
 PAYMENTS_FILE = os.path.join(DATA_DIR, "payments.json")
-BINANCE_PAY_CONFIG_FILE = os.path.join(DATA_DIR, "binance_pay_settings.enc")
-BINANCE_PAY_KEY_FILE = os.path.join(DATA_DIR, "binance_pay_config.key")
 SUPPORT_TICKETS_FILE = os.path.join(DATA_DIR, "support_tickets.json")
 PUSH_SUBSCRIPTIONS_FILE = os.path.join(DATA_DIR, "push_subscriptions.json")
 USER_NOTIFICATIONS_FILE = os.path.join(DATA_DIR, "user_notifications.json")
@@ -575,7 +571,6 @@ def _storage_init() -> None:
         conn.execute("CREATE TABLE IF NOT EXISTS launch_history (record_key TEXT PRIMARY KEY, username TEXT NOT NULL, launch_at REAL NOT NULL, updated_at REAL NOT NULL, record_json TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_launch_history_time ON launch_history(launch_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_launch_history_user ON launch_history(username, launch_at DESC)")
-        conn.execute("CREATE TABLE IF NOT EXISTS payment_settlements (payment_id TEXT PRIMARY KEY, merchant_trade_no TEXT UNIQUE, username TEXT NOT NULL, credits INTEGER NOT NULL, amount_usdt TEXT NOT NULL, settled_at REAL NOT NULL, source TEXT NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS deployment_history (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at REAL NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, details_json TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_deployment_history_time ON deployment_history(occurred_at DESC)")
 
@@ -1215,279 +1210,6 @@ def save_payments(items: list) -> None:
     _save_json_file(PAYMENTS_FILE, items)
 
 
-# ==================== BINANCE PAY MERCHANT INTEGRATION ====================
-# Merchant API credentials are Fernet-encrypted in the persistent /data volume.
-# They are never returned to dashboard/admin JavaScript and are not written to JSON mirrors.
-def _binance_fernet() -> Fernet:
-    os.makedirs(DATA_DIR, exist_ok=True)
-    key = None
-    if os.path.isfile(BINANCE_PAY_KEY_FILE):
-        with open(BINANCE_PAY_KEY_FILE, "rb") as fh:
-            key = fh.read().strip()
-    else:
-        candidate = Fernet.generate_key()
-        try:
-            fd = os.open(BINANCE_PAY_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(candidate)
-                fh.flush()
-                os.fsync(fh.fileno())
-            key = candidate
-        except FileExistsError:
-            # Another worker created the key between our existence check and open.
-            with open(BINANCE_PAY_KEY_FILE, "rb") as fh:
-                key = fh.read().strip()
-    try:
-        os.chmod(BINANCE_PAY_KEY_FILE, 0o600)
-    except OSError:
-        pass
-    return Fernet(key)
-
-
-def _load_binance_pay_settings() -> dict:
-    default = {"provider": "buid_manual", "verification_mode": "manual", "credit_price": "1.00", "currency": "USDT", "api_identity_key": "", "api_secret_key": "", "updated_at": 0}
-    if not os.path.isfile(BINANCE_PAY_CONFIG_FILE):
-        return default
-    try:
-        with open(BINANCE_PAY_CONFIG_FILE, "rb") as fh:
-            token = fh.read()
-        decoded = _binance_fernet().decrypt(token)
-        data = json.loads(decoded.decode("utf-8"))
-        if isinstance(data, dict):
-            default.update(data)
-        return default
-    except (OSError, ValueError, InvalidToken, json.JSONDecodeError) as exc:
-        raise RuntimeError("Binance Pay settings could not be decrypted. The persistent /data/binance_pay_config.key file must be preserved with the encrypted config.") from exc
-
-
-def _binance_pay_public_settings() -> dict:
-    cfg = _load_binance_pay_settings()
-    identity = str(cfg.get("api_identity_key") or "")
-    secret = str(cfg.get("api_secret_key") or "")
-    return {
-        "provider": str(cfg.get("provider") or "buid_manual"),
-        "verification_mode": str(cfg.get("verification_mode") or "manual"),
-        "credit_price": str(cfg.get("credit_price") or "1.00"),
-        "currency": "USDT",
-        "configured": bool(identity and secret),
-        "identity_key_hint": ("••••" + identity[-4:]) if identity else "",
-        "updated_at": int(cfg.get("updated_at") or 0),
-    }
-
-
-def _save_binance_pay_settings(body: dict) -> dict:
-    current = _load_binance_pay_settings()
-    provider = str(body.get("provider", current.get("provider", "buid_manual"))).strip().lower()
-    mode = str(body.get("verification_mode", current.get("verification_mode", "manual"))).strip().lower()
-    if provider not in ("buid_manual", "binance_pay"):
-        raise ValueError("Choose a supported payment provider")
-    if mode not in ("manual", "automatic"):
-        raise ValueError("Choose manual or automatic payment verification")
-    try:
-        price = Decimal(str(body.get("credit_price", current.get("credit_price", "1.00"))).strip()).quantize(Decimal("0.01"))
-    except (InvalidOperation, ValueError):
-        raise ValueError("Credit price must be a valid USDT amount")
-    if price <= 0 or price > Decimal("1000.00"):
-        raise ValueError("Credit price per credit must be between 0.01 and 1000.00 USDT")
-    identity = str(body.get("api_identity_key") or "").strip() or str(current.get("api_identity_key") or "")
-    secret = str(body.get("api_secret_key") or "").strip() or str(current.get("api_secret_key") or "")
-    if provider == "binance_pay" and (not identity or not secret):
-        raise ValueError("Binance Pay Merchant API Identity Key and Secret Key are both required")
-    if mode == "automatic" and provider != "binance_pay":
-        raise ValueError("Automatic verification is available only with Binance Pay Merchant API. Choose Binance Pay API as provider first.")
-    updated = {
-        "provider": provider,
-        "verification_mode": mode,
-        "credit_price": str(price),
-        "currency": "USDT",
-        "api_identity_key": identity,
-        "api_secret_key": secret,
-        "updated_at": int(time.time()),
-    }
-    token = _binance_fernet().encrypt(json.dumps(updated, separators=(",", ":")).encode("utf-8"))
-    temp = BINANCE_PAY_CONFIG_FILE + ".tmp"
-    with open(temp, "wb") as fh:
-        fh.write(token)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(temp, BINANCE_PAY_CONFIG_FILE)
-    try:
-        os.chmod(BINANCE_PAY_CONFIG_FILE, 0o600)
-    except OSError:
-        pass
-    return _binance_pay_public_settings()
-
-
-def _binance_pay_headers(identity_key: str, secret_key: str, body_text: str) -> dict:
-    timestamp = str(int(time.time() * 1000))
-    nonce = secrets.token_hex(16)
-    payload = f"{timestamp}\n{nonce}\n{body_text}\n"
-    signature = hmac.new(secret_key.encode("utf-8"), payload.encode("utf-8"), hashlib.sha512).hexdigest().upper()
-    return {
-        "Content-Type": "application/json",
-        "BinancePay-Timestamp": timestamp,
-        "BinancePay-Nonce": nonce,
-        "BinancePay-Certificate-SN": identity_key,
-        "BinancePay-Signature": signature,
-        "User-Agent": "Matrix-Glory-Payments/1.0",
-    }
-
-
-async def _binance_pay_request(path: str, payload: dict, cfg: Optional[dict] = None) -> dict:
-    cfg = cfg or _load_binance_pay_settings()
-    identity = str(cfg.get("api_identity_key") or "").strip()
-    secret = str(cfg.get("api_secret_key") or "").strip()
-    if not identity or not secret:
-        raise RuntimeError("Binance Pay Merchant API is not configured. Ask the website owner to complete Payment Gateway Settings.")
-    body_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    headers = _binance_pay_headers(identity, secret, body_text)
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(25.0, connect=10.0)) as client:
-            response = await client.post("https://bpay.binanceapi.com" + path, content=body_text.encode("utf-8"), headers=headers)
-    except httpx.HTTPError as exc:
-        raise RuntimeError("Could not reach Binance Pay. Check hosting outbound network and try again.") from exc
-    try:
-        result = response.json()
-    except Exception:
-        result = {}
-    if not isinstance(result, dict):
-        raise RuntimeError("Binance Pay returned an invalid response")
-    result_code = str(result.get("code") or "").strip()
-    result_status = str(result.get("status") or "").strip().upper()
-    if response.status_code >= 400 or result_status != "SUCCESS" or result_code not in ("", "000000"):
-        message = str(result.get("errorMessage") or result.get("message") or "Binance Pay rejected the request")
-        detail = f"Binance Pay code {result_code}: {message}" if result_code else message
-        raise RuntimeError(f"Binance Pay HTTP {response.status_code}: {detail}"[:300])
-    return result
-
-
-async def _binance_pay_create_order(username: str, credits: int, amount: Decimal, request) -> dict:
-    cfg = _load_binance_pay_settings()
-    merchant_trade_no = "MG" + secrets.token_hex(15).upper()
-    client_ip = _get_client_ip(request)
-    user_agent = str(request.headers.get("User-Agent", "") or "").lower()
-    terminal_type = "WAP" if any(marker in user_agent for marker in ("android", "iphone", "ipad", "mobile")) else "WEB"
-    body = {
-        "env": {"terminalType": terminal_type, "orderClientIp": client_ip},
-        "merchantTradeNo": merchant_trade_no,
-        "orderAmount": float(amount),
-        "currency": "USDT",
-        "supportPayCurrency": "USDT",
-        "description": f"Matrix Glory - {credits} credits",
-        "goodsDetails": [{
-            "goodsType": "02",
-            "goodsCategory": "6000",
-            "referenceGoodsId": "MATRIX-GLORY-CREDITS",
-            "goodsName": f"{credits} Matrix Glory credits",
-            "goodsDetail": f"{credits} credits for user {username[:40]}",
-        }],
-        "returnUrl": "https://matrix-cheats.xyz/dashboard",
-        "cancelUrl": "https://matrix-cheats.xyz/dashboard",
-        "orderExpireTime": int((time.time() + 30 * 60) * 1000),
-    }
-    result = await _binance_pay_request("/binancepay/openapi/v3/order", body, cfg)
-    data = result.get("data") or {}
-    checkout_url = str(data.get("checkoutUrl") or data.get("universalUrl") or data.get("deeplink") or "")
-    if not checkout_url:
-        raise RuntimeError("Binance Pay order was created without a checkout URL. Check merchant API response in the Merchant Portal.")
-    return {
-        "merchant_trade_no": merchant_trade_no,
-        "prepay_id": str(data.get("prepayId") or ""),
-        "checkout_url": checkout_url,
-        "currency": str(data.get("currency") or "USDT"),
-        "amount": str(data.get("totalFee") or amount),
-        "expires_at": int(time.time() + 30 * 60),
-    }
-
-
-async def _binance_pay_query_order(merchant_trade_no: str) -> dict:
-    cfg = _load_binance_pay_settings()
-    result = await _binance_pay_request("/binancepay/openapi/order/query", {"merchantTradeNo": str(merchant_trade_no)}, cfg)
-    data = result.get("data") or {}
-    if not isinstance(data, dict) or not data:
-        raise RuntimeError("Binance Pay returned no order details")
-    return data
-
-
-def _notify_admin_payment_event(title: str, message: str, payment_id: str) -> None:
-    try:
-        nid = _create_user_notification("__admin__", title, message, "/admin-panel#page-payments")
-        _schedule_admin_push_notification(title, message, "/admin-panel#page-payments", nid)
-    except Exception:
-        pass
-
-
-def _atomic_approve_payment(payment_id: str, processed_by: str, source: str = "manual") -> dict:
-    """Credit once inside a SQLite write transaction; repeated verify/admin clicks are idempotent."""
-    users_key = _storage_key(USERS_FILE)
-    payments_key = _storage_key(PAYMENTS_FILE)
-    now = time.time()
-    with _db_connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        urow = conn.execute("SELECT value_json FROM kv_store WHERE key=?", (users_key,)).fetchone()
-        prow = conn.execute("SELECT value_json FROM kv_store WHERE key=?", (payments_key,)).fetchone()
-        if urow:
-            users = json.loads(urow["value_json"])
-        else:
-            try:
-                with open(USERS_FILE, "r", encoding="utf-8") as fh: users = json.load(fh)
-            except Exception: users = {}
-        if prow:
-            payments = json.loads(prow["value_json"])
-        else:
-            try:
-                with open(PAYMENTS_FILE, "r", encoding="utf-8") as fh: payments = json.load(fh)
-            except Exception: payments = []
-        payment = next((x for x in payments if str(x.get("id")) == str(payment_id)), None)
-        if not payment:
-            conn.rollback()
-            raise LookupError("Payment request not found")
-        settled = conn.execute("SELECT payment_id FROM payment_settlements WHERE payment_id=?", (str(payment_id),)).fetchone()
-        if settled or str(payment.get("status")) == "approved":
-            conn.rollback()
-            return {"already_settled": True, "payment": payment, "credits_balance": int((users.get(payment.get("username"), {}) or {}).get("credits", 0))}
-        current_status = str(payment.get("status") or "pending")
-        if payment.get("binance_api"):
-            # Auto mode reaches this only after Query Order returned PAID and
-            # exact merchantTradeNo/USDT/amount checks passed. Manual admin
-            # approval is restricted to the independently verified review state.
-            allowed = ("pending",) if source == "binance_pay_auto" else ("paid_pending_review",)
-        else:
-            allowed = ("pending",)
-        if current_status not in allowed:
-            conn.rollback()
-            raise ValueError("Payment is not eligible for credit settlement")
-        username = str(payment.get("username") or "")
-        amount = int(payment.get("credits", 0) or 0)
-        user = users.get(username)
-        if not user:
-            conn.rollback()
-            raise LookupError("The payment owner no longer exists")
-        if amount < 1:
-            conn.rollback()
-            raise ValueError("Invalid credit amount")
-        current_balance = int(user.get("credits", 0) or 0)
-        if current_balance < 0 or current_balance + amount > 9_007_199_254_740_991:
-            conn.rollback()
-            raise ValueError("Credit balance would exceed the safe integer limit")
-        user["credits"] = current_balance + amount
-        payment["status"] = "approved"
-        payment["approved_at"] = now
-        payment["processed_by"] = str(processed_by or source)[:100]
-        payment["settlement_source"] = source
-        payment["note"] = f"Payment verified. {amount} credits added to your balance."
-        trade_no = str(payment.get("merchant_trade_no") or "").strip() or None
-        conn.execute("INSERT INTO payment_settlements(payment_id,merchant_trade_no,username,credits,amount_usdt,settled_at,source) VALUES(?,?,?,?,?,?,?)", (str(payment_id), trade_no, username, amount, str(payment.get("amount_usdt") or "0"), now, source))
-        for key, value in ((users_key, users), (payments_key, payments)):
-            payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=_json_storage_default)
-            conn.execute("INSERT INTO kv_store(key,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at", (key, payload, now))
-        conn.commit()
-    # Refresh compatibility mirrors after the authoritative transaction commits.
-    _save_json_file(USERS_FILE, users)
-    _save_json_file(PAYMENTS_FILE, payments)
-    return {"already_settled": False, "payment": payment, "credits_balance": int(user.get("credits", 0))}
-
-
 def load_support_tickets() -> list:
     return _load_json_file(SUPPORT_TICKETS_FILE, [])
 
@@ -1737,15 +1459,13 @@ def _invalidate_teams_memo():
     _teams_memo_time = 0.0
 
 
-def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None, owner_username: Optional[str] = None, launch_id: Optional[str] = None) -> str:
+def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None) -> str:
     gid = str(group_id).strip() if group_id else _next_unique_group_id(str(clan_id))
     path = os.path.join(TEAMS_DIR, f"group_{gid}.json")
     data = {
         "clan_id": str(clan_id),
         "region": str(region).upper(),
         "group_id": gid,
-        "owner_username": str(owner_username or "").strip(),
-        "launch_id": str(launch_id or "").strip(),
         "created_at": time.time(),
         "accounts": accounts,
     }
@@ -1778,58 +1498,6 @@ def load_all_team_files() -> list:
     _teams_memo = teams
     _teams_memo_time = now
     return [dict(t) for t in teams]
-
-
-def _team_owner_username(team: dict) -> str:
-    """Resolve the immutable owner recorded at launch; infer legacy ownership from launch history only."""
-    direct = str((team or {}).get("owner_username") or "").strip()
-    if direct:
-        return direct
-    gid = str((team or {}).get("group_id") or "").strip()
-    launch_id = str((team or {}).get("launch_id") or "").strip()
-    if not gid and not launch_id:
-        return ""
-    # Old releases stored group_id in the account's own launch history. Only an exact match is accepted.
-    for username, user in load_users().items():
-        for launch in user.get("guilds", []) if isinstance(user, dict) else []:
-            if launch_id and str(launch.get("launch_id") or "") == launch_id:
-                return str(username)
-            if gid and str(launch.get("group_id") or "") == gid:
-                return str(username)
-    try:
-        with _db_connect() as conn:
-            rows = conn.execute("SELECT username,record_json FROM launch_history WHERE username<>'' ORDER BY launch_at DESC LIMIT 5000").fetchall()
-        matches = set()
-        for row in rows:
-            try:
-                rec = json.loads(row["record_json"])
-                if (launch_id and str(rec.get("launch_id") or "") == launch_id) or (gid and str(rec.get("group_id") or "") == gid):
-                    matches.add(str(row["username"]))
-            except Exception:
-                continue
-        return next(iter(matches)) if len(matches) == 1 else ""
-    except Exception:
-        return ""
-
-
-def _user_owned_team_ids(username: str) -> set:
-    return {str(t.get("group_id") or t.get("clan_id") or "") for t in load_all_team_files()
-            if _team_owner_username(t) == str(username)}
-
-
-def _team_public_copy(team: dict, include_owner: bool = False) -> dict:
-    """Never send stored bot passwords, JWTs or session encryption material in the team list API."""
-    out = dict(team or {})
-    safe_accounts = []
-    for account in out.get("accounts", []) if isinstance(out.get("accounts"), list) else []:
-        row = dict(account) if isinstance(account, dict) else {}
-        for secret in ("password", "jwt_token", "token", "aes_ak", "iv_i", "functional_addrs", "informational_addrs"):
-            row.pop(secret, None)
-        safe_accounts.append(row)
-    out["accounts"] = safe_accounts
-    out.pop("owner_username", None)
-    out.pop("launch_id", None)
-    return out
 
 
 # ==================== TOKEN CACHE & DEVICES (LEVEL-UP-OUT) ====================
@@ -3527,7 +3195,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             }
             for a in accounts
         ]
-        gid = save_team_file(clan_id, region, team_accounts, owner_username=owner_username, launch_id=launch_id)
+        gid = save_team_file(clan_id, region, team_accounts)
         _update_launch_history(
             owner_username, launch_id, "completed",
             group_id=str(gid), account_count=len(accounts),
@@ -3724,20 +3392,7 @@ def _resolve_weekly_baseline(ch: dict, cur_t: int, cur_w: int) -> int:
 
 
 async def api_stats(request):
-    session = _current_user(request)
-    all_teams_for_scope = load_all_team_files()
-    if session and not session.get("is_admin"):
-        owned = [t for t in all_teams_for_scope if _team_owner_username(t) == str(session.get("username") or "")]
-        allowed_ids = {str(v) for t in owned for a in t.get("accounts", []) for v in (a.get("uid"), a.get("account_id")) if v}
-        accs = [a for a in bot_state.accounts.values() if str(a.get("uid") or "") in allowed_ids or str(a.get("account_id") or "") in allowed_ids or str(a.get("auth_uid") or "") in allowed_ids]
-        scope_clan_ids = {str(t.get("clan_id") or "") for t in owned}
-    elif session and session.get("is_admin"):
-        accs = list(bot_state.accounts.values())
-        scope_clan_ids = None
-    else:
-        # Anonymous clients receive aggregate data only, never active bot/session records.
-        accs = []
-        scope_clan_ids = set()
+    accs = list(bot_state.accounts.values())
     online = sum(
         1 for a in accs
         if not a.get("is_paused")
@@ -3749,8 +3404,6 @@ async def api_stats(request):
     clan_hist = _load_clan_history()
     teams_raw = load_all_team_files()
     clan_summaries = {}
-    if scope_clan_ids is not None:
-        teams_raw = [t for t in teams_raw if str(t.get("clan_id") or "") in scope_clan_ids]
     for cid in {str(t.get("clan_id") or "") for t in teams_raw if t.get("clan_id")}:
         ch = clan_hist.get(cid, {})
         latest = dict(_clan_info_cache.get(cid, {}).get("data") or ch.get("last_info") or {})
@@ -4621,10 +4274,6 @@ async def api_public_config(request):
     return aiohttp.web.json_response({
         "ok": True,
         "payment_id": settings["payment_id"],
-        "payment_gateway": {
-            key: value for key, value in _binance_pay_public_settings().items()
-            if key in ("provider", "verification_mode", "credit_price", "currency", "configured")
-        },
         "whatsapp_url": settings.get("whatsapp_url", ""),
         "telegram_url": settings.get("telegram_url", ""),
         "turnstile_enabled": bool(deployment_integrations.cloudflare_config().get("site_key") and deployment_integrations.cloudflare_config().get("secret_key")),
@@ -4682,153 +4331,6 @@ async def api_user_coupon_history(request):
     return aiohttp.web.json_response({"ok": True, "coupons": rows[:50]})
 
 
-async def api_user_payment_order(request):
-    """Create a Binance Pay Merchant checkout order for the signed-in user."""
-    session = _current_user(request)
-    if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
-    try:
-        body = await request.json()
-        credits = int(body.get("credits", 0))
-    except Exception:
-        credits = 0
-    if credits < 1 or credits > 500:
-        return aiohttp.web.json_response({"ok": False, "error": "Choose between 1 and 500 credits"}, status=400)
-    try:
-        cfg = _load_binance_pay_settings()
-        if cfg.get("provider") != "binance_pay":
-            return aiohttp.web.json_response({"ok": False, "error": "Binance Pay Merchant Checkout is not enabled. Use the current manual BUID payment option."}, status=400)
-        price = Decimal(str(cfg.get("credit_price") or "1.00"))
-        amount = (price * Decimal(credits)).quantize(Decimal("0.01"))
-        payments = load_payments()
-        username = str(session["username"])
-        active_orders = [p for p in payments if str(p.get("username") or "") == username and p.get("binance_api") and str(p.get("status") or "pending") in ("pending", "paid_pending_review")]
-        if len(active_orders) >= 5:
-            return aiohttp.web.json_response({"ok": False, "error": "You already have 5 active Binance orders. Verify or wait for an existing order to expire before creating another."}, status=429)
-        order = await _binance_pay_create_order(username, credits, amount, request)
-        payment = {
-            "id": secrets.token_hex(12), "username": str(session["username"]), "credits": credits,
-            "amount_usdt": str(amount), "currency": "USDT", "order_id": order["merchant_trade_no"],
-            "merchant_trade_no": order["merchant_trade_no"], "prepay_id": order["prepay_id"],
-            "checkout_url": order["checkout_url"], "expires_at": order["expires_at"],
-            "payment_gateway": "binance_pay", "binance_api": True,
-            "verification_mode": str(cfg.get("verification_mode") or "manual"),
-            "status": "pending", "note": "Binance Pay checkout created. Complete payment, then tap Verify Payment.",
-            "created": time.time(),
-        }
-        payments.append(payment)
-        save_payments(payments)
-        return aiohttp.web.json_response({"ok": True, "payment": payment, "checkout_url": order["checkout_url"], "merchant_trade_no": order["merchant_trade_no"]})
-    except Exception as exc:
-        bot_state.log(f"[BINANCE PAY] Checkout creation failed: {type(exc).__name__}: {exc}", "warning")
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)[:300]}, status=400)
-
-
-async def api_user_payment_verify(request):
-    """Query Binance as the source of truth; never credit from client-provided order status."""
-    session = _current_user(request)
-    if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    payment_id = str(body.get("payment_id") or "").strip()
-    payments = load_payments()
-    payment = next((p for p in payments if str(p.get("id")) == payment_id and str(p.get("username")) == str(session["username"])), None)
-    if not payment or not payment.get("binance_api"):
-        return aiohttp.web.json_response({"ok": False, "error": "Binance Pay order not found for this account"}, status=404)
-    if payment.get("status") == "approved":
-        user = load_users().get(session["username"], {})
-        return aiohttp.web.json_response({"ok": True, "status": "approved", "already_settled": True, "credits_balance": int(user.get("credits", 0)), "note": payment.get("note")})
-    if payment.get("status") in ("cancelled", "rejected", "expired", "refunded", "refund_in_progress"):
-        return aiohttp.web.json_response({"ok": True, "status": payment.get("status"), "credits_added": False, "note": payment.get("note")})
-    if payment.get("status") == "review_required":
-        return aiohttp.web.json_response({"ok": True, "status": "review_required", "credits_added": False, "note": payment.get("note")})
-    if payment.get("status") == "paid_pending_review":
-        return aiohttp.web.json_response({"ok": True, "status": "paid_pending_review", "credits_added": False, "note": payment.get("note")})
-    try:
-        remote = await _binance_pay_query_order(str(payment.get("merchant_trade_no") or payment.get("order_id") or ""))
-    except Exception as exc:
-        return aiohttp.web.json_response({"ok": False, "status": "pending", "error": str(exc)[:260], "note": "Binance could not confirm this order yet. No credits were added."}, status=400)
-
-    remote_trade = str(remote.get("merchantTradeNo") or "")
-    remote_status = str(remote.get("status") or remote.get("orderStatus") or "UNKNOWN").upper()
-    remote_currency = str(remote.get("currency") or "").upper()
-    remote_amount_raw = remote.get("totalFee") if remote.get("totalFee") is not None else remote.get("orderAmount")
-    try:
-        remote_amount = Decimal(str(remote_amount_raw)).quantize(Decimal("0.01"))
-        expected_amount = Decimal(str(payment.get("amount_usdt") or "0")).quantize(Decimal("0.01"))
-    except (InvalidOperation, ValueError):
-        remote_amount = Decimal("-1")
-        expected_amount = Decimal(str(payment.get("amount_usdt") or "0"))
-    trade_matches = remote_trade == str(payment.get("merchant_trade_no") or payment.get("order_id") or "")
-    amount_matches = remote_amount == expected_amount
-    currency_matches = remote_currency == "USDT"
-    previous_payment_status = str(payment.get("status") or "pending")
-    payment["binance_last_check_at"] = time.time()
-    payment["binance_remote_status"] = remote_status
-    payment["actual_amount_usdt"] = str(remote_amount_raw or "")
-    payment["actual_currency"] = remote_currency
-    payment["binance_transaction_id"] = str(remote.get("transactionId") or "")
-
-    if remote_status in ("CANCELED", "CANCELLED", "EXPIRED", "ERROR", "REFUNDED", "REFUNDING"):
-        if remote_status == "EXPIRED":
-            payment["status"] = "expired"
-        elif remote_status == "REFUNDED":
-            payment["status"] = "refunded"
-        elif remote_status == "REFUNDING":
-            payment["status"] = "refund_in_progress"
-        else:
-            payment["status"] = "cancelled"
-        payment["note"] = f"Binance Pay order status is {remote_status}. No credits were added."
-        save_payments(payments)
-        if payment.get("verification_mode") == "automatic" and previous_payment_status != payment["status"]:
-            _notify_admin_payment_event("Binance Payment Status Changed", f"@{session['username']} · {payment['credits']} credits · order {payment['merchant_trade_no']} · {remote_status}. No credits added.", payment_id)
-        nid = _create_user_notification(session["username"], "Payment Not Completed", payment["note"], "/dashboard")
-        await _send_push_to_account(session["username"], "Payment Not Completed", payment["note"], "/dashboard", nid)
-        return aiohttp.web.json_response({"ok": True, "status": payment["status"], "credits_added": False, "note": payment["note"]})
-
-    if remote_status != "PAID":
-        payment["status"] = "pending"
-        payment["note"] = f"Binance reports {remote_status}. Complete the payment, then verify again. No credits were added."
-        save_payments(payments)
-        return aiohttp.web.json_response({"ok": True, "status": "pending", "remote_status": remote_status, "credits_added": False, "note": payment["note"]})
-
-    if not (trade_matches and amount_matches and currency_matches):
-        payment["status"] = "review_required"
-        payment["note"] = "Binance reports this order as PAID, but the merchant order reference, currency or amount did not match the expected order. No credits were added; admin review/refund is required."
-        payment["mismatch"] = {"trade_matches": trade_matches, "amount_matches": amount_matches, "currency_matches": currency_matches}
-        save_payments(payments)
-        _notify_admin_payment_event("Binance Payment Needs Review", f"@{session['username']} · order {payment['merchant_trade_no']} is PAID but amount/currency/reference mismatch. No credits added.", payment_id)
-        nid = _create_user_notification(session["username"], "Payment Needs Review", payment["note"], "/dashboard")
-        await _send_push_to_account(session["username"], "Payment Needs Review", "Your payment was received but needs admin review. No credits have been added yet.", "/dashboard", nid)
-        return aiohttp.web.json_response({"ok": True, "status": "review_required", "credits_added": False, "note": payment["note"]})
-
-    if str(payment.get("verification_mode") or "manual") == "automatic":
-        try:
-            settled = _atomic_approve_payment(payment_id, "binance_pay_auto", "binance_pay_auto")
-        except Exception as exc:
-            return aiohttp.web.json_response({"ok": False, "error": str(exc)[:240], "credits_added": False}, status=409)
-        approved = settled["payment"]
-        note = f"Binance verified {expected_amount:.2f} USDT successfully. {int(approved.get('credits', 0))} credits added."
-        nid = _create_user_notification(session["username"], "Payment Verified", note, "/dashboard")
-        await _send_push_to_account(session["username"], "Payment Verified", note, "/dashboard", nid)
-        if not settled.get("already_settled"):
-            _notify_admin_payment_event("Binance Payment Auto-Approved", f"@{session['username']} · {approved['credits']} credits · {expected_amount:.2f} USDT · {payment['merchant_trade_no']}", payment_id)
-        return aiohttp.web.json_response({"ok": True, "status": "approved", "credits_added": not settled.get("already_settled"), "credits_balance": settled.get("credits_balance"), "note": note})
-
-    # Manual mode still requires Binance to report PAID, then waits for an owner decision.
-    payment["status"] = "paid_pending_review"
-    payment["note"] = "Binance confirms the exact USDT payment. Waiting for admin approval; credits have not been added yet."
-    payment["binance_verified_at"] = time.time()
-    save_payments(payments)
-    _notify_admin_payment_event("Binance Payment Ready for Approval", f"@{session['username']} · {payment['credits']} credits · {expected_amount:.2f} USDT · {payment['merchant_trade_no']}", payment_id)
-    nid = _create_user_notification(session["username"], "Payment Received", payment["note"], "/dashboard")
-    await _send_push_to_account(session["username"], "Payment Received", payment["note"], "/dashboard", nid)
-    return aiohttp.web.json_response({"ok": True, "status": "paid_pending_review", "credits_added": False, "note": payment["note"]})
-
-
 async def api_user_payment_create(request):
     s = _current_user(request)
     if not s:
@@ -4843,9 +4345,6 @@ async def api_user_payment_create(request):
         return aiohttp.web.json_response({"ok": False, "error": "Choose between 1 and 500 credits"})
     if len(order_id) < 6 or len(order_id) > 100:
         return aiohttp.web.json_response({"ok": False, "error": "Enter a valid Binance Pay order ID"})
-    gateway = _load_binance_pay_settings()
-    if gateway.get("provider") == "binance_pay":
-        return aiohttp.web.json_response({"ok": False, "error": "This website uses secure Binance Merchant Checkout. Tap Open Binance Pay to create your checkout order."}, status=400)
     settings = load_site_settings()
     if not settings["payment_id"]:
         return aiohttp.web.json_response({"ok": False, "error": "Binance ID (BUID), email or phone is not configured yet. Contact support."})
@@ -4856,7 +4355,7 @@ async def api_user_payment_create(request):
         "id": secrets.token_hex(10),
         "username": s["username"],
         "credits": credits,
-        "amount_usdt": float((Decimal(str(gateway.get("credit_price") or "1.00")) * Decimal(credits)).quantize(Decimal("0.01"))),
+        "amount_usdt": round(float(credits), 2),
         "order_id": order_id,
         "payment_id": settings["payment_id"],
         "status": "pending",
@@ -5014,12 +4513,7 @@ async def api_start_guild(request):
 
 
 async def api_teams(request):
-    session = _current_user(request)
-    if not session:
-        return aiohttp.web.json_response({"ok": True, "teams": [], "max_concurrent_matches": br_engine.MAX_CONCURRENT_MATCHES}, headers={"Cache-Control": "no-store"})
     teams = load_all_team_files()
-    if not session.get("is_admin"):
-        teams = [t for t in teams if _team_owner_username(t) == str(session.get("username") or "")]
     hist = _load_clan_history()
     now = time.time()
     first_sync_clans = set()
@@ -5049,7 +4543,7 @@ async def api_teams(request):
 
     enriched = []
     for t in teams:
-        t_copy = _team_public_copy(t)
+        t_copy = dict(t)
         cid = str(t.get("clan_id") or "")
         reg = str(t.get("region") or "BD").upper()
         cached_c = _clan_info_cache.get(cid)
@@ -5179,9 +4673,6 @@ async def api_teams(request):
 
 
 async def api_team_delete(request):
-    session = _current_user(request)
-    if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Sign in required"}, status=401)
     body = await request.json()
     group_id = str(body.get("group_id") or "").strip()
     clan_id = str(body.get("clan_id") or "").strip()
@@ -5197,8 +4688,6 @@ async def api_team_delete(request):
                         d = json.load(f)
                     tgid = str(d.get("group_id") or d.get("clan_id") or "")
                     tcid = str(d.get("clan_id") or "")
-                    if not session.get("is_admin") and _team_owner_username(d) != str(session.get("username") or ""):
-                        continue
                     if group_id:
                         if tgid == group_id or fname == f"group_{group_id}.json":
                             paths.append(fp)
@@ -5278,9 +4767,6 @@ def _restart_team_accounts(t: dict) -> int:
 
 
 async def api_team_action(request):
-    session = _current_user(request)
-    if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Sign in required"}, status=401)
     try:
         body = await request.json()
         group_id = str(body.get("group_id") or "").strip()
@@ -5290,8 +4776,6 @@ async def api_team_action(request):
             return aiohttp.web.json_response({"ok": False, "error": "Invalid action"})
         target_teams = []
         for t in load_all_team_files():
-            if not session.get("is_admin") and _team_owner_username(t) != str(session.get("username") or ""):
-                continue
             tgid = str(t.get("group_id") or t.get("clan_id") or "")
             tcid = str(t.get("clan_id") or "")
             if group_id and tgid == group_id:
@@ -5357,18 +4841,7 @@ async def api_squad_info(request):
         return aiohttp.web.json_response({"ok": False, "error": "clan_id or group_id is required"})
     bots = []
     token_cache = _load_token_cache()
-    matched_team = None
     for t in load_all_team_files():
-        tgid = str(t.get("group_id") or t.get("clan_id") or "")
-        tcid = str(t.get("clan_id") or "")
-        if (group_id and tgid == group_id) or (not group_id and clan_id and tcid == clan_id):
-            matched_team = t
-            break
-    if not matched_team:
-        return aiohttp.web.json_response({"ok": False, "error": "Squad not found"}, status=404)
-    if not s.get("is_admin") and _team_owner_username(matched_team) != str(s.get("username") or ""):
-        return aiohttp.web.json_response({"ok": False, "error": "You do not own this squad"}, status=404)
-    for t in [matched_team]:
         tgid = str(t.get("group_id") or t.get("clan_id") or "")
         tcid = str(t.get("clan_id") or "")
         if group_id:
@@ -5395,48 +4868,25 @@ async def api_squad_info(request):
 
 
 async def api_history(request):
-    session = _current_user(request)
-    if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
-    username = str(session["username"])
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
     users = load_users()
-    user = users.get(username, {})
-    records = []
-    try:
-        with _db_connect() as conn:
-            rows = conn.execute("SELECT record_json FROM launch_history WHERE username=? ORDER BY launch_at DESC LIMIT 250", (username,)).fetchall()
-        records = [json.loads(row["record_json"]) for row in rows]
-    except Exception:
-        records = []
-    # Merge any recent legacy account rows not yet indexed (migration remains idempotent).
-    indexed = {str(r.get("launch_id") or "") for r in records if r.get("launch_id")}
-    for launch in user.get("guilds", []) if isinstance(user, dict) else []:
-        lid = str(launch.get("launch_id") or "")
-        if not lid or lid not in indexed:
-            records.append(dict(launch))
-    owned_teams = [t for t in load_all_team_files() if _team_owner_username(t) == username]
-    team_map = {str(t.get("group_id") or ""): t for t in owned_teams}
-    result = []
-    for rec in records:
-        item = dict(rec)
-        gid = str(item.get("group_id") or "")
-        team = team_map.get(gid)
-        item["current_bots"] = len((team or {}).get("accounts", []))
-        item["bot_count"] = int(item.get("account_count") or item.get("count") or len(item.get("account_ids") or []))
-        item["count"] = int(item.get("count") or item["bot_count"] or 0)
-        item["launch_id"] = str(item.get("launch_id") or "")
-        item["status"] = str(item.get("status") or ("completed" if gid else "unknown"))
-        started = float(item.get("at") or 0)
-        finished = float(item.get("finished_at") or 0)
-        item["duration_seconds"] = max(0, int(finished - started)) if finished and started else 0
-        item["credits_before"] = item.get("credits_before")
-        item["credits_after"] = item.get("credits_after")
-        # Never return bot passwords/tokens in launch history.
-        item.pop("passwords", None)
-        item.pop("tokens", None)
-        result.append(item)
-    result.sort(key=lambda x: float(x.get("at") or 0), reverse=True)
-    return aiohttp.web.json_response({"ok": True, "history": result[:250]})
+    u = users.get(s["username"], {})
+    guilds = list(u.get("guilds", []))
+    guilds.sort(key=lambda g: g.get("at", 0), reverse=True)
+    all_teams = load_all_team_files()
+    for g in guilds:
+        gid = str(g.get("clan_id") or g.get("guild_id", ""))
+        g["current_bots"] = sum(len(t["accounts"]) for t in all_teams if str(t["clan_id"]) == gid)
+    return aiohttp.web.json_response({"ok": True, "history": guilds})
+
+
+async def api_notices(request):
+    return aiohttp.web.json_response({
+        "ok": True,
+        "notices": [n for n in load_notices() if n.get("active", True)],
+    })
 
 
 _clan_info_cache: Dict[str, dict] = {}
@@ -5697,14 +5147,13 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
     if sync_ok and (cur_t > 0 or cur_w > 0):
         if (not ch.get("initial_total_glory")) and cur_t > 0:
             ch["initial_total_glory"] = cur_t
-        previous_weekly = int((ch.get("last_info") or {}).get("weekly_glory") or 0)
+        prev_init_w = int(ch.get("initial_weekly_glory") or 0)
         if not ch.get("weekly_baseline_locked"):
             resolved_w = _resolve_weekly_baseline(ch, cur_t, cur_w)
             ch["initial_weekly_glory"] = resolved_w
             ch["weekly_baseline_locked"] = True
-        elif previous_weekly > 0 and cur_w < previous_weekly:
-            # A real weekly reset is detected against the last successful reading,
-            # not against the original baseline (which may be much smaller).
+        elif cur_w > 0 and prev_init_w > 0 and cur_w < prev_init_w:
+            # Weekly glory rolled over (new week reset)
             ch["initial_weekly_glory"] = cur_w
 
     init_t = int(ch.get("initial_total_glory") or 0)
@@ -5776,19 +5225,12 @@ async def api_clan_info(request):
 async def api_clan_reset_baseline(request):
     s = _current_user(request)
     if not s:
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     body = await request.json()
     cid = str(body.get("clan_id") or "").strip()
     region = str(body.get("region") or "BD").strip() or "BD"
     if not cid or not cid.isdigit():
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid clan_id"}, status=400)
-    if not s.get("is_admin"):
-        owns_clan = any(
-            str(team.get("clan_id") or "") == cid and _team_owner_username(team) == str(s.get("username") or "")
-            for team in load_all_team_files()
-        )
-        if not owns_clan:
-            return aiohttp.web.json_response({"ok": False, "error": "You do not own this guild"}, status=404)
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid clan_id"})
     live = await fetch_clan_info_live(cid, region=region, force=True)
     hist = _load_clan_history()
     ch = hist.get(cid, {})
@@ -6365,46 +5807,6 @@ async def api_admin_notice_dismiss(request):
     return aiohttp.web.json_response({"ok": True})
 
 
-async def api_admin_payment_settings(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    if request.method == "POST":
-        try:
-            body = await request.json()
-            result = _save_binance_pay_settings(body if isinstance(body, dict) else {})
-            _audit_event("Updated Binance Pay gateway settings", request, category="payments", details={"provider": result["provider"], "verification_mode": result["verification_mode"], "configured": result["configured"]})
-            return aiohttp.web.json_response({"ok": True, "settings": result, "message": "Payment gateway settings encrypted and saved in persistent storage."})
-        except Exception as exc:
-            return aiohttp.web.json_response({"ok": False, "error": str(exc)[:280]}, status=400)
-    try:
-        return aiohttp.web.json_response({"ok": True, "settings": _binance_pay_public_settings()})
-    except Exception as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)[:260]}, status=500)
-
-
-async def api_admin_payment_test(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    try:
-        cfg = _load_binance_pay_settings()
-        if cfg.get("provider") != "binance_pay":
-            return aiohttp.web.json_response({"ok": False, "error": "Select Binance Pay Merchant API provider first."}, status=400)
-        # Query a random non-existent merchant reference: Binance code 400202 confirms API authentication succeeded.
-        reference = "MGTEST" + secrets.token_hex(10).upper()
-        try:
-            result = await _binance_pay_request("/binancepay/openapi/order/query", {"merchantTradeNo": reference}, cfg)
-            return aiohttp.web.json_response({"ok": True, "message": "Binance Pay API credentials authenticated. Test reference was not a real order.", "api_status": result.get("status", "SUCCESS")})
-        except RuntimeError as exc:
-            msg = str(exc).lower()
-            if any(x in msg for x in ("not exist", "not found", "order does not", "no order", "400202", "order_not_found")):
-                return aiohttp.web.json_response({"ok": True, "message": "Binance Pay API authentication succeeded; the test order is intentionally not found."})
-            raise
-    except Exception as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)[:280]}, status=400)
-
-
 async def api_admin_payments(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
@@ -6415,8 +5817,8 @@ async def api_admin_payments(request):
 
 
 async def api_admin_payment_action(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
     body = await request.json()
     payment_id = str(body.get("payment_id", "")).strip()
@@ -6427,35 +5829,37 @@ async def api_admin_payment_action(request):
     payment = next((item for item in payments if item.get("id") == payment_id), None)
     if not payment:
         return aiohttp.web.json_response({"ok": False, "error": "Payment request not found"}, status=404)
+    if payment.get("status") != "pending":
+        return aiohttp.web.json_response({"ok": False, "error": "This payment request has already been processed"}, status=409)
     username = str(payment.get("username") or "")
     amount = int(payment.get("credits", 0) or 0)
     if action == "approve":
-        if payment.get("binance_api") and payment.get("status") != "paid_pending_review":
-            return aiohttp.web.json_response({"ok": False, "error": "Binance API orders can only be approved after Binance confirms the exact order, currency and amount as PAID. Mismatched payments require review/refund and cannot be credited from this screen."}, status=409)
-        try:
-            settled = _atomic_approve_payment(payment_id, s.get("username", "admin"), "admin_manual")
-        except LookupError as exc:
-            return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=404)
-        except Exception as exc:
-            return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=409)
-        payment = settled["payment"]
+        users = load_users()
+        user = users.get(username)
+        if not user:
+            return aiohttp.web.json_response({"ok": False, "error": "The payment owner no longer exists"}, status=404)
+        if amount < 1:
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid credit amount"}, status=400)
+        user["credits"] = int(user.get("credits", 0)) + amount
+        save_users(users)
+        payment["status"] = "approved"
+        payment["approved_at"] = time.time()
+        payment["note"] = f"Payment verified. {amount} credits added to your balance."
         notification_title = "Payment Verified"
         notification_message = f"Your payment was verified successfully. {amount} credits have been added to your account."
     elif action == "reject":
-        if payment.get("status") in ("approved", "rejected", "cancelled", "expired"):
-            return aiohttp.web.json_response({"ok": False, "error": "This payment request has already been processed"}, status=409)
         payment["status"] = "rejected"
         payment["rejected_at"] = time.time()
-        payment["processed_by"] = s.get("username", "admin")
-        payment["note"] = "Payment was rejected by admin. No credits were added. If Binance already captured funds, a separate refund must be processed in Binance Merchant Portal."
-        save_payments(payments)
+        payment["note"] = "Payment was rejected by admin. No credits were added. Contact support if you need help."
         notification_title = "Payment Not Approved"
-        notification_message = "Your payment was not approved. No credits were added. If funds were captured, contact support for a refund review."
+        notification_message = "Your payment could not be verified. No credits were added. Please contact support if you believe this is a mistake."
     else:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid payment action"}, status=400)
+    payment["processed_by"] = s.get("username", "admin")
+    save_payments(payments)
     nid = _create_user_notification(username, notification_title, notification_message, "/dashboard")
     user_push = await _send_push_to_account(username, notification_title, notification_message, "/dashboard", nid)
-    return aiohttp.web.json_response({"ok": True, "payment": payment, "user_notification": {"id": nid, **user_push}, "already_settled": bool(action == "approve" and settled.get("already_settled"))})
+    return aiohttp.web.json_response({"ok": True, "payment": payment, "user_notification": {"id": nid, **user_push}})
 
 async def api_admin_tickets(request):
     s = _current_user(request)
@@ -7334,8 +6738,6 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/user/coupon/create", api_user_create_coupon)
     app.router.add_get("/api/user/coupons", api_user_coupon_history)
     app.router.add_post("/api/user/payment/create", api_user_payment_create)
-    app.router.add_post("/api/user/payment/order", api_user_payment_order)
-    app.router.add_post("/api/user/payment/verify", api_user_payment_verify)
     app.router.add_get("/api/user/transactions", api_user_transactions)
     app.router.add_post("/api/user/support", api_user_support_create)
     app.router.add_get("/api/user/support", api_user_support_list)
@@ -7361,9 +6763,6 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
     app.router.add_post("/api/admin/coupon/delete", api_admin_coupon_delete)
     app.router.add_get("/api/admin/coupons", api_admin_coupons)
-    app.router.add_get("/api/admin/payment/settings", api_admin_payment_settings)
-    app.router.add_post("/api/admin/payment/settings", api_admin_payment_settings)
-    app.router.add_post("/api/admin/payment/test", api_admin_payment_test)
     app.router.add_get("/api/admin/payments", api_admin_payments)
     app.router.add_post("/api/admin/payment/action", api_admin_payment_action)
     app.router.add_get("/api/admin/tickets", api_admin_tickets)

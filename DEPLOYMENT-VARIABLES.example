@@ -30,7 +30,3 @@ TURNSTILE_REQUIRED=1
 # Railway automatically deploys commits pushed to the connected main branch.
 # This project intentionally does not require RAILWAY_API_TOKEN for the Admin Panel.
 # Railway injects the project/environment/service IDs automatically; no token is needed.
-
-# Binance Pay Merchant API credentials are NOT environment variables.
-# Configure them from Admin Panel -> Payments & Revenue -> Payment Gateway & Credit Purchase.
-# The app encrypts them in /data/binance_pay_settings.enc; keep /data/binance_pay_config.key with the data volume.
