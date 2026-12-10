@@ -1400,7 +1400,7 @@ async function loadBots(){
         // re-match by clan_id here: different customers can launch the same guild.
         const myTeams = (td.ok && Array.isArray(td.teams)) ? td.teams : [];
         const seenClans = new Set();
-        await Promise.all(myTeams.map(async team => {
+        const clanInfoRefresh = Promise.all(myTeams.map(async team => {
             const clanId = String(team.clan_id || team.guild_id || "");
             const sc = (d.clans && d.clans[clanId]) || null;
             if (sc && sc.clan_name && (sc.sync_ok || !(team.clan_info && team.clan_info.sync_ok))) {
@@ -1441,6 +1441,9 @@ async function loadBots(){
         }
 
         renderGroups(myTeams, accs, logs, d);
+        clanInfoRefresh.then(() => {
+            if (currentClans === myTeams) renderGroups(myTeams, accs, logs, d);
+        }).catch(() => {});
     }catch(e){} finally {
         _loadingBots = false;
     }
@@ -1913,18 +1916,20 @@ function renderGuildCard(team, accs, logs, statsData){
         let cls = "ok";
         let lbl = "Online";
         if (b.is_paused || st === "PAUSED") { cls = "warn"; lbl = "Paused"; }
-        else if (am > 0 || st.includes("IN_MATCH")) { cls = "match"; lbl = am > 0 ? (maxM > 0 ? `${am}/${maxM} Live` : `${am} Live`) : "In Match"; }
+        else if (am > 0 || st.includes("IN_MATCH")) { cls = "match"; lbl = "In Match"; }
         else if (st.includes("SEARCH")) { cls = "ok"; lbl = "Searching"; }
         else if (st.includes("IN_TEAM")) { cls = "warn"; lbl = "In Team"; }
         else if (st.includes("CONNECT") || st.includes("JOIN")) { cls = "warn"; lbl = "Connecting"; }
         else if (st.includes("OFFLINE")) { cls = "err"; lbl = "Offline"; }
         else if (st.includes("ERR")) { cls = "err"; lbl = "Error"; }
+        else if (st.includes("ONLINE")) { cls = "ok"; lbl = "Online"; }
+        else { cls = "warn"; lbl = "Status unknown"; }
         const gloryTxt = b.glory_gain_available ? `+${bGain.toLocaleString()} G` : "Gain pending";
         const gloryCls = b.glory_gain_available ? "bg" : "bg pending";
         const currentGloryTxt = b.glory_available ? `${bg.toLocaleString()} G member total` : "Member glory unavailable";
         return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | ${currentGloryTxt} | Glory gained: ${b.glory_gain_available ? `+${bGain} G` : "pending"} | Matches Done: ${mp}">
             <div class="gc-bot-top"><span class="bn">${esc(b.nickname || b.uid)}</span><span class="dotpill ${cls}"><i></i>${esc(lbl)}</span></div>
-            <div class="gc-bot-btm"><span class="gc-bot-level">Lv.${lv} · ${mp} done</span><span class="gc-bot-live"><b>${am.toLocaleString()} Live Match${am === 1 ? "" : "es"}</b><small class="${gloryCls}">${gloryTxt}</small></span></div>
+            <div class="gc-bot-btm"><span class="gc-bot-level">Lv.${lv} · ${mp} done</span><span class="gc-bot-live"><small class="${gloryCls}">${gloryTxt}</small></span></div>
         </div>`;
     }).join("");
 

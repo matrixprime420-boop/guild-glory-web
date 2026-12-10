@@ -1197,7 +1197,7 @@ async function loadStats(){
         set("ov-guild-weekly",guildSyncComplete?Number(d.weekly_guild_glory||0).toLocaleString()+" G":"Sync pending");
         set("ov-bot-glory",botSyncComplete?Number(d.total_bot_glory||0).toLocaleString()+" G":"Sync pending");
         const syncAt=Number(d.glory_updated_at||0);
-        set("ov-glory-sync",syncAt?`${new Date(syncAt*1000).toLocaleTimeString()} · ${Number(d.synced_guild_count||0)}/${Number(d.expected_guild_count||0)} guilds · ${Number(d.synced_bot_glory_count||0)}/${Number(d.expected_bot_glory_count||0)} bots`:"Waiting");
+        set("ov-glory-sync",syncAt?new Date(syncAt*1000).toLocaleTimeString():"Waiting");
         renderRevenueChart(d.revenue_days||[]);
     }catch(e){}
 }
