@@ -129,6 +129,38 @@ body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;bac
 @media(max-width:420px){.login-support-links{gap:7px}.login-support-links a{font-size:9px;padding:8px 6px}}
 
 </style>
+<style id="matrix-glory-no-selection-touch-guard">
+/* Matrix Glory: suppress accidental page selection and Android/Chrome tap/long-press UI.
+   Editable controls deliberately retain normal text editing and clipboard behavior. */
+html, body, body * {
+  -webkit-tap-highlight-color: transparent !important;
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+body *::selection,
+body *::-moz-selection {
+  background: transparent !important;
+  color: inherit !important;
+}
+input, textarea, [contenteditable="true"], [contenteditable=""] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+button, a, [role="button"], summary, label, select,
+input, textarea, img, svg, video, audio {
+  -webkit-tap-highlight-color: transparent !important;
+}
+img, svg, a, button, [role="button"] {
+  -webkit-user-drag: none;
+}
+button, a, [role="button"], input, select, textarea {
+  touch-action: manipulation;
+}
+/* Keep deliberate keyboard focus visible; only the browser's touch flash is removed. */
+</style>
 </head>
 <body>
 <div class="card">
@@ -223,6 +255,36 @@ window.matrixLoginTurnstileReady=()=>{try{if(!window.turnstile||matrixTurnstileW
 </style>
 <script>
 (async()=>{try{const r=await fetch("/api/public/config",{cache:"no-store"});const d=await r.json();if(!d.ok)return;const wrap=document.getElementById("login-support-links");const wa=document.getElementById("login-whatsapp");const tg=document.getElementById("login-telegram");if(d.whatsapp_url){wa.href=d.whatsapp_url;wa.hidden=false;}else wa.hidden=true;if(d.telegram_url){tg.href=d.telegram_url;tg.hidden=false;}else tg.hidden=true;wrap.hidden=!(d.whatsapp_url||d.telegram_url);}catch(e){}})();
+</script>
+<script id="matrix-glory-no-selection-touch-guard-js">
+(() => {
+  if (window.__matrixGloryTouchGuardInstalled) return;
+  window.__matrixGloryTouchGuardInstalled = true;
+
+  const isEditable = (target) => {
+    if (!(target instanceof Element)) return false;
+    return Boolean(target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]'));
+  };
+
+  // Prevent Chrome/Android's page text selection and link/image long-press menu.
+  // Native editing inside input and textarea remains available.
+  document.addEventListener('contextmenu', (event) => {
+    if (isEditable(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+
+  document.addEventListener('selectstart', (event) => {
+    if (isEditable(event.target)) return;
+    event.preventDefault();
+  }, true);
+
+  // Prevent dragging page text, links and images from opening browser drag UI.
+  document.addEventListener('dragstart', (event) => {
+    if (isEditable(event.target)) return;
+    event.preventDefault();
+  }, true);
+})();
 </script>
 </body>
 </html>
