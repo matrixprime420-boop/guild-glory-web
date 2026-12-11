@@ -6200,10 +6200,9 @@ async def api_admin_database_backups(request):
     os.makedirs(BACKUPS_DIR, exist_ok=True)
     files = []
     for name in os.listdir(BACKUPS_DIR):
-        if name.startswith("database-backup-") and name.endswith(".zip"):
-            path = os.path.join(BACKUPS_DIR, name)
-            if os.path.isfile(path):
-                files.append({"name": name, "size": os.path.getsize(path), "created": os.path.getmtime(path), "url": "/api/admin/database/backup/" + name})
+        path = _safe_database_backup_path(name)
+        if path and os.path.isfile(path):
+            files.append({"name": name, "size": os.path.getsize(path), "created": os.path.getmtime(path), "url": "/api/admin/database/backup/" + name})
     files.sort(key=lambda item: item["created"], reverse=True)
     return aiohttp.web.json_response({"ok": True, "backups": files[:50], "latest": files[0] if files else None}, headers={"Cache-Control": "no-store"})
 
@@ -6218,6 +6217,52 @@ async def api_admin_database_backup_create(request):
         return aiohttp.web.json_response({"ok": True, "backup": name, "backup_url": "/api/admin/database/backup/" + name, "bytes": os.path.getsize(path)})
     except Exception as exc:
         return aiohttp.web.json_response({"ok": False, "error": "Database backup failed: " + str(exc)[:180]}, status=500)
+
+
+_DATABASE_BACKUP_NAME_RE = re.compile(r"^database-backup-(?:manual|before-reset)-\d{8}-\d{6}-\d{6}\.zip$")
+
+
+def _safe_database_backup_path(name: str) -> Optional[str]:
+    """Resolve only generated backup ZIPs directly inside BACKUPS_DIR; never follow symlinks."""
+    candidate_name = str(name or "")
+    if not _DATABASE_BACKUP_NAME_RE.fullmatch(candidate_name):
+        return None
+    backup_root = os.path.realpath(BACKUPS_DIR)
+    candidate = os.path.join(BACKUPS_DIR, candidate_name)
+    if os.path.islink(candidate):
+        return None
+    resolved = os.path.realpath(candidate)
+    if os.path.dirname(resolved) != backup_root:
+        return None
+    return resolved
+
+
+async def api_admin_database_backup_delete(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    name = str(body.get("name") or "").strip()
+    confirmation = str((body or {}).get("confirmation") or "")
+    if confirmation != name or not name:
+        return aiohttp.web.json_response({"ok": False, "error": "Type the exact backup filename to confirm deletion."}, status=400)
+    path = _safe_database_backup_path(name)
+    if not path:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid or protected backup path."}, status=400)
+    if not os.path.isfile(path):
+        return aiohttp.web.json_response({"ok": False, "error": "Backup file not found."}, status=404)
+    try:
+        size = os.path.getsize(path)
+        await asyncio.to_thread(os.remove, path)
+        _audit_event("Deleted database backup", request, actor="__admin__", category="database", details={"backup": name, "bytes": size})
+        return aiohttp.web.json_response({"ok": True, "deleted": name, "bytes": size}, headers={"Cache-Control": "no-store"})
+    except OSError as exc:
+        return aiohttp.web.json_response({"ok": False, "error": "Could not delete backup: " + str(exc)[:160]}, status=500)
 
 
 async def api_admin_database_status(request):
@@ -6933,10 +6978,10 @@ async def api_admin_database_backup_download(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    name = os.path.basename(str(request.match_info.get("name") or ""))
-    if not name.startswith("database-backup-") or not name.endswith(".zip"):
+    name = str(request.match_info.get("name") or "")
+    path = _safe_database_backup_path(name)
+    if not path:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid backup name"}, status=400)
-    path = os.path.join(BACKUPS_DIR, name)
     if not os.path.isfile(path):
         return aiohttp.web.json_response({"ok": False, "error": "Backup file not found"}, status=404)
     return aiohttp.web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -7404,6 +7449,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/database/status", api_admin_database_status)
     app.router.add_get("/api/admin/database/backups", api_admin_database_backups)
     app.router.add_post("/api/admin/database/backup/create", api_admin_database_backup_create)
+    app.router.add_post("/api/admin/database/backup/delete", api_admin_database_backup_delete)
     app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
     app.router.add_post("/api/admin/coupon/delete", api_admin_coupon_delete)
     app.router.add_get("/api/admin/coupons", api_admin_coupons)
