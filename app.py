@@ -3997,13 +3997,66 @@ def _get_vapid_key_config() -> dict:
     }
 
 
+def _push_owner_key(username: Any) -> str:
+    raw = str(username or "").strip()
+    if raw.casefold() in {"admin", "__admin__"}:
+        return "__admin__"
+    return raw.casefold()
+
+
+def _normalise_push_registry(value: Any) -> dict:
+    """Merge legacy mixed-case account keys and duplicate endpoints safely."""
+    if not isinstance(value, dict):
+        return {}
+    merged: dict = {}
+    for owner, raw_entries in value.items():
+        key = _push_owner_key(owner)
+        if not key:
+            continue
+        if isinstance(raw_entries, dict) and raw_entries.get("endpoint"):
+            entries = [raw_entries]
+        elif isinstance(raw_entries, list):
+            entries = raw_entries
+        else:
+            continue
+        bucket = merged.setdefault(key, {})
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            endpoint = str(item.get("endpoint") or "").strip()
+            if not endpoint:
+                continue
+            previous = bucket.get(endpoint)
+            try:
+                new_sync = float(item.get("last_sync") or item.get("created") or 0)
+                old_sync = float((previous or {}).get("last_sync") or (previous or {}).get("created") or 0)
+            except (TypeError, ValueError):
+                new_sync, old_sync = 0.0, 0.0
+            if previous is None or new_sync >= old_sync:
+                bucket[endpoint] = item
+    return {owner: list(entries.values())[-8:] for owner, entries in merged.items() if entries}
+
+
 def _load_push_subscriptions() -> dict:
     value = _load_json_file(PUSH_SUBSCRIPTIONS_FILE, {})
-    return value if isinstance(value, dict) else {}
+    return _normalise_push_registry(value)
 
 
 def _save_push_subscriptions(value: dict) -> None:
-    _save_json_file(PUSH_SUBSCRIPTIONS_FILE, value)
+    _save_json_file(PUSH_SUBSCRIPTIONS_FILE, _normalise_push_registry(value))
+
+
+def _push_entries_for_account(username: Any, registry: Optional[dict] = None) -> list:
+    """Return endpoint-deduplicated subscriptions regardless of old key casing."""
+    key = _push_owner_key(username)
+    source = _normalise_push_registry(registry if registry is not None else _load_push_subscriptions())
+    rows = source.get(key, [])
+    unique = {}
+    for item in rows if isinstance(rows, list) else []:
+        endpoint = str(item.get("endpoint") or "").strip() if isinstance(item, dict) else ""
+        if endpoint:
+            unique[endpoint] = item
+    return list(unique.values())
 
 
 def _load_user_notifications() -> list:
@@ -4035,17 +4088,25 @@ def _valid_push_subscription(subscription: Any) -> bool:
         "push.services.mozilla.com",
         "updates.push.services.mozilla.com",
         "push.apple.com",
+        "web.push.apple.com",
         "notify.windows.com",
         "wns.windows.com",
+        "push.microsoft.com",
     )
     allowed_host = any(host == domain or host.endswith("." + domain) for domain in allowed_hosts)
     keys = subscription.get("keys") if isinstance(subscription.get("keys"), dict) else {}
     p256dh = str(keys.get("p256dh") or "")
     auth = str(keys.get("auth") or "")
-    return (
-        parsed.scheme == "https" and allowed_host and len(endpoint) <= 3000
-        and 40 <= len(p256dh) <= 200 and 8 <= len(auth) <= 100
-    )
+    if not (parsed.scheme == "https" and allowed_host and len(endpoint) <= 3000):
+        return False
+    if not (20 <= len(p256dh) <= 200 and 8 <= len(auth) <= 100):
+        return False
+    try:
+        p_raw = base64.urlsafe_b64decode(p256dh + "=" * ((4 - len(p256dh) % 4) % 4))
+        a_raw = base64.urlsafe_b64decode(auth + "=" * ((4 - len(auth) % 4) % 4))
+        return len(p_raw) == 65 and len(a_raw) == 16
+    except Exception:
+        return False
 
 
 async def serve_service_worker(request):
@@ -4097,29 +4158,20 @@ async def api_push_subscribe(request):
         return aiohttp.web.json_response({"ok": False, "error": "A valid signed-in account is required"}, status=403,
                                         headers={"Cache-Control": "no-store"})
 
-    endpoint = str(subscription.get("endpoint") or "")
+    endpoint = str(subscription.get("endpoint") or "").strip()
     subscriptions = _load_push_subscriptions()
-    current = []
-    previous = {}
+    current = _push_entries_for_account(username, subscriptions)
+    previous = next((item for item in current if str(item.get("endpoint") or "") == endpoint), {})
 
-    # Merge account keys created before username case normalization.
+    # A browser endpoint belongs to exactly one account at a time. Re-login as
+    # another user moves that browser subscription to the newly authenticated account.
     for owner, entries in list(subscriptions.items()):
-        if str(owner).strip().casefold() == username:
-            if isinstance(entries, list):
-                current.extend(item for item in entries if isinstance(item, dict))
-            subscriptions.pop(owner, None)
+        if owner == username:
             continue
-        if not isinstance(entries, list):
-            subscriptions.pop(owner, None)
-            continue
-        subscriptions[owner] = [item for item in entries
-                                if isinstance(item, dict) and str(item.get("endpoint") or "") != endpoint]
+        subscriptions[owner] = [item for item in entries if str(item.get("endpoint") or "") != endpoint]
         if not subscriptions[owner]:
             subscriptions.pop(owner, None)
 
-    for item in current:
-        if str(item.get("endpoint") or "") == endpoint:
-            previous = item
     current = [item for item in current if str(item.get("endpoint") or "") != endpoint]
     current.append({
         "endpoint": endpoint,
@@ -4130,11 +4182,11 @@ async def api_push_subscribe(request):
     })
     subscriptions[username] = current[-8:]
     _save_push_subscriptions(subscriptions)
-    saved_devices = sum(1 for item in subscriptions[username] if _valid_push_subscription(item))
+    saved_devices = sum(1 for item in subscriptions.get(username, []) if _valid_push_subscription(item))
     _audit_event("Push device subscription saved", request, actor=username, category="notification",
                  details={"saved_devices": saved_devices})
     return aiohttp.web.json_response({"ok": True, "username": username, "devices": saved_devices,
-                                      "saved": True}, headers={"Cache-Control": "no-store"})
+                                      "saved": True, "owner_key": username}, headers={"Cache-Control": "no-store"})
 
 
 async def api_push_unsubscribe(request):
@@ -4147,25 +4199,17 @@ async def api_push_unsubscribe(request):
         body = {}
     if not isinstance(body, dict):
         body = {}
-    username = "__admin__" if session.get("is_admin") else str(session.get("username") or "").strip().casefold()
-    endpoint = str(body.get("endpoint") or "")
+    username = "__admin__" if session.get("is_admin") else _push_owner_key(session.get("username"))
+    endpoint = str(body.get("endpoint") or "").strip()
     subscriptions = _load_push_subscriptions()
-    # Merge any legacy customer-key capitalization before editing the account.
-    entries = []
-    for owner, saved in list(subscriptions.items()):
-        owner_key = str(owner).strip().casefold()
-        if (session.get("is_admin") and owner == "__admin__") or (not session.get("is_admin") and owner_key == username):
-            if isinstance(saved, list):
-                entries.extend(item for item in saved if isinstance(item, dict))
-            subscriptions.pop(owner, None)
+    entries = _push_entries_for_account(username, subscriptions)
     if endpoint:
-        entries = [x for x in entries if x.get("endpoint") != endpoint]
+        entries = [item for item in entries if str(item.get("endpoint") or "") != endpoint]
     else:
         entries = []
+    subscriptions.pop(username, None)
     if entries:
-        subscriptions[username] = entries
-    else:
-        subscriptions.pop(username, None)
+        subscriptions[username] = entries[-8:]
     _save_push_subscriptions(subscriptions)
     return aiohttp.web.json_response({"ok": True, "devices": len(entries)}, headers={"Cache-Control": "no-store"})
 
@@ -4177,7 +4221,7 @@ async def api_user_notifications(request):
     username = str(session.get("username") or "")
     rows = [item for item in _load_user_notifications() if item.get("username") == username]
     rows.sort(key=lambda item: item.get("created", 0), reverse=True)
-    subscriptions = _load_push_subscriptions().get(username, [])
+    subscriptions = _push_entries_for_account(username)
     unread_count = sum(1 for item in rows if not item.get("read", False))
     summary_only = request.query.get("summary") == "1"
     return aiohttp.web.json_response({
@@ -4233,33 +4277,41 @@ async def api_admin_push_status(request):
         for username, record in users.items()
         if isinstance(record, dict)
     }
-    subscriptions = _load_push_subscriptions()
-    merged = {}
-    for owner, entries in subscriptions.items():
-        key = str(owner).strip().casefold()
-        if not key or key in {"admin", "__admin__"} or not isinstance(entries, list):
+    subscriptions = _normalise_push_registry(_load_push_subscriptions())
+    targets = []
+    invalid_devices = 0
+    orphaned_accounts = 0
+    for key, entries in subscriptions.items():
+        if not key or key == "__admin__" or not isinstance(entries, list):
             continue
         record = account_by_key.get(key)
         if not record or record.get("is_admin"):
+            orphaned_accounts += len(entries)
             continue
-        valid = [item for item in entries if _valid_push_subscription(item)]
+        unique = {str(item.get("endpoint") or ""): item for item in entries if isinstance(item, dict) and item.get("endpoint")}
+        valid = [item for item in unique.values() if _valid_push_subscription(item)]
+        invalid_devices += len(unique) - len(valid)
         if valid:
-            merged.setdefault(key, []).extend(valid)
-
-    targets = []
-    for username, entries in merged.items():
-        # Endpoint-level deduplication prevents the same browser being counted twice
-        # after an account rename or a legacy mixed-case registry entry.
-        unique = {str(item.get("endpoint") or ""): item for item in entries if item.get("endpoint")}
-        if unique:
-            targets.append({"username": username, "devices": len(unique)})
+            targets.append({"username": key, "devices": len(valid)})
     targets.sort(key=lambda item: item["username"])
+    vapid_ready = False
+    vapid_error = ""
+    try:
+        _get_vapid_key_config()
+        vapid_ready = True
+    except Exception as exc:
+        vapid_error = str(exc)[:180]
     history = sorted(_load_push_history(), key=lambda item: item.get("created", 0), reverse=True)[:30]
     return aiohttp.web.json_response({
         "ok": True,
         "available": _push_library_available(),
+        "vapid_ready": vapid_ready,
+        "vapid_error": vapid_error,
         "subscribed_users": len(targets),
         "devices": sum(item["devices"] for item in targets),
+        "stored_devices": sum(len(entries) for owner, entries in subscriptions.items() if owner != "__admin__" and isinstance(entries, list)),
+        "invalid_devices": invalid_devices,
+        "orphaned_devices": orphaned_accounts,
         "users": targets,
         "history": history,
     }, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
@@ -4310,8 +4362,9 @@ def _create_user_notification(username: str, title: str, message: str, url: str 
 async def _send_push_to_account(username: str, title: str, message: str, url: str, notification_id: Optional[str] = None) -> dict:
     """Best-effort Web Push delivery to one account/device group."""
     subscriptions = _load_push_subscriptions()
-    entries = subscriptions.get(str(username), [])
-    if not isinstance(entries, list) or not entries or not _push_library_available():
+    owner_key = _push_owner_key(username)
+    entries = [item for item in _push_entries_for_account(owner_key, subscriptions) if _valid_push_subscription(item)]
+    if not entries or not _push_library_available():
         return {"devices": len(entries) if isinstance(entries, list) else 0, "sent": 0, "failed": 0}
     try:
         config = _get_vapid_key_config()
@@ -4325,7 +4378,7 @@ async def _send_push_to_account(username: str, title: str, message: str, url: st
                "icon": "/assets/guild-emblem.png", "badge": "/assets/guild-emblem.png",
                # Collapse the admin alert stream into one tray item while keeping
                # unique IDs in the durable in-app inbox and audit history.
-               "tag": "matrix-glory-admin-alerts" if str(username) == "__admin__" else "matrix-glory-" + nid,
+               "tag": "matrix-glory-admin-alerts" if owner_key == "__admin__" else "matrix-glory-" + nid,
                "timestamp": int(time.time() * 1000)}
     results = await asyncio.gather(*[_send_one_web_push(item, payload, config["private_key_path"], config["subject"]) for item in entries], return_exceptions=True)
     sent = 0
@@ -4340,9 +4393,9 @@ async def _send_push_to_account(username: str, title: str, message: str, url: st
             if status in (404, 410):
                 expired.add(str(item.get("endpoint") or ""))
     if expired:
-        subscriptions[str(username)] = [item for item in entries if str(item.get("endpoint") or "") not in expired]
-        if not subscriptions[str(username)]:
-            subscriptions.pop(str(username), None)
+        subscriptions[owner_key] = [item for item in entries if str(item.get("endpoint") or "") not in expired]
+        if not subscriptions[owner_key]:
+            subscriptions.pop(owner_key, None)
         _save_push_subscriptions(subscriptions)
     return {"devices": len(entries), "sent": sent, "failed": failed}
 
@@ -4368,14 +4421,16 @@ async def api_admin_push_send(request):
         url = "/dashboard"
     users = load_users()
     subscriptions = _load_push_subscriptions()
+    users_by_key = {_push_owner_key(name): (name, record) for name, record in users.items() if isinstance(record, dict)}
     if target == "all":
-        recipients = [u for u, record in users.items() if not record.get("is_admin")]
+        recipients = [name for name, record in users.items() if not record.get("is_admin")]
         target_label = "All users"
     else:
-        if target_user not in users or users[target_user].get("is_admin"):
+        match = users_by_key.get(_push_owner_key(target_user))
+        if not match or match[1].get("is_admin"):
             return aiohttp.web.json_response({"ok": False, "error": "Choose a valid user"}, status=400)
-        recipients = [target_user]
-        target_label = "@" + target_user
+        recipients = [match[0]]
+        target_label = "@" + match[0]
 
     # Persist every announcement to the in-app inbox even when the optional
     # pywebpush dependency or VAPID configuration is unavailable.
@@ -4407,9 +4462,10 @@ async def api_admin_push_send(request):
     delivery_jobs = []
     if config:
         for username in recipients:
-            entries = subscriptions.get(username, [])
-            if isinstance(entries, list):
-                delivery_jobs.extend((username, item) for item in entries if isinstance(item, dict))
+            entries = _push_entries_for_account(username, subscriptions)
+            delivery_jobs.extend((username, item) for item in entries if _valid_push_subscription(item))
+        if not delivery_jobs and not push_error:
+            push_error = "No valid browser push subscriptions are registered yet. User devices must enable Browser Push in their dashboard Inbox."
 
     semaphore = asyncio.Semaphore(20)
     async def deliver(entry):
@@ -5695,7 +5751,7 @@ async def _fetch_clan_info_live_unlocked(clan_id: str, region: str = "BD") -> di
     sync_ok = False
     expected_member_groups = _clan_expected_member_key_groups(cid)
     cands = _pick_clan_auth_candidates_for_guild(cid, region)
-    candidate_limit = min(len(cands), max(4, min(24, len(expected_member_groups) + 4)))
+    candidate_limit = min(len(cands), max(8, min(64, (len(expected_member_groups) * 2) + 8)))
     if cands:
         try:
             req_msg = infoClan_pb2.GuildReq()
@@ -5865,7 +5921,10 @@ async def _fetch_clan_info_live_unlocked(clan_id: str, region: str = "BD") -> di
         "weekly_gained": weekly_gained,
         "history": pts[-2200:],
         "member_glory": ch.get("member_glory", {}),
-        "sync_ok": bool((sync_ok or ch.get("last_sync_ok", False)) and member_sync_fresh),
+        # A forced/explicit sync reports success only when THIS request
+        # refreshed the provider data. A previous successful sync inside the
+        # freshness window must not mask a failed current refresh.
+        "sync_ok": bool(sync_ok and member_sync_fresh),
         "updated_at": last_sync_at,
     }
     _clan_info_cache[cid] = {
@@ -6682,14 +6741,39 @@ async def api_admin_stats(request):
                 synced_guild_count += 1
     seen_bot_glory_ids = set()
     expected_bot_glory_ids = set()
+    active_squad_ids = set()
+    live_status_tokens = ("ONLINE", "IN_MATCH", "SEARCHING", "IN_TEAM", "JOINING", "CONNECTING")
     for team in team_records:
+        team_accounts = team.get("accounts", []) or []
+        resolved_live = []
+        squad_is_running = False
+        for account in team_accounts:
+            uid = str(account.get("uid") or "").strip()
+            account_id = str(account.get("account_id") or "").strip()
+            live_records = []
+            for alias in (uid, account_id):
+                record = bot_state.get_account(alias) if alias else None
+                if record and all(record is not existing for existing in live_records):
+                    live_records.append(record)
+            live = {}
+            for record in sorted(live_records, key=lambda item: float(item.get("updated_at", 0) or 0)):
+                live.update(record)
+            status_text = str(live.get("status") or "UNKNOWN").upper()
+            running = not bool(live.get("is_paused") or status_text == "PAUSED") and any(token in status_text for token in live_status_tokens)
+            if running:
+                squad_is_running = True
+            resolved_live.append((account, live))
+        if not squad_is_running:
+            continue
+        squad_id = str(team.get("group_id") or team.get("clan_id") or "")
+        if squad_id:
+            active_squad_ids.add(squad_id)
         clan_id = str(team.get("clan_id") or "")
         clan_data = clan_hist.get(clan_id, {}) or {}
         member_map = clan_data.get("member_glory", {}) or {}
         baseline_map = clan_data.get("initial_member_glory", {}) or {}
         seen_map = clan_data.get("member_glory_seen_at", {}) or {}
-        for account in team.get("accounts", []) or []:
-            live = bot_state.get_account(account.get("uid")) or bot_state.get_account(account.get("account_id")) or {}
+        for account, live in resolved_live:
             expected_id = str(live.get("uid") or account.get("account_id") or account.get("uid") or "")
             if expected_id:
                 expected_bot_glory_ids.add(expected_id)
@@ -6719,6 +6803,7 @@ async def api_admin_stats(request):
         "total_bot_glory": bot_glory_total,
         "synced_bot_glory_count": len(seen_bot_glory_ids),
         "expected_bot_glory_count": len(expected_bot_glory_ids),
+        "active_squad_count": len(active_squad_ids),
         "synced_guild_count": synced_guild_count,
         "expected_guild_count": len(active_clan_ids),
         "glory_updated_at": max(glory_sync_times, default=0),
@@ -7096,10 +7181,44 @@ async def api_admin_bulk_action(request):
         return aiohttp.web.json_response({"ok": True, "message": "Logs cleared"})
     if action == "sync_guilds":
         teams = load_all_team_files()
-        cids = {(str(t.get("clan_id") or ""), str(t.get("region") or "BD").upper()) for t in teams if t.get("clan_id")}
-        if cids:
-            await asyncio.gather(*(fetch_clan_info_live(c, region=r, force=True) for c, r in cids), return_exceptions=True)
-        return aiohttp.web.json_response({"ok": True, "synced": len(cids)})
+        guilds = sorted({
+            (str(t.get("clan_id") or t.get("guild_id") or "").strip(), str(t.get("region") or "BD").upper())
+            for t in teams if str(t.get("clan_id") or t.get("guild_id") or "").strip().isdigit()
+        })
+        if not guilds:
+            return aiohttp.web.json_response({"ok": True, "synced": 0, "failed": 0, "total": 0, "results": []})
+        semaphore = asyncio.Semaphore(2)
+        async def _sync_one(guild):
+            cid, region = guild
+            async with semaphore:
+                try:
+                    result = await fetch_clan_info_live(cid, region=region, force=True)
+                    expected_groups = _clan_expected_member_key_groups(cid)
+                    member_map = result.get("member_glory", {}) if isinstance(result.get("member_glory"), dict) else {}
+                    matched_members = sum(1 for aliases in expected_groups if any(str(alias) in member_map for alias in aliases))
+                    members_complete = (not expected_groups) or (matched_members >= len(expected_groups))
+                    success = bool(result.get("sync_ok"))
+                    message = "" if success and members_complete else (
+                        "Guild API sync failed" if not success else
+                        f"Guild refreshed; {matched_members}/{len(expected_groups)} bot contributions matched"
+                    )
+                    return {"clan_id": cid, "region": region, "ok": success and members_complete,
+                            "guild_synced": success, "members_complete": members_complete,
+                            "matched_members": matched_members, "expected_members": len(expected_groups),
+                            "clan_name": str(result.get("clan_name") or "")[:80],
+                            "updated_at": int(result.get("updated_at") or 0), "error": message}
+                except Exception as exc:
+                    return {"clan_id": cid, "region": region, "ok": False, "error": str(exc)[:160]}
+        results = await asyncio.gather(*(_sync_one(guild) for guild in guilds), return_exceptions=False)
+        synced = sum(1 for item in results if item.get("ok"))
+        guild_api_synced = sum(1 for item in results if item.get("guild_synced"))
+        failed = len(results) - synced
+        pending_members = sum(max(0, int(item.get("expected_members", 0)) - int(item.get("matched_members", 0))) for item in results)
+        bot_state.log(f"[ADMIN] Sync All Guilds completed: {synced}/{len(results)} guilds complete, {failed} partial/failed, {pending_members} bot contributions pending", "info" if not failed else "warning")
+        return aiohttp.web.json_response({"ok": failed == 0, "synced": synced, "guild_api_synced": guild_api_synced,
+                                          "failed": failed, "pending_members": pending_members,
+                                          "total": len(results), "results": results,
+                                          "message": f"Guild API refreshed {guild_api_synced}/{len(results)}. Full bot contribution sync: {synced}/{len(results)}; {failed} partial/failed; {pending_members} bot contribution(s) pending."})
     if action in ("pause_all", "resume_all"):
         new_p = (action == "pause_all")
         for u in list(bot_state.accounts.keys()):

@@ -622,7 +622,7 @@ button, a, [role="button"], input, select, textarea {
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">Create Coupons</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 full squad (4 bots). Generate 1 to 20 codes at once.</div></div>
-                <div class="field"><label>Custom Premium Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-GLORY-7K9Q-4M2X-8R6P-3W5N" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Enter your own MTX GLORY code in this format, or leave blank to auto-generate a secure premium code.</small></div>
+                <div class="field"><label>Custom Premium Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-GLORY-PVE5-ZY7F-GJNZ-TDMY" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Enter your own MTX GLORY code in this format, or leave blank to auto-generate a secure premium code.</small></div>
                 <div class="eng-grid">
                     <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000000000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
@@ -1196,10 +1196,11 @@ async function loadStats(){
         set("ov-banned",Number(d.banned_users||0).toLocaleString());
         set("ov-approved",Number(d.approved_payments||0).toLocaleString());
         const guildSyncComplete = Number(d.expected_guild_count||0)>0 && Number(d.synced_guild_count||0)>=Number(d.expected_guild_count||0);
-        const botSyncComplete = Number(d.expected_bot_glory_count||0)>0 && Number(d.synced_bot_glory_count||0)>=Number(d.expected_bot_glory_count||0);
         set("ov-guild-total",guildSyncComplete?Number(d.total_guild_glory||0).toLocaleString()+" G":"Sync pending");
         set("ov-guild-weekly",guildSyncComplete?Number(d.weekly_guild_glory||0).toLocaleString()+" G":"Sync pending");
-        set("ov-bot-glory",botSyncComplete?Number(d.total_bot_glory||0).toLocaleString()+" G":"Sync pending");
+        // This card is an aggregate only: glory from currently running squads,
+        // never a per-squad breakdown or stopped historical squads.
+        set("ov-bot-glory",Number(d.total_bot_glory||0).toLocaleString()+" G");
         const syncAt=Number(d.glory_updated_at||0);
         set("ov-glory-sync",syncAt?new Date(syncAt*1000).toLocaleTimeString():"Waiting");
         renderRevenueChart(d.revenue_days||[]);
@@ -1225,9 +1226,9 @@ async function bulkAction(action){
     try{
         const r = await fetch("/api/admin/bulk", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action})});
         const d = await r.json();
-        const okMsg = action === "sync_guilds" ? `Synced ${d.synced||0} guilds` : (action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`);
-        toast(d.ok ? okMsg : (d.error||"Failed"), d.ok ? "success" : "error");
-        refreshAll();
+        const okMsg = action === "sync_guilds" ? (d.message || `Synced ${d.synced||0}/${d.total||0} guilds · ${d.failed||0} failed`) : (action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`);
+        toast(d.ok ? okMsg : (d.message || d.error || okMsg), d.ok ? "success" : "warning");
+        await Promise.allSettled([loadSquads(),loadStats(),loadLogs()]);
     }catch(e){ toast("Network error", "error"); }
 }
 
@@ -1500,8 +1501,11 @@ async function loadAdminPushCenter(){
         document.getElementById("push-subscribed-users").innerText = Number(d.subscribed_users||0).toLocaleString();
         document.getElementById("push-device-count").innerText = Number(d.devices||0).toLocaleString();
         const server = document.getElementById("push-server-status");
-        server.innerText = d.available ? "READY" : "NOT INSTALLED";
-        server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
+        const invalidCount=Number(d.invalid_devices||0);
+        const storedCount=Number(d.stored_devices||0);
+        server.innerText = !d.available ? "NOT INSTALLED" : (!d.vapid_ready ? "VAPID KEY ERROR" : (invalidCount ? `READY · ${invalidCount} INVALID` : (storedCount>0 && Number(d.devices||0)===0 ? "CHECK SUBSCRIPTIONS" : "READY")));
+        server.style.color = !d.available || !d.vapid_ready || invalidCount || (storedCount>0 && Number(d.devices||0)===0) ? "#e6a08f" : "#b7d6a2";
+        server.title = `Valid devices: ${Number(d.devices||0)} · Stored: ${storedCount} · Invalid: ${invalidCount} · Orphaned: ${Number(d.orphaned_devices||0)} · VAPID: ${d.vapid_ready?"ready":(d.vapid_error||"not ready")}`;
         const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||"").toLowerCase(),Number(u.devices||0)]));
         _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||"").toLowerCase())||0}));
         filterPushUsers();
@@ -1542,9 +1546,9 @@ async function sendAdminPushNotification(){
         const d=await r.json();
         if(!d.ok){result.className="msg err";result.innerText=d.error||"Could not send push notification";toast(result.innerText,"error");return;}
         result.className="msg ok";
-        result.innerText=`Saved to ${d.inbox_saved} inbox(es). Push delivered: ${d.sent}/${d.devices} device(s). Failed: ${d.failed}.`;
+        result.innerText=`Saved to ${d.inbox_saved} inbox(es). Browser push delivered: ${d.sent}/${d.devices} device(s). Failed: ${d.failed}.${d.push_error?" Push setup: "+d.push_error:""}`;
         document.getElementById("push-message").value="";
-        toast("Notification sent", "success");
+        toast(d.devices>0 && d.sent===0 ? "Inbox saved, but browser push delivery failed" : "Notification sent", d.devices>0 && d.sent===0 ? "warning" : "success");
         loadAdminPushCenter();
     }catch(e){result.className="msg err";result.innerText="Network error. Please try again.";}
     finally{button.disabled=false;button.innerHTML='<i class="fa-solid fa-paper-plane"></i> Send Push Notification';}
