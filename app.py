@@ -531,6 +531,19 @@ def save_coupons(coupons: dict):
     _save_json_file(COUPONS_FILE, coupons if isinstance(coupons, dict) else {})
 
 
+_COUPON_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+def _generate_premium_coupon_code(existing: Optional[dict] = None) -> str:
+    """Generate a branded, high-entropy redeem code with readable grouped blocks."""
+    existing = existing if isinstance(existing, dict) else {}
+    for _ in range(100):
+        blocks = ["".join(secrets.choice(_COUPON_CODE_ALPHABET) for _ in range(4)) for _ in range(5)]
+        code = "MTX-PRIME-" + "-".join(blocks)
+        if code not in existing:
+            return code
+    raise RuntimeError("Could not allocate a unique coupon code")
+
+
 def _storage_key(path: str) -> str:
     absolute = os.path.abspath(path)
     try:
@@ -4054,33 +4067,47 @@ async def api_push_public_key(request):
 async def api_push_subscribe(request):
     session = _current_user(request)
     if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401,
+                                        headers={"Cache-Control": "no-store"})
     try:
         body = await request.json()
     except Exception:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400,
+                                        headers={"Cache-Control": "no-store"})
     subscription = body.get("subscription") if isinstance(body, dict) else None
     if not _valid_push_subscription(subscription):
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid browser push subscription"}, status=400)
-    username = str(session.get("username") or "")
-    endpoint = str(subscription.get("endpoint"))
-    subscriptions = _load_push_subscriptions()
-    # Capture this endpoint's existing record before moving it between accounts.
-    # Otherwise the de-duplication loop below would erase its original creation time.
-    previous = next((item for item in subscriptions.get(username, [])
-                     if isinstance(item, dict) and item.get("endpoint") == endpoint), {})
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid browser push subscription"}, status=400,
+                                        headers={"Cache-Control": "no-store"})
 
-    # A browser endpoint belongs to the account that most recently enabled it.
+    username = str(session.get("username") or "").strip().casefold()
+    if not username or username in {"admin", "__admin__"}:
+        return aiohttp.web.json_response({"ok": False, "error": "Customer account required"}, status=403,
+                                        headers={"Cache-Control": "no-store"})
+
+    endpoint = str(subscription.get("endpoint") or "")
+    subscriptions = _load_push_subscriptions()
+    current = []
+    previous = {}
+
+    # Merge account keys created before username case normalization.
     for owner, entries in list(subscriptions.items()):
+        if str(owner).strip().casefold() == username:
+            if isinstance(entries, list):
+                current.extend(item for item in entries if isinstance(item, dict))
+            subscriptions.pop(owner, None)
+            continue
         if not isinstance(entries, list):
             subscriptions.pop(owner, None)
             continue
-        subscriptions[owner] = [x for x in entries if isinstance(x, dict) and x.get("endpoint") != endpoint]
+        subscriptions[owner] = [item for item in entries
+                                if isinstance(item, dict) and str(item.get("endpoint") or "") != endpoint]
         if not subscriptions[owner]:
             subscriptions.pop(owner, None)
 
-    current = subscriptions.setdefault(username, [])
-    current = [item for item in current if item.get("endpoint") != endpoint]
+    for item in current:
+        if str(item.get("endpoint") or "") == endpoint:
+            previous = item
+    current = [item for item in current if str(item.get("endpoint") or "") != endpoint]
     current.append({
         "endpoint": endpoint,
         "keys": {"p256dh": str(subscription["keys"]["p256dh"]), "auth": str(subscription["keys"]["auth"])},
@@ -4090,7 +4117,11 @@ async def api_push_subscribe(request):
     })
     subscriptions[username] = current[-8:]
     _save_push_subscriptions(subscriptions)
-    return aiohttp.web.json_response({"ok": True, "devices": len(subscriptions.get(username, []))})
+    saved_devices = sum(1 for item in subscriptions[username] if _valid_push_subscription(item))
+    _audit_event("Push device subscription saved", request, actor=username, category="notification",
+                 details={"saved_devices": saved_devices})
+    return aiohttp.web.json_response({"ok": True, "username": username, "devices": saved_devices,
+                                      "saved": True}, headers={"Cache-Control": "no-store"})
 
 
 async def api_push_unsubscribe(request):
@@ -4174,16 +4205,36 @@ async def api_admin_push_admin_status(request):
 async def api_admin_push_status(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401,
+                                        headers={"Cache-Control": "no-store"})
     users = load_users()
+    account_by_key = {
+        str(username).strip().casefold(): record
+        for username, record in users.items()
+        if isinstance(record, dict)
+    }
     subscriptions = _load_push_subscriptions()
-    targets = [
-        {"username": username, "devices": len(items) if isinstance(items, list) else 0}
-        for username, items in subscriptions.items()
-        if username in users and not users.get(username, {}).get("is_admin") and isinstance(items, list) and items
-    ]
-    targets.sort(key=lambda x: x["username"])
-    history = sorted(_load_push_history(), key=lambda x: x.get("created", 0), reverse=True)[:30]
+    merged = {}
+    for owner, entries in subscriptions.items():
+        key = str(owner).strip().casefold()
+        if not key or key in {"admin", "__admin__"} or not isinstance(entries, list):
+            continue
+        record = account_by_key.get(key)
+        if not record or record.get("is_admin"):
+            continue
+        valid = [item for item in entries if _valid_push_subscription(item)]
+        if valid:
+            merged.setdefault(key, []).extend(valid)
+
+    targets = []
+    for username, entries in merged.items():
+        # Endpoint-level deduplication prevents the same browser being counted twice
+        # after an account rename or a legacy mixed-case registry entry.
+        unique = {str(item.get("endpoint") or ""): item for item in entries if item.get("endpoint")}
+        if unique:
+            targets.append({"username": username, "devices": len(unique)})
+    targets.sort(key=lambda item: item["username"])
+    history = sorted(_load_push_history(), key=lambda item: item.get("created", 0), reverse=True)[:30]
     return aiohttp.web.json_response({
         "ok": True,
         "available": _push_library_available(),
@@ -4191,7 +4242,7 @@ async def api_admin_push_status(request):
         "devices": sum(item["devices"] for item in targets),
         "users": targets,
         "history": history,
-    })
+    }, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
 
 
 async def _send_one_web_push(subscription: dict, payload: dict, private_key_path: str, subject: str) -> tuple:
@@ -4535,9 +4586,7 @@ async def api_user_create_coupon(request):
     if not user or int(user.get("credits", 0)) < credits:
         return aiohttp.web.json_response({"ok": False, "error": "Not enough credits"})
     coupons = load_coupons()
-    code = "JXE-" + secrets.token_hex(4).upper()
-    while code in coupons:
-        code = "JXE-" + secrets.token_hex(4).upper()
+    code = _generate_premium_coupon_code(coupons)
     user["credits"] = int(user.get("credits", 0)) - credits
     coupons[code] = {
         "credits": credits,
@@ -6302,16 +6351,15 @@ async def api_admin_create_coupon(request):
         return aiohttp.web.json_response({"ok": False, "error": "Credits must be between 1 and 1,000,000,000"}, status=400)
     custom_code = str(body.get("code") or "").strip().upper()
     if custom_code:
-        if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{2,39}", custom_code):
-            return aiohttp.web.json_response({"ok": False, "error": "Custom code must be 3–40 characters (A–Z, 0–9, _ or -)"}, status=400)
+        premium_custom_pattern = r"MTX-PRIME-(?:[A-HJ-NP-Z2-9]{4}-){4}[A-HJ-NP-Z2-9]{4}"
+        if not re.fullmatch(premium_custom_pattern, custom_code):
+            return aiohttp.web.json_response({"ok": False, "error": "Custom code must use the premium MTX-PRIME format with five 4-character blocks"}, status=400)
         count = 1
     coupons = load_coupons()
     codes = []
     now_t = time.time()
     for index in range(count):
-        code = custom_code if custom_code else "MTX-" + secrets.token_hex(4).upper()
-        while not custom_code and code in coupons:
-            code = "MTX-" + secrets.token_hex(4).upper()
+        code = custom_code if custom_code else _generate_premium_coupon_code(coupons)
         if code in coupons:
             return aiohttp.web.json_response({"ok": False, "error": "This redeem code already exists"}, status=409)
         coupons[code] = {"credits": credits, "created": now_t, "created_by": s.get("username", "__admin__"), "custom": bool(custom_code), "used_by": None}

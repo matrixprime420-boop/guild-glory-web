@@ -622,7 +622,7 @@ button, a, [role="button"], input, select, textarea {
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">Create Coupons</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 full squad (4 bots). Generate 1 to 20 codes at once.</div></div>
-                <div class="field"><label>Custom Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-XXXXXXXX" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Set your own memorable code. Leave blank to auto-generate.</small></div>
+                <div class="field"><label>Custom Premium Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-PRIME-7K9Q-4M2X-8R6P-3W5N-9D2H" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Enter your own MTX PRIME code in this format, or leave blank to auto-generate a secure premium code.</small></div>
                 <div class="eng-grid">
                     <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000000000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
@@ -1489,14 +1489,21 @@ async function loadAdminPushCenter(){
     try{
         const [r,ur] = await Promise.all([fetch("/api/admin/push/status", {cache:"no-store"}),fetch("/api/admin/users",{cache:"no-store"})]);
         const d = await r.json();const ud=await ur.json();
-        if(!d.ok) return;
+        if(!r.ok || !d.ok){
+            document.getElementById("push-subscribed-users").innerText = "—";
+            document.getElementById("push-device-count").innerText = "—";
+            const unavailable = document.getElementById("push-server-status");
+            unavailable.innerText = d.error || "UNAVAILABLE";
+            unavailable.style.color = "#e6a08f";
+            return;
+        }
         document.getElementById("push-subscribed-users").innerText = Number(d.subscribed_users||0).toLocaleString();
         document.getElementById("push-device-count").innerText = Number(d.devices||0).toLocaleString();
         const server = document.getElementById("push-server-status");
         server.innerText = d.available ? "READY" : "NOT INSTALLED";
         server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
-        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||""),Number(u.devices||0)]));
-        _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||""))||0}));
+        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||"").toLowerCase(),Number(u.devices||0)]));
+        _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||"").toLowerCase())||0}));
         filterPushUsers();
         const box = document.getElementById("push-history-box");
         const rows = d.history || [];
