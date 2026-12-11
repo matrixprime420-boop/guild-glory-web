@@ -563,7 +563,7 @@ button, a, [role="button"], input, select, textarea {
 
     <!-- Master Quick Controls -->
     <div class="adm-bulk-bar" id="adm-bulk-bar">
-        <button class="adm-chip-btn gold" type="button" onclick="bulkAction('sync_guilds',this)"><i class="fa-solid fa-arrows-rotate"></i>Sync All Guilds</button>
+        <button class="adm-chip-btn gold" type="button" onclick="bulkAction('sync_guilds')"><i class="fa-solid fa-arrows-rotate"></i>Sync All Guilds</button>
         <button class="adm-chip-btn emerald" type="button" onclick="bulkAction('resume_all')"><i class="fa-solid fa-play"></i>Resume All Bots</button>
         <button class="adm-chip-btn" type="button" onclick="bulkAction('pause_all')"><i class="fa-solid fa-pause"></i>Pause All Bots</button>
         <button class="adm-chip-btn gold" type="button" onclick="bulkAction('restart_all')"><i class="fa-solid fa-rotate"></i>Restart All Squads</button>
@@ -1220,38 +1220,16 @@ function renderRevenueChart(rows){
     svg.innerHTML=`<defs><linearGradient id="revArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#d8cfbc" stop-opacity=".35"/><stop offset="100%" stop-color="#a0a58a" stop-opacity=".02"/></linearGradient></defs>${grid}<polygon points="${area}" fill="url(#revArea)"/><polyline points="${points.join(" ")}" fill="none" stroke="#d8cfbc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
 }
 
-async function bulkAction(action,button){
+async function bulkAction(action){
     if(action === "clear_logs" && !(await adminConfirm("Clear Logs", "Clear all live console logs from memory?"))) return;
     if(action === "restart_all" && !(await adminConfirm("Restart All Squads", "Reconnect every active squad and restart matchmaking?"))) return;
-    const oldButton=button?.innerHTML;
-    if(button && action === "sync_guilds"){button.disabled=true;button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i>Syncing Guilds';}
     try{
-        const r = await fetch("/api/admin/bulk", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action}),cache:"no-store"});
+        const r = await fetch("/api/admin/bulk", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action})});
         const d = await r.json();
-        if(!r.ok || !d.ok){throw new Error(d.error||d.message||`Request failed (${r.status})`);}
-        if(action === "sync_guilds" && d.job_id){
-            const counter=document.getElementById("adm-sq-cnt");
-            let latest=d;
-            for(let attempt=0;attempt<300;attempt++){
-                if(counter) counter.textContent=`Guild sync ${Number(latest.completed||0)}/${Number(latest.total||d.total||0)}`;
-                if(latest.status==="completed" || latest.status==="failed" || latest.status==="cancelled") break;
-                await new Promise(resolve=>setTimeout(resolve,1200));
-                const sr=await fetch("/api/admin/bulk/sync-guilds?job_id="+encodeURIComponent(d.job_id)+"&_="+Date.now(),{cache:"no-store"});
-                const sd=await sr.json();
-                if(!sr.ok || !sd.ok) throw new Error(sd.error||"Could not read guild sync progress");
-                latest=sd;
-            }
-            const done=latest.status==="completed";
-            const message=latest.message||`Synced ${latest.synced||0}/${latest.total||0} guilds · ${latest.failed||0} failed`;
-            toast(message,done && Number(latest.failed||0)===0?"success":"warning");
-            if(counter) counter.textContent=`${latest.total||0} squad${Number(latest.total||0)===1?"":"s"}`;
-        }else{
-            const okMsg = action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`;
-            toast(d.message || okMsg,"success");
-        }
+        const okMsg = action === "sync_guilds" ? (d.message || `Synced ${d.synced||0}/${d.total||0} guilds · ${d.failed||0} failed`) : (action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`);
+        toast(d.ok ? okMsg : (d.message || d.error || okMsg), d.ok ? "success" : "warning");
         await Promise.allSettled([loadSquads(),loadStats(),loadLogs()]);
-    }catch(e){ toast(e.message||"Network error", "error"); }
-    finally{if(button && action === "sync_guilds"){button.disabled=false;button.innerHTML=oldButton;}}
+    }catch(e){ toast("Network error", "error"); }
 }
 
 let _logFilter = "all";
@@ -1300,48 +1278,32 @@ async function loadSquads(){
             const squadGlory = Number(t.group_glory||0);
             const squadGain = Number(t.group_glory_gained||0);
             const botCount = Number(t.group_glory_bot_count || bots.length || t.count || 4);
-            const glorySynced = Number(t.group_glory_available_count || 0); // fresh, live bot rows
-            const gloryKnown = Number(t.group_glory_known_count || glorySynced); // includes last-known rows
-            const gloryKnownTotal = Number(t.group_glory_known_total || squadGlory);
+            const glorySynced = Number(t.group_glory_available_count || 0);
             const gainSynced = Number(t.group_glory_gain_available_count || 0);
-            const knownGainCount = Number(t.group_glory_known_gain_count || gainSynced);
-            const knownGainTotal = Number(t.group_glory_known_gained || squadGain);
             const guildTotal = Number(t.clan_total_glory || (t.clan_info && t.clan_info.total_glory) || 0);
             const guildWeekly = Number(t.clan_weekly_glory || (t.clan_info && t.clan_info.weekly_glory) || 0);
             const syncAt = Number(t.clan_updated_at || (t.clan_info && t.clan_info.updated_at) || 0);
             const syncOk = Boolean(t.clan_sync_ok || (t.clan_info && t.clan_info.sync_ok));
             const syncText = syncAt ? new Date(syncAt*1000).toLocaleString() : "No successful guild sync yet";
-            const syncError = String(t.clan_sync_error||"");
-            const membersError = String(t.clan_members_error||"");
-            const syncIssues = [syncError ? `Guild API: ${syncError}` : "", membersError ? `Bot roster: ${membersError}` : ""].filter(Boolean).join(" · ");
             const botCards = bots.map((b,i)=>{
                 const status = String(b.status||"UNKNOWN").toUpperCase();
                 const live = !b.is_paused && /ONLINE|IN_MATCH|SEARCHING|IN_TEAM|JOINING|CONNECTING/.test(status);
                 const gTotal = Number(b.clan_glory||0);
                 const gGain = Number(b.gained_glory||0);
                 const gloryAvailable = Boolean(b.glory_available);
-                const gloryFresh = Boolean(b.glory_fresh);
                 const gainAvailable = Boolean(b.glory_gain_available);
-                const age = Number(b.glory_age_seconds||0);
-                const gloryLabel = gloryAvailable ? `${gloryFresh?"Member glory":"Last known glory"} ${gTotal.toLocaleString()} G${gloryFresh?"":` · ${age?Math.floor(age/60)+"m ago":"stale"}`}` : "Member glory sync pending";
-                const gainLabel = gainAvailable ? `+${gGain.toLocaleString()} G${gloryFresh?"":" · last known"}` : "Gain pending";
                 return `<div class="adm-bot-cell">
                     <div class="adm-bot-cell-head"><b>${esc(b.nickname||("Bot "+(i+1)))}</b><span>${esc(status)}</span></div>
                     <div class="adm-bot-cell-meta">UID ${esc(b.uid||"—")} · Lv.${Number(b.level||0)} · ${Number(b.active_matches||0)} live / ${Math.max(Number(b.matches_played||0),Number(b.matches||0))} done · ${live?"Online":"Offline / Paused"}</div>
-                    <div class="adm-bot-cell-glory"><small>${esc(gloryLabel)}</small><b>${esc(gainLabel)}</b></div>
+                    <div class="adm-bot-cell-glory"><small>${gloryAvailable?`Member glory ${gTotal.toLocaleString()} G`:`Member glory sync pending`}</small><b>${gainAvailable?`+${gGain.toLocaleString()} G`:`Gain pending`}</b></div>
                 </div>`;
             }).join("") || '<div class="adm-bot-cell"><div class="adm-bot-cell-meta">Bot details will appear after the next live status sync.</div><div class="adm-bot-cell-glory"><small>Member contribution</small><b>Sync pending</b></div></div>';
-            const squadGloryLabel = botCount > 0 && glorySynced >= botCount ? `${squadGlory.toLocaleString()} G live` : (gloryKnown>0 ? `Last known ${gloryKnownTotal.toLocaleString()} G · ${glorySynced}/${botCount} live` : "Sync pending");
-            const squadGainLabel = botCount > 0 && gainSynced >= botCount ? `+${squadGain.toLocaleString()} G` : (knownGainCount>0 ? `last known +${knownGainTotal.toLocaleString()} G` : "gain pending");
-            const guildGloryLabel = syncOk ? `${guildTotal.toLocaleString()} G` : (syncAt ? `Last known ${guildTotal.toLocaleString()} G` : "Sync pending");
-            const weeklyGloryLabel = syncOk ? `${guildWeekly.toLocaleString()} G` : (syncAt ? `Last known ${guildWeekly.toLocaleString()} G` : "Sync pending");
-            const syncStatusLabel = syncOk ? "Guild sync live" : (syncAt ? "Guild sync stale" : "Waiting for guild sync");
             return `<div class="row" style="flex-wrap:wrap;gap:10px">
                 <div style="flex:1;min-width:180px">
                     <div class="user-name">#${esc(gid)} · ${esc(cName)} <span style="color:#ecd084;font-size:10px">[${esc(region)}]</span></div>
                     <div class="row-meta">${Number(t.alive_bots||0)}/${Number(t.count||4)} bots online · <b>${Number(t.active_matches||0)}</b> live matches · <b>${Math.max(Number(t.matches_played||0),Number(t.matches||0))}</b> total matches</div>
-                    <div class="adm-squad-glory-meta"><span>${botCount}-Bot Glory: <b>${esc(squadGloryLabel)}</b> (${esc(squadGainLabel)})</span><span>Bot sync: <b>${glorySynced}/${botCount} live · ${gloryKnown} known</b></span><span>Guild: <b>${esc(guildGloryLabel)}</b></span><span>Weekly: <b>${esc(weeklyGloryLabel)}</b></span></div>
-                    <div class="adm-squad-sync"><i class="fa-solid fa-${syncOk?"circle-check":"clock"}"></i><span class="${syncOk?"live":"waiting"}">${esc(syncStatusLabel)}</span><span>· ${esc(syncText)}${syncIssues?` · ${esc(syncIssues)}`:""}</span></div>
+                    <div class="adm-squad-glory-meta"><span>${botCount}-Bot Glory: <b>${botCount > 0 && glorySynced >= botCount ? `${squadGlory.toLocaleString()} G` : "Sync pending"}</b> (${botCount > 0 && gainSynced >= botCount?`+${squadGain.toLocaleString()} G`:`gain pending`})</span><span>Bot sync: <b>${glorySynced}/${botCount}</b></span><span>Guild: <b>${syncOk ? `${guildTotal.toLocaleString()} G` : "Sync pending"}</b></span><span>Weekly: <b>${syncOk ? `${guildWeekly.toLocaleString()} G` : "Sync pending"}</b></span></div>
+                    <div class="adm-squad-sync"><i class="fa-solid fa-${syncOk?"circle-check":"clock"}"></i><span class="${syncOk?"live":"waiting"}">${syncOk?"Guild sync OK":"Waiting for guild sync"}</span><span>· ${esc(syncText)}</span></div>
                     <div class="adm-bot-monitor">${botCards}</div>
                 </div>
                 <div class="adm-acts adm-squad-actions">
@@ -1355,41 +1317,18 @@ async function loadSquads(){
     }catch(e){} finally { _loadingAdminSquads = false; }
 }
 
-async function admSyncSquad(groupId,clanId,region,button){
+async function admSyncSquad(groupId, clanId, region, button){
     if(!clanId){toast("Guild ID is missing for this squad","error");return;}
-    const old=button?button.innerHTML:"";
-    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-rotate fa-spin"></i> Queuing sync';}
+    const old = button ? button.innerHTML : "";
+    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-rotate"></i>Syncing';}
     try{
-        const r=await fetch("/api/admin/squads/sync",{
-            method:"POST",
-            headers:{"Content-Type":"application/json"},
-            body:JSON.stringify({group_id:String(groupId||""),clan_id:String(clanId),region:String(region||"BD")}),
-            cache:"no-store"
-        });
+        const url="/api/clan/info?clan_id="+encodeURIComponent(clanId)+"&region="+encodeURIComponent(region||"BD")+"&refresh=1";
+        const r=await fetch(url,{cache:"no-store"});
         const d=await r.json();
-        if(!r.ok||!d.ok)throw new Error(d.error||d.message||"Guild sync could not be queued");
-        if(!d.job_id)throw new Error(d.message||"The sync job was not created");
-        let latest=d;
-        for(let attempt=0;attempt<100;attempt++){
-            if(button)button.innerHTML=`<i class="fa-solid fa-rotate fa-spin"></i> Syncing ${Number(latest.completed||0)}/${Number(latest.total||1)}`;
-            if(["completed","failed","cancelled"].includes(String(latest.status||"")))break;
-            await new Promise(resolve=>setTimeout(resolve,900));
-            const sr=await fetch("/api/admin/bulk/sync-guilds?job_id="+encodeURIComponent(d.job_id)+"&_="+Date.now(),{cache:"no-store"});
-            const sd=await sr.json();
-            if(!sr.ok||!sd.ok)throw new Error(sd.error||"Could not read guild sync progress");
-            latest=sd;
-        }
-        const result=(latest.results||[]).find(item=>String(item.clan_id||"")===String(clanId)&&String(item.region||"").toUpperCase()===String(region||"BD").toUpperCase())||{};
-        const matched=Number(result.matched_members||0);
-        const expected=Number(result.expected_members||0);
-        const coverage=expected>0?` · bot glory ${matched}/${expected}`:"";
-        if(latest.status==="completed"&&Number(latest.failed||0)===0){
-            toast((latest.message||"Guild synced successfully")+coverage,"success");
-        }else{
-            toast((result.error||latest.message||"Guild synced partially; some bot glory is still pending")+coverage,"warning");
-        }
+        if(d.ok && d.sync_ok){toast("Guild and bot glory synced","success");}
+        else{toast(d.error||"Live guild data is not available yet; retry after a bot reconnects","info");}
         await Promise.allSettled([loadSquads(),loadStats()]);
-    }catch(e){toast(e.message||"Could not sync this guild","error");}
+    }catch(e){toast("Could not sync this guild","error");}
     finally{if(button){button.disabled=false;button.classList.remove("refreshing");button.innerHTML=old;}}
 }
 
