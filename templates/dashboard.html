@@ -1099,7 +1099,7 @@ body {
                 <div class="card-title">Redeem a Coupon</div></div>
             <div class="purchase-muted">Enter a coupon code to receive credits in your balance.</div>
             <div class="field" style="margin-bottom:12px"><label>Coupon Code</label>
-                <input id="coupon-input" type="text" placeholder="MTX-GLORY-PVE5-ZY7F-GJNZ-TDMY" style="text-transform:uppercase"></div>
+                <input id="coupon-input" type="text" placeholder="MTX-GLORY-7K9Q-4M2X-8R6P-3W5N" style="text-transform:uppercase"></div>
             <button class="launch-btn" onclick="redeemCoupon()" style="background:linear-gradient(100deg,#d8bd70,#c69b3e);color:#17140c">
                 <i class="fa-solid fa-check"></i> Redeem</button>
             <div id="redeem-msg" class="msg"></div>
@@ -3101,29 +3101,13 @@ async function refreshPushPreference(){
     try{
         const registration = await navigator.serviceWorker.register("/sw.js", {scope:"/"});
         await navigator.serviceWorker.ready;
-        let subscription = await registration.pushManager.getSubscription();
+        const subscription = await registration.pushManager.getSubscription();
         if(subscription){
-            // Re-associate a browser subscription after deployments without
-            // asking for permission again. If the persistent VAPID key changed,
-            // silently replace the old subscription while permission is granted.
-            const keyResponse = await fetch("/api/push/public-key", {cache:"no-store"});
-            const keyData = await keyResponse.json().catch(()=>({ok:false}));
-            if(!keyResponse.ok || !keyData.ok || !keyData.public_key || !keyData.enabled){
-                throw new Error(keyData.error || keyData.message || "Push service is not ready on the server.");
-            }
-            const expectedKey = urlBase64ToUint8Array(keyData.public_key);
-            const existingKey = subscription.options && subscription.options.applicationServerKey
-                ? new Uint8Array(subscription.options.applicationServerKey) : null;
-            const keyMatches = !existingKey || (existingKey.length === expectedKey.length && existingKey.every((value,index)=>value===expectedKey[index]));
-            if(!keyMatches){
-                const oldEndpoint = subscription.endpoint;
-                try{await fetch("/api/push/unsubscribe",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({endpoint:oldEndpoint})});}catch(_){}
-                await subscription.unsubscribe();
-                subscription = await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:expectedKey});
-            }
-            const savedResponse = await fetch("/api/push/subscribe",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
+            // Re-associate a still-valid browser subscription with this signed-in
+            // account after deploys/service-worker updates. No permission prompt.
+            const savedResponse = await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
             const savedData = await savedResponse.json().catch(()=>({ok:false}));
-            if(!savedResponse.ok || !savedData.ok || !savedData.saved || Number(savedData.devices||0)<1){
+            if(!savedResponse.ok || !savedData.ok || !savedData.saved){
                 throw new Error(savedData.error || "Browser permission is enabled, but this device could not be registered on your account.");
             }
             text.innerText = `This device is registered for MATRIX GLORY updates (${Number(savedData.devices||0)} device(s) on this account).`;
@@ -3169,9 +3153,9 @@ async function enablePushNotifications(){
         if(!subscription){
             subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:configuredApplicationKey});
         }
-        const saveResponse = await fetch("/api/push/subscribe", {method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
-        const saved = await saveResponse.json().catch(()=>({ok:false,error:"Subscription server returned an invalid response"}));
-        if(!saveResponse.ok || !saved.ok || !saved.saved || Number(saved.devices||0)<1) throw new Error(saved.error || "Could not save this device subscription");
+        const saveResponse = await fetch("/api/push/subscribe", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
+        const saved = await saveResponse.json();
+        if(!saved.ok) throw new Error(saved.error || "Could not save this device");
         text.innerText = "Notifications enabled on this device. You will receive admin announcements.";
         toast("Push notifications enabled", "success");
         await refreshPushPreference();
