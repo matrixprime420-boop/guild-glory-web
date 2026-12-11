@@ -1176,6 +1176,13 @@ body {
             </div>
         </div>
 
+        <div class="card" id="user-sessions-card">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-shield-halved"></i></div><div class="card-title">Account Security · Active Sessions</div><button class="ref" type="button" onclick="loadUserSessions()"><i class="fa-solid fa-rotate"></i> Refresh</button></div>
+            <div class="purchase-muted">Review browsers signed in to your account. Revoke any session you do not recognize.</div>
+            <div id="user-session-list" class="user-session-list"><div class="purchase-muted">Loading active sessions…</div></div>
+            <button class="purchase-submit" type="button" onclick="revokeOtherUserSessions()"><i class="fa-solid fa-right-from-bracket"></i> Sign Out Other Devices</button>
+        </div>
+
         <div class="card">
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-headset"></i></div><div class="card-title">Support Center</div></div>
             <div class="purchase-muted">Need help with a payment or squad? Send a report to the admin team.</div>
@@ -1188,7 +1195,7 @@ body {
             <div class="field" style="margin-bottom:12px"><label>Old Password</label>
                 <input id="pw-old" type="password" placeholder="Current password"></div>
             <div class="field" style="margin-bottom:12px"><label>New Password</label>
-                <input id="pw-new" type="password" placeholder="New password (≥4)"></div>
+                <input id="pw-new" type="password" placeholder="New password (≥12 characters)"></div>
             <div class="field" style="margin-bottom:14px"><label>Confirm New Password</label>
                 <input id="pw-confirm" type="password" placeholder="Repeat new password"></div>
             <button class="launch-btn" onclick="changePassword()" style="background:linear-gradient(90deg,#0f5132,#15803d)">
@@ -1347,7 +1354,7 @@ function switchTab(name, btn){
     if(name === "history") loadHistory();
     if(name === "support") loadSupport();
     if(name === "coupons"){ updateUserCouponAmount(); loadUserCouponHistory(); }
-    if(name === "account") loadMe();
+    if(name === "account"){ loadMe(); loadUserSessions(); }
 }
 
 async function loadMe(){
@@ -2917,7 +2924,7 @@ async function changePassword(){
     msg.className = "msg";
     if(!o || !n || !c){ toast("Fill all fields", "error"); return; }
     if(n !== c){ msg.className = "msg err"; msg.innerText = "❌ Passwords don't match"; return; }
-    if(n.length < 4){ msg.className = "msg err"; msg.innerText = "❌ New password ≥4 chars"; return; }
+    if(n.length < 12){ msg.className = "msg err"; msg.innerText = "❌ New password must be at least 12 characters"; return; }
     try{
         const r = await fetch("/api/user/change_password", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({old_password:o, new_password:n})});
         const d = await r.json();
@@ -2933,6 +2940,22 @@ async function changePassword(){
             msg.innerText = "❌ " + (d.error || "Failed");
         }
     }catch(e){ toast("Network error", "error"); }
+}
+
+async function loadUserSessions(){
+    const box=document.getElementById("user-session-list");if(!box)return;
+    try{const r=await fetch("/api/user/sessions",{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not load sessions");
+        const rows=Array.isArray(d.sessions)?d.sessions:[];
+        box.innerHTML=rows.length?rows.map(item=>`<div class="user-session-row"><div><b><i class="fa-solid fa-${item.current?"laptop":"mobile-screen-button"}"></i> ${esc(item.device||"Browser")}${item.current?' <span class="user-session-current">CURRENT</span>':''}</b><small>${esc(item.ip||"IP unavailable")} · Last active ${item.last_activity?new Date(item.last_activity*1000).toLocaleString():"—"}<br>Signed in ${item.created_at?new Date(item.created_at*1000).toLocaleString():"—"}</small></div>${item.current?'':'<button type="button" onclick="revokeUserSession(&quot;'+escAttr(item.session_id)+'&quot;)">Revoke</button>'}</div>`).join(""):'<div class="purchase-muted">No other active sessions were found.</div>';
+    }catch(e){box.innerHTML=`<div class="purchase-muted">${esc(e.message||"Session list unavailable")}</div>`;}
+}
+async function revokeUserSession(sessionId){
+    if(!confirm("Sign out this device?"))return;
+    try{const r=await fetch("/api/user/sessions/revoke",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session_id:sessionId})});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not revoke session");toast("Device session revoked","success");await loadUserSessions();}catch(e){toast(e.message||"Network error","error");}
+}
+async function revokeOtherUserSessions(){
+    if(!confirm("Sign out every other device, keeping this current session active?"))return;
+    try{const r=await fetch("/api/user/sessions/revoke",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({all_others:true})});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not revoke sessions");toast(`${Number(d.revoked||0)} other session(s) signed out`,"success");await loadUserSessions();}catch(e){toast(e.message||"Network error","error");}
 }
 
 // Avatar menu
@@ -3101,8 +3124,22 @@ async function refreshPushPreference(){
     try{
         const registration = await navigator.serviceWorker.register("/sw.js", {scope:"/"});
         await navigator.serviceWorker.ready;
-        const subscription = await registration.pushManager.getSubscription();
+        let subscription = await registration.pushManager.getSubscription();
         if(subscription){
+            // A VAPID key rotation invalidates the old browser endpoint. Detect it
+            // before reporting the device as subscribed, then ask the user to re-enable.
+            const keyResponse = await fetch("/api/push/public-key",{cache:"no-store"});
+            const keyData = await keyResponse.json().catch(()=>({ok:false}));
+            if(!keyResponse.ok || !keyData.ok || !keyData.public_key) throw new Error(keyData.error || "Push server configuration is unavailable.");
+            const expectedKey = urlBase64ToUint8Array(keyData.public_key);
+            const boundKey = subscription.options && subscription.options.applicationServerKey ? new Uint8Array(subscription.options.applicationServerKey) : null;
+            const matches = !!boundKey && boundKey.length===expectedKey.length && boundKey.every((value,index)=>value===expectedKey[index]);
+            if(!matches){
+                await fetch("/api/push/unsubscribe",{method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({endpoint:subscription.endpoint})});
+                await subscription.unsubscribe(); subscription=null;
+                text.innerText="The website Push key changed. Please enable notifications again to register this device securely.";
+                enable.hidden=false; disable.hidden=true; enable.disabled=false; enable.innerText="Re-enable Notifications"; return;
+            }
             // Re-associate a still-valid browser subscription with this signed-in
             // account after deploys/service-worker updates. No permission prompt.
             const savedResponse = await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
@@ -3155,7 +3192,7 @@ async function enablePushNotifications(){
         }
         const saveResponse = await fetch("/api/push/subscribe", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
         const saved = await saveResponse.json();
-        if(!saved.ok) throw new Error(saved.error || "Could not save this device");
+        if(!saveResponse.ok || !saved.ok || !saved.saved) throw new Error(saved.error || "Could not save this device");
         text.innerText = "Notifications enabled on this device. You will receive admin announcements.";
         toast("Push notifications enabled", "success");
         await refreshPushPreference();
@@ -3306,6 +3343,11 @@ setInterval(()=>{ if(document.visibilityState === "visible"){ refreshInboxBadge(
   }
   .nav { background-image: linear-gradient(180deg,#101216,#050607) !important; }
 }
+</style>
+
+
+<style id="user-session-security-ui">
+.user-session-list{display:grid;gap:8px;margin:12px 0}.user-session-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;border:1px solid rgba(216,207,188,.15);border-radius:12px;background:rgba(10,11,8,.46)}.user-session-row b{display:block;color:#eee6d4;font-size:11px}.user-session-row b i{color:#cbb982;margin-right:5px}.user-session-row small{display:block;margin-top:5px;color:#aaa493;font-size:9px;line-height:1.55}.user-session-row button{flex:0 0 auto;padding:7px 10px;border:1px solid rgba(220,120,100,.28);border-radius:9px;background:rgba(160,70,58,.12);color:#f0b2a6;font-size:9px;font-weight:900}.user-session-current{display:inline-flex;padding:3px 6px;border-radius:99px;background:rgba(100,180,120,.12);color:#a4d9ae;font-size:8px;letter-spacing:.5px}
 </style>
 
 </body>
