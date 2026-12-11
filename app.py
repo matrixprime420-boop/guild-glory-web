@@ -1603,6 +1603,25 @@ def _create_auth_session(username: str, is_admin: bool, request, device_key: str
     }
     _sessions[token] = session
     with _db_connect() as conn:
+        # Keep one active customer session per stable browser-device cookie.
+        # The device cookie is random and HttpOnly; IP is deliberately not used
+        # as identity because multiple people can share a home/mobile network.
+        if not is_admin and device_hash:
+            previous_rows = conn.execute(
+                "SELECT session_id,token_hash FROM auth_sessions "
+                "WHERE lower(username)=lower(?) AND is_admin=0 AND device_hash=? AND revoked_at=0",
+                (str(username), device_hash),
+            ).fetchall()
+            if previous_rows:
+                conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? "
+                    "WHERE lower(username)=lower(?) AND is_admin=0 AND device_hash=? AND revoked_at=0",
+                    (now, str(username), device_hash),
+                )
+                old_session_ids = {str(row["session_id"]) for row in previous_rows}
+                for old_token, old_session in list(_sessions.items()):
+                    if str(old_session.get("session_id") or "") in old_session_ids:
+                        _sessions.pop(old_token, None)
         conn.execute("INSERT INTO auth_sessions(session_id,token_hash,username,is_admin,created_at,last_activity,expires_at,device_hash,ip,user_agent,revoked_at) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
                      (session_id, _token_digest(token), str(username), int(bool(is_admin)), now, now, now + max_age, device_hash, session["ip"], ua))
     if is_admin and device_hash:
@@ -1666,7 +1685,7 @@ def _current_user(request):
             return None
     # Re-check the durable record periodically so revocation from another worker
     # or admin device is observed without waiting for the session's idle timeout.
-    if now - float(session.get("_db_checked_at") or 0) >= 10:
+    if now - float(session.get("_db_checked_at") or 0) >= 2:
         try:
             with _db_connect() as conn:
                 durable = conn.execute("SELECT revoked_at,expires_at,last_activity FROM auth_sessions WHERE token_hash=?", (_token_digest(token),)).fetchone()
@@ -5052,15 +5071,56 @@ async def api_user_sessions(request):
         return aiohttp.web.json_response({"ok": False, "error": "Customer login required"}, status=401)
     username = str(session.get("username") or "")
     now = time.time()
+    current_device_hash = str(session.get("device_hash") or "")
     with _db_connect() as conn:
-        rows = conn.execute("SELECT session_id,created_at,last_activity,expires_at,ip,user_agent,device_hash,revoked_at FROM auth_sessions WHERE lower(username)=lower(?) ORDER BY last_activity DESC LIMIT 100", (username,)).fetchall()
-    items = []
+        rows = conn.execute(
+            "SELECT session_id,created_at,last_activity,expires_at,ip,user_agent,device_hash,revoked_at "
+            "FROM auth_sessions WHERE lower(username)=lower(?) AND is_admin=0 "
+            "ORDER BY last_activity DESC LIMIT 250", (username,)
+        ).fetchall()
+
+    # Present one row per stable device cookie, not one row per login event.
+    # Different devices remain distinct even when they share the same public IP.
+    grouped = {}
     for row in rows:
-        active = not float(row["revoked_at"] or 0) and now < float(row["expires_at"] or 0) and now - float(row["last_activity"] or 0) <= CUSTOMER_SESSION_IDLE_TIMEOUT
-        items.append({"session_id": row["session_id"], "created_at": row["created_at"], "last_activity": row["last_activity"],
-                      "ip": row["ip"], "device": _browser_label(row["user_agent"]), "user_agent": row["user_agent"],
-                      "active": active, "current": row["session_id"] == session.get("session_id")})
-    return aiohttp.web.json_response({"ok": True, "sessions": items}, headers={"Cache-Control": "no-store"})
+        if float(row["revoked_at"] or 0):
+            continue
+        if now >= float(row["expires_at"] or 0) or now - float(row["last_activity"] or 0) > CUSTOMER_SESSION_IDLE_TIMEOUT:
+            continue
+        device_hash = str(row["device_hash"] or "")
+        group_key = device_hash or ("legacy-session:" + str(row["session_id"]))
+        item = grouped.get(group_key)
+        current = str(row["session_id"]) == str(session.get("session_id") or "")
+        if item is None:
+            public_device_id = hashlib.sha256((username.casefold() + "|" + group_key).encode("utf-8")).hexdigest()
+            grouped[group_key] = {
+                "device_id": public_device_id,
+                "created_at": float(row["created_at"] or now),
+                "last_activity": float(row["last_activity"] or 0),
+                "ip": str(row["ip"] or ""),
+                "device": _browser_label(row["user_agent"]),
+                "user_agent": str(row["user_agent"] or ""),
+                "active_sessions": 1,
+                "current": current,
+                "_device_hash": device_hash,
+            }
+        else:
+            item["created_at"] = min(float(item["created_at"]), float(row["created_at"] or now))
+            item["active_sessions"] += 1
+            if float(row["last_activity"] or 0) > float(item["last_activity"] or 0):
+                item["last_activity"] = float(row["last_activity"] or 0)
+                item["ip"] = str(row["ip"] or "")
+                item["device"] = _browser_label(row["user_agent"])
+                item["user_agent"] = str(row["user_agent"] or "")
+            item["current"] = bool(item["current"] or current)
+
+    items = []
+    for item in grouped.values():
+        stored_device_hash = item.pop("_device_hash", "")
+        item["current_device"] = bool((current_device_hash and stored_device_hash == current_device_hash) or item.get("current"))
+        items.append(item)
+    items.sort(key=lambda item: (not item["current_device"], -float(item["last_activity"] or 0)))
+    return aiohttp.web.json_response({"ok": True, "sessions": items, "device_count": len(items)}, headers={"Cache-Control": "no-store"})
 
 
 async def api_user_sessions_revoke(request):
@@ -5072,21 +5132,87 @@ async def api_user_sessions_revoke(request):
     except Exception:
         body = {}
     username = str(session.get("username") or "")
-    session_id = str(body.get("session_id") or "")
+    current_device_hash = str(session.get("device_hash") or "")
+    now = time.time()
+
     if body.get("all_others"):
         removed = 0
         with _db_connect() as conn:
-            cur = conn.execute("UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND revoked_at=0 AND session_id<>?", (time.time(), username, str(session.get("session_id") or "")))
+            if current_device_hash:
+                cur = conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND is_admin=0 "
+                    "AND revoked_at=0 AND device_hash<>?", (now, username, current_device_hash)
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND is_admin=0 "
+                    "AND revoked_at=0 AND session_id<>?", (now, username, str(session.get("session_id") or ""))
+                )
             removed = cur.rowcount
         for token, data in list(_sessions.items()):
-            if str(data.get("username") or "").casefold() == username.casefold() and data.get("session_id") != session.get("session_id"):
-                _sessions.pop(token, None)
-        _audit_event("Customer revoked other sessions", request, actor=username, category="security", details={"sessions_revoked": removed})
+            if str(data.get("username") or "").casefold() != username.casefold():
+                continue
+            if current_device_hash and str(data.get("device_hash") or "") == current_device_hash:
+                continue
+            if not current_device_hash and data.get("session_id") == session.get("session_id"):
+                continue
+            _sessions.pop(token, None)
+        _audit_event("Customer revoked other devices", request, actor=username, category="security", details={"sessions_revoked": removed})
         return aiohttp.web.json_response({"ok": True, "revoked": removed})
+
+    # New clients revoke by grouped device ID; old clients may still send a
+    # single session_id during a rolling deployment.
+    device_id = str(body.get("device_id") or "").strip()
+    if device_id:
+        with _db_connect() as conn:
+            candidates = conn.execute(
+                "SELECT session_id,device_hash FROM auth_sessions WHERE lower(username)=lower(?) AND is_admin=0 "
+                "AND revoked_at=0", (username,)
+            ).fetchall()
+            target_hash = ""
+            target_legacy_session = ""
+            for candidate in candidates:
+                candidate_hash = str(candidate["device_hash"] or "")
+                group_key = candidate_hash or ("legacy-session:" + str(candidate["session_id"]))
+                public_id = hashlib.sha256((username.casefold() + "|" + group_key).encode("utf-8")).hexdigest()
+                if hmac.compare_digest(public_id, device_id):
+                    target_hash = candidate_hash
+                    target_legacy_session = str(candidate["session_id"])
+                    break
+            if not target_hash and not target_legacy_session:
+                return aiohttp.web.json_response({"ok": False, "error": "Device not found or already signed out"}, status=404)
+            if target_hash and current_device_hash and hmac.compare_digest(target_hash, current_device_hash):
+                return aiohttp.web.json_response({"ok": False, "error": "You cannot revoke the device currently in use"}, status=400)
+            if not target_hash and target_legacy_session == str(session.get("session_id") or ""):
+                return aiohttp.web.json_response({"ok": False, "error": "You cannot revoke the device currently in use"}, status=400)
+            if target_hash:
+                cur = conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND is_admin=0 "
+                    "AND device_hash=? AND revoked_at=0", (now, username, target_hash)
+                )
+                revoked_rows = conn.execute(
+                    "SELECT session_id FROM auth_sessions WHERE lower(username)=lower(?) AND is_admin=0 AND device_hash=?",
+                    (username, target_hash)
+                ).fetchall()
+            else:
+                cur = conn.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND is_admin=0 "
+                    "AND session_id=? AND revoked_at=0", (now, username, target_legacy_session)
+                )
+                revoked_rows = [{"session_id": target_legacy_session}]
+            removed = cur.rowcount
+        revoked_ids = {str(row["session_id"]) for row in revoked_rows}
+        for token, data in list(_sessions.items()):
+            if str(data.get("username") or "").casefold() == username.casefold() and str(data.get("session_id") or "") in revoked_ids:
+                _sessions.pop(token, None)
+        _audit_event("Customer revoked device session", request, actor=username, category="security", details={"sessions_revoked": removed})
+        return aiohttp.web.json_response({"ok": True, "revoked": removed})
+
+    session_id = str(body.get("session_id") or "")
     if not session_id or session_id == session.get("session_id"):
-        return aiohttp.web.json_response({"ok": False, "error": "Choose another session to revoke"}, status=400)
+        return aiohttp.web.json_response({"ok": False, "error": "Choose another session"}, status=400)
     with _db_connect() as conn:
-        cur = conn.execute("UPDATE auth_sessions SET revoked_at=? WHERE session_id=? AND lower(username)=lower(?) AND revoked_at=0", (time.time(), session_id, username))
+        cur = conn.execute("UPDATE auth_sessions SET revoked_at=? WHERE session_id=? AND lower(username)=lower(?) AND is_admin=0 AND revoked_at=0", (now, session_id, username))
     for token, data in list(_sessions.items()):
         if data.get("session_id") == session_id and str(data.get("username") or "").casefold() == username.casefold():
             _sessions.pop(token, None)

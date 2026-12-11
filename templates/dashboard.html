@@ -1177,7 +1177,7 @@ body {
         </div>
 
         <div class="card" id="user-sessions-card">
-            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-shield-halved"></i></div><div class="card-title">Account Security · Active Sessions</div><button class="ref" type="button" onclick="loadUserSessions()"><i class="fa-solid fa-rotate"></i> Refresh</button></div>
+            <div class="card-head user-sessions-head"><div class="card-ic"><i class="fa-solid fa-shield-halved"></i></div><div class="card-title">Account Security · Active Sessions</div><button class="ref" type="button" onclick="loadUserSessions(this)"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
             <div class="purchase-muted">Review browsers signed in to your account. Revoke any session you do not recognize.</div>
             <div id="user-session-list" class="user-session-list"><div class="purchase-muted">Loading active sessions…</div></div>
             <button class="purchase-submit" type="button" onclick="revokeOtherUserSessions()"><i class="fa-solid fa-right-from-bracket"></i> Sign Out Other Devices</button>
@@ -2942,16 +2942,19 @@ async function changePassword(){
     }catch(e){ toast("Network error", "error"); }
 }
 
-async function loadUserSessions(){
+async function loadUserSessions(button){
     const box=document.getElementById("user-session-list");if(!box)return;
-    try{const r=await fetch("/api/user/sessions",{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not load sessions");
+    const oldHtml=button?button.innerHTML:"";
+    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i><span>Refreshing</span>';}
+    try{const r=await fetch("/api/user/sessions",{cache:"no-store",headers:{"Cache-Control":"no-cache"}});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Could not load sessions");
         const rows=Array.isArray(d.sessions)?d.sessions:[];
-        box.innerHTML=rows.length?rows.map(item=>`<div class="user-session-row"><div><b><i class="fa-solid fa-${item.current?"laptop":"mobile-screen-button"}"></i> ${esc(item.device||"Browser")}${item.current?' <span class="user-session-current">CURRENT</span>':''}</b><small>${esc(item.ip||"IP unavailable")} · Last active ${item.last_activity?new Date(item.last_activity*1000).toLocaleString():"—"}<br>Signed in ${item.created_at?new Date(item.created_at*1000).toLocaleString():"—"}</small></div>${item.current?'':'<button type="button" onclick="revokeUserSession(&quot;'+escAttr(item.session_id)+'&quot;)">Revoke</button>'}</div>`).join(""):'<div class="purchase-muted">No other active sessions were found.</div>';
+        box.innerHTML=rows.length?rows.map(item=>`<div class="user-session-row"><div><b><i class="fa-solid fa-${item.current_device?"laptop":"mobile-screen-button"}"></i> ${esc(item.device||"Browser")}${item.current_device?' <span class="user-session-current">CURRENT DEVICE</span>':''}</b><small>${esc(item.ip||"IP unavailable")} · Last active ${item.last_activity?new Date(item.last_activity*1000).toLocaleString():"—"}<br>First signed in ${item.created_at?new Date(item.created_at*1000).toLocaleString():"—"}${Number(item.active_sessions||1)>1?`<br>${Number(item.active_sessions)} active sign-ins on this device`:""}</small></div>${item.current_device?'':'<button type="button" onclick="revokeUserSession(&quot;'+escAttr(item.device_id)+'&quot;)">Revoke</button>'}</div>`).join(""):'<div class="purchase-muted">No other active devices were found.</div>';
     }catch(e){box.innerHTML=`<div class="purchase-muted">${esc(e.message||"Session list unavailable")}</div>`;}
+    finally{if(button){button.disabled=false;button.classList.remove("refreshing");button.innerHTML=oldHtml;}}
 }
-async function revokeUserSession(sessionId){
-    if(!confirm("Sign out this device?"))return;
-    try{const r=await fetch("/api/user/sessions/revoke",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session_id:sessionId})});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not revoke session");toast("Device session revoked","success");await loadUserSessions();}catch(e){toast(e.message||"Network error","error");}
+async function revokeUserSession(deviceId){
+    if(!confirm("Sign out every active session on this device?"))return;
+    try{const r=await fetch("/api/user/sessions/revoke",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({device_id:deviceId})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Could not revoke device");toast(`${Number(d.revoked||0)} session(s) on this device revoked`,"success");await loadUserSessions();}catch(e){toast(e.message||"Network error","error");}
 }
 async function revokeOtherUserSessions(){
     if(!confirm("Sign out every other device, keeping this current session active?"))return;
@@ -3347,6 +3350,7 @@ setInterval(()=>{ if(document.visibilityState === "visible"){ refreshInboxBadge(
 
 
 <style id="user-session-security-ui">
+.user-sessions-head{display:flex;align-items:center;gap:10px}.user-sessions-head .card-title{flex:1;min-width:0}.user-sessions-head .ref{margin-left:auto;flex:0 0 auto;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:7px}.user-sessions-head .ref:disabled{opacity:.65;cursor:wait}
 .user-session-list{display:grid;gap:8px;margin:12px 0}.user-session-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;border:1px solid rgba(216,207,188,.15);border-radius:12px;background:rgba(10,11,8,.46)}.user-session-row b{display:block;color:#eee6d4;font-size:11px}.user-session-row b i{color:#cbb982;margin-right:5px}.user-session-row small{display:block;margin-top:5px;color:#aaa493;font-size:9px;line-height:1.55}.user-session-row button{flex:0 0 auto;padding:7px 10px;border:1px solid rgba(220,120,100,.28);border-radius:9px;background:rgba(160,70,58,.12);color:#f0b2a6;font-size:9px;font-weight:900}.user-session-current{display:inline-flex;padding:3px 6px;border-radius:99px;background:rgba(100,180,120,.12);color:#a4d9ae;font-size:8px;letter-spacing:.5px}
 </style>
 
