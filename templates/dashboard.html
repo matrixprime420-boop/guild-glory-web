@@ -1676,6 +1676,9 @@ function _calcWeeklyInit(cInfo, curT, curW, histPts){
 function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeMatchesSum){
     const m = _resolveGloryMetrics(cInfo);
     const guildSyncOk = Boolean(cInfo && cInfo.sync_ok && cInfo.updated_at);
+    const guildHasKnown = Boolean(cInfo && Number(cInfo.updated_at || 0) > 0);
+    const guildTotalLabel = guildSyncOk ? m.curT.toLocaleString() : (guildHasKnown ? `Last known ${m.curT.toLocaleString()}` : "Sync pending");
+    const guildWeeklyLabel = guildSyncOk ? m.curW.toLocaleString() : (guildHasKnown ? `Last known ${m.curW.toLocaleString()}` : "Sync pending");
     const weekCutoff = Math.floor(Date.now() / 1000) - (7 * 24 * 60 * 60);
     const histPts = (Array.isArray(cInfo && cInfo.history) ? cInfo.history : [])
         .filter(p => !p.t || Number(p.t) >= weekCutoff)
@@ -1710,15 +1713,15 @@ function renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeM
         <div class="gcc-head">
             <div class="gcc-title"><i class="fa-solid fa-chart-line"></i>${m.chartTitle}</div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                <span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:#9ca396">Total: ${guildSyncOk ? m.curT.toLocaleString() : "Sync pending"} ${guildSyncOk && m.initT > 0 ? `(Was ${m.initT.toLocaleString()})` : ""}</span>
-                ${guildSyncOk && m.curW > 0 ? `<span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(234,179,8,.1);border:1px solid rgba(234,179,8,.2);color:#eab308">Weekly: ${m.curW.toLocaleString()}</span>` : ""}
+                <span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:#9ca396">Total: ${guildTotalLabel} ${guildSyncOk && m.initT > 0 ? `(Was ${m.initT.toLocaleString()})` : ""}</span>
+                ${m.curW > 0 ? `<span style="font:700 10px JetBrains Mono,monospace;padding:3px 8px;border-radius:6px;background:rgba(234,179,8,.1);border:1px solid rgba(234,179,8,.2);color:#eab308">Weekly: ${guildWeeklyLabel}</span>` : ""}
             </div>
         </div>
         <div class="gcc-kpis">
             <div class="gcc-kpi"><div class="l">Started Glory</div><div class="v">${m.dispInit.toLocaleString()}</div></div>
             <div class="gcc-kpi"><div class="l">${m.curLabel}</div><div class="v gold">${m.dispCur.toLocaleString()}</div></div>
             <div class="gcc-kpi"><div class="l">${m.gainLabel}</div><div class="v up">+${m.dispGain.toLocaleString()}</div></div>
-            <div class="gcc-kpi gcc-live-guild-kpi"><div class="l">GUILD GLORY (LIVE)</div><div class="v gold">${guildSyncOk ? m.curT.toLocaleString() : "Sync pending"}</div></div>
+            <div class="gcc-kpi gcc-live-guild-kpi"><div class="l">GUILD GLORY</div><div class="v gold">${guildTotalLabel}</div></div>
         </div>
         <div class="gcc-bars">
             <div class="gcc-bar-row">
@@ -1775,6 +1778,10 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
     const clanTotalGlory = Number(cInfo.total_glory || 0);
     const clanWeeklyGlory = Number(cInfo.weekly_glory || 0);
     const weeklyGained = Number(cInfo.weekly_gained || 0);
+    const clanHasKnownSync = Number(cInfo.updated_at || 0) > 0;
+    const clanIsFresh = Boolean(cInfo.sync_ok && cInfo.updated_at);
+    const clanGloryLabel = clanIsFresh ? `${clanTotalGlory.toLocaleString()} G` : (clanHasKnownSync ? `Last known ${clanTotalGlory.toLocaleString()} G` : "Sync pending");
+    const clanWeeklyLabel = clanIsFresh ? `${clanWeeklyGlory.toLocaleString()} G` : (clanHasKnownSync ? `Last known ${clanWeeklyGlory.toLocaleString()} G` : "Sync pending");
 
     let groupGlorySum = 0;
     let groupGainedSum = 0;
@@ -1790,6 +1797,8 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
         const gGain = Number(t.group_glory_gained || 0);
         const botCount = Number(t.group_glory_bot_count || t.count || (t.accounts || []).length || 4);
         const syncedCount = Number(t.group_glory_available_count || 0);
+        const knownCount = Number(t.group_glory_known_count || syncedCount);
+        const knownTotal = Number(t.group_glory_known_total || gg);
         const gainSyncedCount = Number(t.group_glory_gain_available_count || 0);
         groupGlorySum += gg;
         groupGainedSum += gGain;
@@ -1799,11 +1808,11 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
         matchesDoneSum += Number(t.matches_played || 0);
         activeMatchesSum += Number(t.active_matches || 0);
         maxUptimeSec = Math.max(maxUptimeSec, Number(t.uptime_seconds || 1));
-        return { gid, gg, gGain, botCount, syncedCount, gainSyncedCount, team: t };
+        return { gid, gg, gGain, botCount, syncedCount, knownCount, knownTotal, gainSyncedCount, team: t };
     });
     const gloryPerHour = groupGainedSum > 0 ? Math.round(groupGainedSum / Math.max(0.05, maxUptimeSec / 3600)) : 0;
-    const syncTimeStr = (cInfo.sync_ok && cInfo.updated_at)
-        ? ("Synced: " + new Date(Number(cInfo.updated_at) * 1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"}))
+    const syncTimeStr = cInfo.updated_at
+        ? ((cInfo.sync_ok ? "Live synced: " : "Last successful sync: ") + new Date(Number(cInfo.updated_at) * 1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"}))
         : "Pending live sync...";
 
     const svgH = Math.max(96, grpNodes.length * 76);
@@ -1821,8 +1830,8 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
         return `<div class="map-grp-node" onclick="document.getElementById('clan-${escAttr(g.gid)}').scrollIntoView({behavior:'smooth',block:'center'})">
             <div class="st"><i></i><span>${esc(stTxt)}</span></div>
             <div class="gid">SQUAD #${esc(g.gid)} · ${esc(String(t.region || region).toUpperCase())}</div>
-            <div class="glv">${g.botCount > 0 && g.syncedCount >= g.botCount ? `${g.gg.toLocaleString()} G` : "Sync pending"}</div>
-            <div class="vw">${g.syncedCount}/${g.botCount} bot glory synced · ${Number(t.matches_played||0).toLocaleString()} done · ${Number(t.active_matches||0)} live${g.gainSyncedCount > 0 ? ` · +${g.gGain.toLocaleString()} G gained` : ""}</div>
+            <div class="glv">${g.botCount > 0 && g.syncedCount >= g.botCount ? `${g.gg.toLocaleString()} G · LIVE` : (g.knownCount > 0 ? `Last known ${g.knownTotal.toLocaleString()} G` : "Sync pending")}</div>
+            <div class="vw">${g.syncedCount}/${g.botCount} bot glory live · ${Number(t.matches_played||0).toLocaleString()} done · ${Number(t.active_matches||0)} live${g.gainSyncedCount > 0 ? ` · +${g.gGain.toLocaleString()} G gained` : ""}</div>
         </div>`;
     }).join("");
 
@@ -1849,13 +1858,13 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
             <div class="ch-bot-metrics">
                 <div class="ch-big-glory">
                     <div class="lbl">Clan total glory (live guild)</div>
-                    <div class="val">${cInfo.sync_ok && cInfo.updated_at ? clanTotalGlory.toLocaleString() : "Sync pending"}</div>
-                    <div class="sub">${cInfo.sync_ok && cInfo.updated_at ? `Weekly: ${clanWeeklyGlory.toLocaleString()} · Week gain +${weeklyGained.toLocaleString()}${gloryPerHour > 0 ? ` · ${gloryPerHour.toLocaleString()}/h` : ""}` : "Waiting for a successful live guild sync"}</div>
+                    <div class="val">${clanGloryLabel}</div>
+                    <div class="sub">${clanIsFresh ? `Weekly: ${clanWeeklyGlory.toLocaleString()} · Week gain +${weeklyGained.toLocaleString()}${gloryPerHour > 0 ? ` · ${gloryPerHour.toLocaleString()}/h` : ""}` : (clanHasKnownSync ? `Last known weekly: ${clanWeeklyGlory.toLocaleString()}` : "Waiting for a successful live guild sync")}</div>
                 </div>
                 <div class="ch-right-stats">
                     <div class="ch-rstat"><div class="l"><i class="fa-solid fa-users"></i> Members</div><div class="v">${membersNum}/${capacity}</div></div>
                     <div class="ch-rstat"><div class="l"><i class="fa-solid fa-crown"></i> Captain</div><div class="v">${esc(captainUid)}</div></div>
-                    <div class="ch-rstat ch-rstat-bot-glory"><div class="l"><i class="fa-solid fa-trophy"></i> ${managedBotCount}-Bot Glory (Live)</div><div class="v gold">${managedBotCount > 0 && groupGlorySyncedCount >= managedBotCount ? groupGlorySum.toLocaleString() : "Sync pending"}</div><div class="ch-rstat-sub">${groupGlorySyncedCount}/${managedBotCount} bot · +${groupGainedSum.toLocaleString()} gained</div></div>
+                    <div class="ch-rstat ch-rstat-bot-glory"><div class="l"><i class="fa-solid fa-trophy"></i> ${managedBotCount}-Bot Glory</div><div class="v gold">${managedBotCount > 0 && groupGlorySyncedCount >= managedBotCount ? `${groupGlorySum.toLocaleString()} live` : (grpNodes.some(g=>g.knownCount>0) ? `Last known ${grpNodes.reduce((sum,g)=>sum+g.knownTotal,0).toLocaleString()}` : "Sync pending")}</div><div class="ch-rstat-sub">${groupGlorySyncedCount}/${managedBotCount} bot live · +${groupGainedSum.toLocaleString()} live gain</div></div>
                 </div>
             </div>
         </div>`;
@@ -1869,14 +1878,14 @@ function renderClanBundleParts(cid, clanTeams, accs, logs, statsData){
                     <div class="nm">${esc(clanName)}</div>
                     <div class="id">ID: ${esc(cid)}</div>
                     <div class="wl">Weekly glory</div>
-                    <div class="wv">${cInfo.sync_ok && cInfo.updated_at ? clanWeeklyGlory.toLocaleString() : "Sync pending"}</div>
+                    <div class="wv">${clanWeeklyLabel}</div>
                 </div>
                 <svg class="map-svg" viewBox="0 0 68 ${svgH}" preserveAspectRatio="none">${svgPaths}</svg>
                 <div class="map-groups-col">${mapNodesHtml}</div>
             </div>
         </div>`;
 
-    const mapSig = `${clanName}|${clanWeeklyGlory}|${activeMatchesSum}|${groupGlorySyncedCount}|` + grpNodes.map(g => `${g.gid}:${g.gg}:${g.syncedCount}:${g.gGain}:${Number(g.team.active_matches||0)}`).join(",");
+    const mapSig = `${clanName}|${clanWeeklyGlory}|${cInfo.updated_at||0}|${activeMatchesSum}|${groupGlorySyncedCount}|` + grpNodes.map(g => `${g.gid}:${g.gg}:${g.knownCount}:${g.knownTotal}:${g.syncedCount}:${g.gGain}:${Number(g.team.active_matches||0)}`).join(",");
     const chart = renderGloryChartCard(cid, cInfo, groupGlorySum, matchesDoneSum, activeMatchesSum);
     return { hero, map, mapSig, chart, cards: cardsHtml };
 }
@@ -1922,6 +1931,8 @@ function renderGuildCard(team, accs, logs, statsData){
 
     const totalBots = team.count || bots.length || 0;
     const squadGloryComplete = totalBots > 0 && Number(team.group_glory_available_count || 0) >= totalBots;
+    const squadGloryKnownCount = Number(team.group_glory_known_count || team.group_glory_available_count || 0);
+    const squadKnownGlory = Number(team.group_glory_known_total || 0);
     const onlineBots = bots.filter(b => {
         const st = String(b.status || "").toUpperCase();
         return !b.is_paused && _isBotAliveStatus(st);
@@ -2001,9 +2012,10 @@ function renderGuildCard(team, accs, logs, statsData){
         else if (st.includes("ERR")) { cls = "err"; lbl = "Error"; }
         else if (st.includes("ONLINE")) { cls = "ok"; lbl = "Online"; }
         else { cls = "warn"; lbl = "Status unknown"; }
-        const gloryTxt = b.glory_gain_available ? `+${bGain.toLocaleString()} G` : "Gain pending";
+        const gloryFresh = Boolean(b.glory_fresh);
+        const gloryTxt = b.glory_gain_available ? `+${bGain.toLocaleString()} G${gloryFresh?"":" · last known"}` : "Gain pending";
         const gloryCls = b.glory_gain_available ? "bg" : "bg pending";
-        const currentGloryTxt = b.glory_available ? `${bg.toLocaleString()} G member total` : "Member glory unavailable";
+        const currentGloryTxt = b.glory_available ? `${gloryFresh?"Live":"Last known"} ${bg.toLocaleString()} G member total` : "Member glory unavailable";
         return `<div class="gc-bot-tile" title="UID: ${escAttr(b.uid)} | ${currentGloryTxt} | Glory gained: ${b.glory_gain_available ? `+${bGain} G` : "pending"} | Matches Done: ${mp}">
             <div class="gc-bot-top"><span class="bn">${esc(b.nickname || b.uid)}</span><span class="dotpill ${cls}"><i></i>${esc(lbl)}</span></div>
             <div class="gc-bot-btm"><span class="gc-bot-level">Lv.${lv} · ${mp} done</span><span class="gc-bot-live"><small class="${gloryCls}">${gloryTxt}</small></span></div>
@@ -2037,8 +2049,8 @@ function renderGuildCard(team, accs, logs, statsData){
             </div>
             <div class="gc-kpi-cell">
                 <div class="k">Glory</div>
-                <div class="v gold glory-anim" data-from="${prevSum}" data-to="${displaySquadGlory}">${squadGloryComplete ? displaySquadGlory.toLocaleString() : "Sync pending"}</div>
-                <div class="s">${squadGloryComplete ? (displaySquadGained > 0 ? `+${displaySquadGained.toLocaleString()} gained` : "Live guild") : `${Number(team.group_glory_available_count||0)}/${totalBots} bots synced`}</div>
+                <div class="v gold glory-anim" data-from="${prevSum}" data-to="${displaySquadGlory}">${squadGloryComplete ? `${displaySquadGlory.toLocaleString()} G live` : (squadGloryKnownCount>0 ? `Last known ${squadKnownGlory.toLocaleString()} G` : "Sync pending")}</div>
+                <div class="s">${squadGloryComplete ? (displaySquadGained > 0 ? `+${displaySquadGained.toLocaleString()} gained` : "Live guild") : `${Number(team.group_glory_available_count||0)}/${totalBots} bots live`}</div>
             </div>
             <div class="gc-kpi-cell">
                 <div class="k">Uptime</div>
@@ -2255,8 +2267,8 @@ function showGuildDetails(groupId){
             </div>
             <div class="dtl-kpi">
                 <div class="k">4-Bot Glory (Real)</div>
-                <div class="v gold">${Number(team.group_glory || 0).toLocaleString()} G</div>
-                <div class="s">${Number(team.group_glory_gained || 0) > 0 ? `+${Number(team.group_glory_gained).toLocaleString()} session` : `${Number(team.guild_members_matched||0)}/${bots.length||4} in guild`}</div>
+                <div class="v gold">${team.group_glory_complete ? `${Number(team.group_glory || 0).toLocaleString()} G live` : (Number(team.group_glory_known_count||0)>0 ? `Last known ${Number(team.group_glory_known_total||0).toLocaleString()} G` : "Sync pending")}</div>
+                <div class="s">${team.group_glory_complete ? `+${Number(team.group_glory_gained || 0).toLocaleString()} live session` : `${Number(team.group_glory_available_count||0)}/${bots.length||4} bot rows live`}</div>
             </div>
             <div class="dtl-kpi">
                 <div class="k">${m.isTotalMode ? "Clan Glory Progress" : "Weekly Progress"}</div>
@@ -2288,7 +2300,7 @@ function showGuildDetails(groupId){
                         <span class="dtl-bot-name">${esc(b.nickname)}</span>
                         <span class="dtl-bot-st ${stCls}"><i></i>${esc(b.status)} · ${_cap}</span>
                     </div>
-                    <div class="dtl-bot-sub">UID ${esc(b.uid)} · Lv.${b.level} · Live total: <b>${Number(b.clan_glory||0).toLocaleString()} G</b> · Contribution: <b>+${gGain.toLocaleString()} G</b> · ${Number(b.matches_played||0)} done</div>
+                    <div class="dtl-bot-sub">UID ${esc(b.uid)} · Lv.${b.level} · ${b.glory_fresh?"Live total":(b.glory_available?"Last known total":"Member glory unavailable")}: <b>${Number(b.clan_glory||0).toLocaleString()} G</b> · Contribution: <b>+${gGain.toLocaleString()} G</b>${b.glory_stale&&b.glory_age_seconds?` · ${Math.floor(Number(b.glory_age_seconds)/60)}m old`:""} · ${Number(b.matches_played||0)} done</div>
                 </div>
                 <div class="dtl-bot-acts">
                     <button type="button" class="dtl-btn" onclick="_botQuickAction('${uq}','pause')">${b.is_paused ? "Resume" : "Pause"}</button>
