@@ -77,6 +77,8 @@ body{padding-bottom:90px}
 .launch-btn .fa-spinner{animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+#groups-list.live-refresh .guild-card{animation:none!important}
+#groups-list .guild-card{scroll-margin-block:12px}
 /* My Guilds */
 .groups-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .gh-l{display:flex;align-items:center;gap:10px}
@@ -925,6 +927,38 @@ button, a, [role="button"], input, select, textarea {
 .lh-ids{padding:10px;border:1px solid rgba(216,207,188,.1);border-radius:10px;background:rgba(0,0,0,.17)}.lh-ids>span{display:block;margin-bottom:7px;color:#a0a58a;font-size:8px;font-weight:950;letter-spacing:1px}.lh-ids>div{display:flex;gap:6px;flex-wrap:wrap}.lh-ids code,.lh-foot code{padding:4px 6px;border-radius:6px;background:rgba(216,207,188,.08);color:#e8d7aa;font:700 9px ui-monospace,monospace;overflow-wrap:anywhere}.lh-error{display:flex;gap:7px;margin-top:9px;padding:10px;border:1px solid rgba(248,113,113,.22);border-radius:9px;background:rgba(127,29,29,.14);color:#ffb4a9;font-size:10px;line-height:1.5;overflow-wrap:anywhere}.lh-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#969687;font-size:8px;font-weight:850;letter-spacing:.35px}.lh-foot>span{min-width:0;overflow-wrap:anywhere}.lh-foot button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:6px 9px;border:1px solid rgba(216,207,188,.18);border-radius:8px;background:rgba(216,207,188,.07);color:#e8dfc9;font-size:9px;font-weight:850;white-space:nowrap}
 @media(max-width:620px){.launch-history-card{padding:12px}.lh-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.lh-top{align-items:flex-start}.lh-status{font-size:7px;padding:6px 7px}.lh-stats>div{padding:8px}.lh-foot{align-items:flex-start;flex-direction:column}}
 </style>
+<style id="matrix-single-root-scroll-fix">
+/* Keep normal dashboard scrolling on the document viewport (one root scroller).
+   Do not create independent scroll containers on both html and body. */
+html {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow-x: clip !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto !important;
+  touch-action: pan-y pinch-zoom !important;
+  scroll-behavior: auto !important;
+}
+body {
+  height: auto !important;
+  min-height: 100vh !important;
+  min-height: 100dvh !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+  position: static !important;
+  overscroll-behavior-y: auto !important;
+  touch-action: pan-y pinch-zoom !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+.shell, .tab-page, .tab-page.active {
+  height: auto !important;
+  min-height: 1px !important;
+  max-height: none !important;
+  overflow: visible !important;
+  touch-action: pan-y pinch-zoom !important;
+}
+.nav { touch-action: manipulation !important; }
+</style>
 </head>
 <body>
 
@@ -1065,7 +1099,7 @@ button, a, [role="button"], input, select, textarea {
                 <div class="card-title">Redeem a Coupon</div></div>
             <div class="purchase-muted">Enter a coupon code to receive credits in your balance.</div>
             <div class="field" style="margin-bottom:12px"><label>Coupon Code</label>
-                <input id="coupon-input" type="text" placeholder="MTX-XXXXXXXX" style="text-transform:uppercase"></div>
+                <input id="coupon-input" type="text" placeholder="MTX-GLORY-7K9Q-4M2X-8R6P-3W5N" style="text-transform:uppercase"></div>
             <button class="launch-btn" onclick="redeemCoupon()" style="background:linear-gradient(100deg,#d8bd70,#c69b3e);color:#17140c">
                 <i class="fa-solid fa-check"></i> Redeem</button>
             <div id="redeem-msg" class="msg"></div>
@@ -1301,11 +1335,14 @@ function toast(msg, type="info"){
 }
 
 function switchTab(name, btn){
+    const previousPage = document.querySelector(".tab-page.active");
     document.querySelectorAll(".nav-btn").forEach(b=>b.classList.remove("active"));
     if(btn) btn.classList.add("active");
     document.querySelectorAll(".tab-page").forEach(p=>p.classList.remove("active"));
     const pg = document.getElementById("page-" + name);
     if(pg) pg.classList.add("active");
+    // A newly selected tab starts at its own top; tapping the active tab keeps its position.
+    if(pg && previousPage && previousPage !== pg) window.scrollTo(0, 0);
     if(name === "transactions") loadTransactions();
     if(name === "history") loadHistory();
     if(name === "support") loadSupport();
@@ -1383,6 +1420,35 @@ function _filterTeamsList(teams){
     });
 }
 
+function _captureGuildScrollAnchor(){
+    if(!document.getElementById("page-home")?.classList.contains("active")) return null;
+    const nodes = Array.from(document.querySelectorAll("#groups-list [data-clan-bundle]"));
+    for(const node of nodes){
+        const rect = node.getBoundingClientRect();
+        if(rect.bottom > 0 && rect.top < window.innerHeight){
+            return {key:String(node.getAttribute("data-clan-bundle")||""), top:rect.top, scrollY:window.scrollY};
+        }
+    }
+    return {key:"", top:0, scrollY:window.scrollY};
+}
+function _restoreGuildScrollAnchor(snapshot){
+    if(!snapshot) return;
+    requestAnimationFrame(()=>{
+        // Never fight a finger that is actively moving the page.
+        if(Date.now() < _touchScrollUntil) return;
+        if(snapshot.key){
+            const node = Array.from(document.querySelectorAll("#groups-list [data-clan-bundle]"))
+                .find(item=>String(item.getAttribute("data-clan-bundle")||"")===snapshot.key);
+            if(node){
+                const delta = node.getBoundingClientRect().top - snapshot.top;
+                if(Math.abs(delta) > 1) window.scrollBy(0, delta);
+                return;
+            }
+        }
+        if(Math.abs(window.scrollY - snapshot.scrollY) > 2) window.scrollTo(0, snapshot.scrollY);
+    });
+}
+
 async function loadBots(){
     if(_loadingBots) return;
     _loadingBots = true;
@@ -1441,9 +1507,15 @@ async function loadBots(){
             pBtn.innerHTML = allP ? '<i class="fa-solid fa-play"></i><span>Resume All</span>' : '<i class="fa-solid fa-pause"></i><span>Pause All</span>';
         }
 
+        const scrollAnchor = _captureGuildScrollAnchor();
         renderGroups(myTeams, accs, logs, d);
+        _restoreGuildScrollAnchor(scrollAnchor);
         clanInfoRefresh.then(() => {
-            if (currentClans === myTeams) renderGroups(myTeams, accs, logs, d);
+            if (currentClans === myTeams){
+                const refreshedAnchor = _captureGuildScrollAnchor();
+                renderGroups(myTeams, accs, logs, d);
+                _restoreGuildScrollAnchor(refreshedAnchor);
+            }
         }).catch(() => {});
     }catch(e){} finally {
         _loadingBots = false;
@@ -1480,6 +1552,7 @@ function animateGloryNumbers(scopeEl){
 
 function renderGroups(teams, accs, logs, statsData){
     const box = document.getElementById("groups-list");
+    if(box && box.dataset.hasRendered === "1") box.classList.add("live-refresh");
     document.getElementById("groups-count").innerText = teams.length;
     const filtered = _filterTeamsList(teams);
 
@@ -1489,6 +1562,7 @@ function renderGroups(teams, accs, logs, statsData){
             box._sig = "empty";
             box.innerHTML = emptyHtml;
         }
+        if(box) box.dataset.hasRendered = "1";
         return;
     }
 
@@ -1498,6 +1572,7 @@ function renderGroups(teams, accs, logs, statsData){
             box._sig = "nomatch";
             box.innerHTML = noMatchHtml;
         }
+        if(box) box.dataset.hasRendered = "1";
         return;
     }
 
@@ -1543,6 +1618,7 @@ function renderGroups(teams, accs, logs, statsData){
         _patchSlot(cardsEl, parts.cards);
         animateGloryNumbers(cardsEl);
     });
+    if(box) box.dataset.hasRendered = "1";
 }
 
 function _resolveGloryMetrics(cInfo){
@@ -3029,8 +3105,12 @@ async function refreshPushPreference(){
         if(subscription){
             // Re-associate a still-valid browser subscription with this signed-in
             // account after deploys/service-worker updates. No permission prompt.
-            try{await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});}catch(e){}
-            text.innerText = "This device is subscribed and can receive MATRIX GLORY updates.";
+            const savedResponse = await fetch("/api/push/subscribe",{method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({subscription:subscription.toJSON(),user_agent:navigator.userAgent})});
+            const savedData = await savedResponse.json().catch(()=>({ok:false}));
+            if(!savedResponse.ok || !savedData.ok || !savedData.saved){
+                throw new Error(savedData.error || "Browser permission is enabled, but this device could not be registered on your account.");
+            }
+            text.innerText = `This device is registered for MATRIX GLORY updates (${Number(savedData.devices||0)} device(s) on this account).`;
             enable.hidden = true; disable.hidden = false;
         }else{
             text.innerText = Notification.permission === "granted" ? "Browser permission is allowed. Enable this device to finish setup." : "Enable notifications to receive admin updates even when the dashboard is closed.";
@@ -3130,8 +3210,8 @@ setInterval(()=>{
 }, 1000);
 
 let _touchScrollUntil = 0;
-window.addEventListener("touchmove", () => { _touchScrollUntil = Date.now() + 900; }, {passive: true});
-window.addEventListener("scroll", () => { if(window.innerWidth <= 768) _touchScrollUntil = Date.now() + 700; }, {passive: true});
+window.addEventListener("touchmove", () => { _touchScrollUntil = Date.now() + 2400; }, {passive: true});
+window.addEventListener("scroll", () => { if(window.innerWidth <= 768) _touchScrollUntil = Date.now() + 2200; }, {passive: true});
 
 setInterval(()=>{
     if(document.visibilityState !== "visible") return;
@@ -3194,5 +3274,39 @@ setInterval(()=>{ if(document.visibilityState === "visible"){ refreshInboxBadge(
   }, true);
 })();
 </script>
+
+<style id="matrix-android-scroll-stability">
+/* Android Chrome/WebView fast-scroll repaint guard */
+@media (max-width: 900px), (pointer: coarse) {
+  html {
+    min-height: 100%;
+    background: var(--bg, #07111f) !important;
+    background-color: var(--bg, #07111f) !important;
+    background-image: none !important;
+    overscroll-behavior-y: none !important;
+    overscroll-behavior-x: none !important;
+    scroll-behavior: auto !important;
+  }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--bg, #07111f) !important;
+    background-color: var(--bg, #07111f) !important;
+    background-image: none !important;
+    background-attachment: scroll !important;
+    overscroll-behavior-y: none !important;
+    overscroll-behavior-x: none !important;
+    -webkit-overflow-scrolling: touch;
+    transform: none !important;
+  }
+  .topbar, .nav {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: #090d12 !important;
+  }
+  .nav { background-image: linear-gradient(180deg,#101216,#050607) !important; }
+}
+</style>
+
 </body>
 </html>

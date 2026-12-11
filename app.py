@@ -531,6 +531,19 @@ def save_coupons(coupons: dict):
     _save_json_file(COUPONS_FILE, coupons if isinstance(coupons, dict) else {})
 
 
+_COUPON_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+def _generate_premium_coupon_code(existing: Optional[dict] = None) -> str:
+    """Generate a branded, high-entropy redeem code with readable grouped blocks."""
+    existing = existing if isinstance(existing, dict) else {}
+    for _ in range(100):
+        blocks = ["".join(secrets.choice(_COUPON_CODE_ALPHABET) for _ in range(4)) for _ in range(4)]
+        code = "MTX-GLORY-" + "-".join(blocks)
+        if code not in existing:
+            return code
+    raise RuntimeError("Could not allocate a unique coupon code")
+
+
 def _storage_key(path: str) -> str:
     absolute = os.path.abspath(path)
     try:
@@ -1205,15 +1218,15 @@ def _maintenance_is_active(controls: Optional[dict] = None) -> bool:
 def _maintenance_response(request_path: str = "/dashboard") -> aiohttp.web.Response:
     controls = load_site_controls()
     message = (controls.get("maintenance_message") or "We are upgrading MATRIX GLORY.").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    html = f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>MATRIX GLORY · Maintenance</title><style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 20% 10%,#34352c,#11120d 55%,#090a08);color:#f7f1e4;font-family:Inter,Arial,sans-serif}}main{{width:min(560px,100%);padding:36px;border-radius:24px;border:1px solid #77735c66;background:#1c1d16e8;box-shadow:0 28px 90px #0009;text-align:center}}.ic{{width:68px;height:68px;margin:0 auto 20px;border-radius:20px;display:grid;place-items:center;background:linear-gradient(135deg,#a0a58a,#d8cfbc);color:#15160f;font-size:30px}}h1{{margin:0 0 12px;font-size:25px}}p{{margin:0;color:#c8c2b2;line-height:1.7;font-size:14px}}small{{display:block;margin-top:24px;color:#858475;letter-spacing:2px;font-weight:800}}</style></head><body><main><div class='ic'>⚙</div><h1>MATRIX GLORY is under maintenance</h1><p>{message}</p><small>WE WILL BE BACK SOON</small></main></body></html>"""
+    html = f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover'><meta name='robots' content='noindex,nofollow'><title>MATRIX GLORY · Maintenance</title><style>*{{box-sizing:border-box}}html,body{{width:100%;height:100%;min-height:100%;margin:0;overflow:hidden!important;overscroll-behavior:none!important;touch-action:none!important;background:#0b0c09!important}}body{{position:fixed;inset:0;display:grid;place-items:center;padding:clamp(16px,5vw,28px);background:radial-gradient(circle at 20% 10%,#34352c,#11120d 55%,#090a08)!important;color:#f7f1e4;font-family:Inter,Arial,sans-serif;user-select:none;-webkit-user-select:none}}main{{width:min(560px,100%);max-height:calc(100dvh - 32px);padding:clamp(22px,6vw,36px);border-radius:24px;border:1px solid #77735c66;background:#1c1d16e8;box-shadow:0 28px 90px #0009;text-align:center;overflow:hidden}}.ic{{width:68px;height:68px;margin:0 auto 20px;border-radius:20px;display:grid;place-items:center;background:linear-gradient(135deg,#a0a58a,#d8cfbc);color:#15160f;font-size:30px}}h1{{margin:0 0 12px;font-size:clamp(20px,5vw,25px)}}p{{margin:0;color:#c8c2b2;line-height:1.7;font-size:14px;overflow-wrap:anywhere}}small{{display:block;margin-top:24px;color:#a0a58a;letter-spacing:2px;font-weight:800}}@media(max-height:480px){{.ic{{width:46px;height:46px;margin-bottom:10px}}main{{padding:16px}}small{{margin-top:12px}}}}</style></head><body><main role='status' aria-live='polite'><div class='ic'>⚙</div><h1>MATRIX GLORY is under maintenance</h1><p>{message}</p><small>WE WILL BE BACK SOON</small></main></body></html>"""
     html = html.replace("</body>", _MAINTENANCE_PAGE_LIVE_SCRIPT + "</body>")
     return aiohttp.web.Response(text=html, content_type="text/html", status=503, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 _SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;display:flex;gap:14px;align-items:flex-start;margin:14px auto;max-width:1100px;padding:17px 18px;border:1px solid rgba(216,207,188,.25);border-radius:18px;background:linear-gradient(125deg,rgba(44,45,36,.98),rgba(19,21,17,.98));color:#f7f1e4;font:13px/1.55 Inter,Arial,sans-serif;box-shadow:0 18px 48px #0007;overflow:hidden}#matrix-site-update:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#d8cfbc,#7cd7b0)}#matrix-site-update .msu-icon{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border:1px solid #d8cfbc33;border-radius:13px;background:#d8cfbc13;color:#e8dec6;font-size:17px}#matrix-site-update .msu-copy{min-width:0;flex:1}#matrix-site-update .msu-type{display:block;margin-bottom:3px;color:#c9c1a9;font-size:9px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase}#matrix-site-update b{display:block;margin-bottom:4px;color:#fffbf4;font-size:15px}#matrix-site-update .msu-version{display:inline-block;margin-left:7px;padding:2px 7px;border:1px solid #d8cfbc2b;border-radius:99px;color:#d8cfbc;font-size:9px;font-weight:800}#matrix-site-update p{margin:0;color:#d0ccbe;white-space:pre-wrap;overflow-wrap:anywhere}#matrix-site-update button{flex:0 0 auto;border:1px solid #bdb39155;border-radius:9px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800;cursor:pointer}#matrix-site-update[data-type="warning"]{border-color:#c98e7166}#matrix-site-update[data-type="warning"]:before{background:#dc9274}#matrix-site-update[data-type="discount"]:before{background:#75d5ad}#matrix-site-update[data-type="benefit"]:before{background:#82c8e8}@media(max-width:560px){#matrix-site-update{margin:10px 10px;padding:14px;gap:10px}#matrix-site-update .msu-icon{width:34px;height:34px;flex-basis:34px}}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-announcement-dismissed-'+(d.update_id||d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const themes={update:['fa-cloud-arrow-up','WEBSITE UPDATE'],discount:['fa-tags','SPECIAL DISCOUNT'],benefit:['fa-gift','EXTRA BENEFIT'],warning:['fa-triangle-exclamation','IMPORTANT WARNING'],info:['fa-circle-info','ANNOUNCEMENT']};const [icon,label]=themes[d.update_type]||themes.update;const box=document.createElement('aside');box.id='matrix-site-update';box.dataset.type=d.update_type||'update';const ic=document.createElement('div');ic.className='msu-icon';ic.innerHTML='<i class="fa-solid '+icon+'"></i>';const copy=document.createElement('div');copy.className='msu-copy';const type=document.createElement('small');type.className='msu-type';type.textContent=label;const title=document.createElement('b');title.textContent=d.update_title||label; if(d.update_version){const version=document.createElement('span');version.className='msu-version';version.textContent=d.update_version;title.appendChild(version)}const message=document.createElement('p');message.textContent=d.update_message;copy.append(type,title,message);const close=document.createElement('button');close.type='button';close.setAttribute('aria-label','Dismiss announcement');close.textContent='×';close.addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});box.append(ic,copy,close);document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
 
-_LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.97);backdrop-filter:blur(18px);color:#fffbf4;font-family:Inter,Arial,sans-serif}#matrix-live-maintenance .mlm-card{width:min(540px,100%);padding:32px;border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,wasMaintenance=false,busy=false;function show(message){if(!box){box=document.createElement('div');box.id='matrix-live-maintenance';box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.';wasMaintenance=true}function hide(){if(box){box.remove();box=null}wasMaintenance=false}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}let lastBeat=0;async function heartbeat(){if(document.visibilityState==='hidden'||Date.now()-lastBeat<12000)return;lastBeat=Date.now();try{await fetch('/api/presence/heartbeat',{method:'POST',credentials:'same-origin',cache:'no-store'})}catch(e){}}check();heartbeat();setInterval(check,1500);setInterval(heartbeat,12000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){check();heartbeat()}})})();</script>"""
+_LIVE_MAINTENANCE_SCRIPT = r"""<script>(()=>{let busy=false,redirecting=false;async function check(){if(busy||redirecting||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(d.ok&&d.maintenance_enabled){redirecting=true;location.replace('/maintenance')}}catch(e){}finally{busy=false}}check();setInterval(check,1200);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});window.addEventListener('focus',check)})();</script>"""
 
-_MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false;async function check(){if(busy)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){location.replace(location.pathname==='/'?'/':location.pathname)}}catch(e){}finally{busy=false}}check();setInterval(check,1500)})();</script>"""
+_MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false,leaving=false;async function check(){if(busy||leaving)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){leaving=true;location.replace('/dashboard')}}catch(e){}finally{busy=false}}check();setInterval(check,800);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});window.addEventListener('focus',check)})();</script>"""
 
 def _serve_user_template(path: str, include_announcement: bool = True) -> aiohttp.web.Response:
     controls = load_site_controls()
@@ -3482,24 +3495,34 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
 
 
 # ==================== WEB HANDLERS & ROUTING ====================
+async def serve_maintenance(request):
+    """Serve the original standalone maintenance page only while maintenance is active."""
+    session = _current_user(request)
+    if session and session.get("is_admin"):
+        raise aiohttp.web.HTTPFound("/admin-panel")
+    if not _maintenance_is_active():
+        raise aiohttp.web.HTTPFound("/dashboard")
+    return _maintenance_response(request.path)
+
+
 async def serve_index(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        return _maintenance_response(request.path)
+        raise aiohttp.web.HTTPFound("/maintenance")
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"), include_announcement=False)
 
 
 async def serve_dashboard(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        return _maintenance_response(request.path)
+        raise aiohttp.web.HTTPFound("/maintenance")
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"))
 
 
 async def serve_login(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        return _maintenance_response(request.path)
+        raise aiohttp.web.HTTPFound("/maintenance")
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"), include_announcement=False)
 
 
@@ -4054,33 +4077,50 @@ async def api_push_public_key(request):
 async def api_push_subscribe(request):
     session = _current_user(request)
     if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401,
+                                        headers={"Cache-Control": "no-store"})
     try:
         body = await request.json()
     except Exception:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400,
+                                        headers={"Cache-Control": "no-store"})
     subscription = body.get("subscription") if isinstance(body, dict) else None
     if not _valid_push_subscription(subscription):
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid browser push subscription"}, status=400)
-    username = str(session.get("username") or "")
-    endpoint = str(subscription.get("endpoint"))
-    subscriptions = _load_push_subscriptions()
-    # Capture this endpoint's existing record before moving it between accounts.
-    # Otherwise the de-duplication loop below would erase its original creation time.
-    previous = next((item for item in subscriptions.get(username, [])
-                     if isinstance(item, dict) and item.get("endpoint") == endpoint), {})
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid browser push subscription"}, status=400,
+                                        headers={"Cache-Control": "no-store"})
 
-    # A browser endpoint belongs to the account that most recently enabled it.
+    # Admin Panel uses this endpoint too. Store admin devices in a dedicated
+    # bucket rather than treating the admin session as a customer account.
+    is_admin_session = bool(session.get("is_admin"))
+    username = "__admin__" if is_admin_session else str(session.get("username") or "").strip().casefold()
+    if not username or (not is_admin_session and username in {"admin", "__admin__"}):
+        return aiohttp.web.json_response({"ok": False, "error": "A valid signed-in account is required"}, status=403,
+                                        headers={"Cache-Control": "no-store"})
+
+    endpoint = str(subscription.get("endpoint") or "")
+    subscriptions = _load_push_subscriptions()
+    current = []
+    previous = {}
+
+    # Merge account keys created before username case normalization.
     for owner, entries in list(subscriptions.items()):
+        if str(owner).strip().casefold() == username:
+            if isinstance(entries, list):
+                current.extend(item for item in entries if isinstance(item, dict))
+            subscriptions.pop(owner, None)
+            continue
         if not isinstance(entries, list):
             subscriptions.pop(owner, None)
             continue
-        subscriptions[owner] = [x for x in entries if isinstance(x, dict) and x.get("endpoint") != endpoint]
+        subscriptions[owner] = [item for item in entries
+                                if isinstance(item, dict) and str(item.get("endpoint") or "") != endpoint]
         if not subscriptions[owner]:
             subscriptions.pop(owner, None)
 
-    current = subscriptions.setdefault(username, [])
-    current = [item for item in current if item.get("endpoint") != endpoint]
+    for item in current:
+        if str(item.get("endpoint") or "") == endpoint:
+            previous = item
+    current = [item for item in current if str(item.get("endpoint") or "") != endpoint]
     current.append({
         "endpoint": endpoint,
         "keys": {"p256dh": str(subscription["keys"]["p256dh"]), "auth": str(subscription["keys"]["auth"])},
@@ -4090,7 +4130,11 @@ async def api_push_subscribe(request):
     })
     subscriptions[username] = current[-8:]
     _save_push_subscriptions(subscriptions)
-    return aiohttp.web.json_response({"ok": True, "devices": len(subscriptions.get(username, []))})
+    saved_devices = sum(1 for item in subscriptions[username] if _valid_push_subscription(item))
+    _audit_event("Push device subscription saved", request, actor=username, category="notification",
+                 details={"saved_devices": saved_devices})
+    return aiohttp.web.json_response({"ok": True, "username": username, "devices": saved_devices,
+                                      "saved": True}, headers={"Cache-Control": "no-store"})
 
 
 async def api_push_unsubscribe(request):
@@ -4103,10 +4147,17 @@ async def api_push_unsubscribe(request):
         body = {}
     if not isinstance(body, dict):
         body = {}
-    username = str(session.get("username") or "")
+    username = "__admin__" if session.get("is_admin") else str(session.get("username") or "").strip().casefold()
     endpoint = str(body.get("endpoint") or "")
     subscriptions = _load_push_subscriptions()
-    entries = subscriptions.get(username, [])
+    # Merge any legacy customer-key capitalization before editing the account.
+    entries = []
+    for owner, saved in list(subscriptions.items()):
+        owner_key = str(owner).strip().casefold()
+        if (session.get("is_admin") and owner == "__admin__") or (not session.get("is_admin") and owner_key == username):
+            if isinstance(saved, list):
+                entries.extend(item for item in saved if isinstance(item, dict))
+            subscriptions.pop(owner, None)
     if endpoint:
         entries = [x for x in entries if x.get("endpoint") != endpoint]
     else:
@@ -4116,7 +4167,7 @@ async def api_push_unsubscribe(request):
     else:
         subscriptions.pop(username, None)
     _save_push_subscriptions(subscriptions)
-    return aiohttp.web.json_response({"ok": True})
+    return aiohttp.web.json_response({"ok": True, "devices": len(entries)}, headers={"Cache-Control": "no-store"})
 
 
 async def api_user_notifications(request):
@@ -4174,16 +4225,36 @@ async def api_admin_push_admin_status(request):
 async def api_admin_push_status(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401,
+                                        headers={"Cache-Control": "no-store"})
     users = load_users()
+    account_by_key = {
+        str(username).strip().casefold(): record
+        for username, record in users.items()
+        if isinstance(record, dict)
+    }
     subscriptions = _load_push_subscriptions()
-    targets = [
-        {"username": username, "devices": len(items) if isinstance(items, list) else 0}
-        for username, items in subscriptions.items()
-        if username in users and not users.get(username, {}).get("is_admin") and isinstance(items, list) and items
-    ]
-    targets.sort(key=lambda x: x["username"])
-    history = sorted(_load_push_history(), key=lambda x: x.get("created", 0), reverse=True)[:30]
+    merged = {}
+    for owner, entries in subscriptions.items():
+        key = str(owner).strip().casefold()
+        if not key or key in {"admin", "__admin__"} or not isinstance(entries, list):
+            continue
+        record = account_by_key.get(key)
+        if not record or record.get("is_admin"):
+            continue
+        valid = [item for item in entries if _valid_push_subscription(item)]
+        if valid:
+            merged.setdefault(key, []).extend(valid)
+
+    targets = []
+    for username, entries in merged.items():
+        # Endpoint-level deduplication prevents the same browser being counted twice
+        # after an account rename or a legacy mixed-case registry entry.
+        unique = {str(item.get("endpoint") or ""): item for item in entries if item.get("endpoint")}
+        if unique:
+            targets.append({"username": username, "devices": len(unique)})
+    targets.sort(key=lambda item: item["username"])
+    history = sorted(_load_push_history(), key=lambda item: item.get("created", 0), reverse=True)[:30]
     return aiohttp.web.json_response({
         "ok": True,
         "available": _push_library_available(),
@@ -4191,7 +4262,7 @@ async def api_admin_push_status(request):
         "devices": sum(item["devices"] for item in targets),
         "users": targets,
         "history": history,
-    })
+    }, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
 
 
 async def _send_one_web_push(subscription: dict, payload: dict, private_key_path: str, subject: str) -> tuple:
@@ -4535,9 +4606,7 @@ async def api_user_create_coupon(request):
     if not user or int(user.get("credits", 0)) < credits:
         return aiohttp.web.json_response({"ok": False, "error": "Not enough credits"})
     coupons = load_coupons()
-    code = "JXE-" + secrets.token_hex(4).upper()
-    while code in coupons:
-        code = "JXE-" + secrets.token_hex(4).upper()
+    code = _generate_premium_coupon_code(coupons)
     user["credits"] = int(user.get("credits", 0)) - credits
     coupons[code] = {
         "credits": credits,
@@ -6200,10 +6269,9 @@ async def api_admin_database_backups(request):
     os.makedirs(BACKUPS_DIR, exist_ok=True)
     files = []
     for name in os.listdir(BACKUPS_DIR):
-        if name.startswith("database-backup-") and name.endswith(".zip"):
-            path = os.path.join(BACKUPS_DIR, name)
-            if os.path.isfile(path):
-                files.append({"name": name, "size": os.path.getsize(path), "created": os.path.getmtime(path), "url": "/api/admin/database/backup/" + name})
+        path = _safe_database_backup_path(name)
+        if path and os.path.isfile(path):
+            files.append({"name": name, "size": os.path.getsize(path), "created": os.path.getmtime(path), "url": "/api/admin/database/backup/" + name})
     files.sort(key=lambda item: item["created"], reverse=True)
     return aiohttp.web.json_response({"ok": True, "backups": files[:50], "latest": files[0] if files else None}, headers={"Cache-Control": "no-store"})
 
@@ -6218,6 +6286,52 @@ async def api_admin_database_backup_create(request):
         return aiohttp.web.json_response({"ok": True, "backup": name, "backup_url": "/api/admin/database/backup/" + name, "bytes": os.path.getsize(path)})
     except Exception as exc:
         return aiohttp.web.json_response({"ok": False, "error": "Database backup failed: " + str(exc)[:180]}, status=500)
+
+
+_DATABASE_BACKUP_NAME_RE = re.compile(r"^database-backup-(?:manual|before-reset)-\d{8}-\d{6}-\d{6}\.zip$")
+
+
+def _safe_database_backup_path(name: str) -> Optional[str]:
+    """Resolve only generated backup ZIPs directly inside BACKUPS_DIR; never follow symlinks."""
+    candidate_name = str(name or "")
+    if not _DATABASE_BACKUP_NAME_RE.fullmatch(candidate_name):
+        return None
+    backup_root = os.path.realpath(BACKUPS_DIR)
+    candidate = os.path.join(BACKUPS_DIR, candidate_name)
+    if os.path.islink(candidate):
+        return None
+    resolved = os.path.realpath(candidate)
+    if os.path.dirname(resolved) != backup_root:
+        return None
+    return resolved
+
+
+async def api_admin_database_backup_delete(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    name = str(body.get("name") or "").strip()
+    confirmation = str((body or {}).get("confirmation") or "")
+    if confirmation != name or not name:
+        return aiohttp.web.json_response({"ok": False, "error": "Type the exact backup filename to confirm deletion."}, status=400)
+    path = _safe_database_backup_path(name)
+    if not path:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid or protected backup path."}, status=400)
+    if not os.path.isfile(path):
+        return aiohttp.web.json_response({"ok": False, "error": "Backup file not found."}, status=404)
+    try:
+        size = os.path.getsize(path)
+        await asyncio.to_thread(os.remove, path)
+        _audit_event("Deleted database backup", request, actor="__admin__", category="database", details={"backup": name, "bytes": size})
+        return aiohttp.web.json_response({"ok": True, "deleted": name, "bytes": size}, headers={"Cache-Control": "no-store"})
+    except OSError as exc:
+        return aiohttp.web.json_response({"ok": False, "error": "Could not delete backup: " + str(exc)[:160]}, status=500)
 
 
 async def api_admin_database_status(request):
@@ -6257,16 +6371,15 @@ async def api_admin_create_coupon(request):
         return aiohttp.web.json_response({"ok": False, "error": "Credits must be between 1 and 1,000,000,000"}, status=400)
     custom_code = str(body.get("code") or "").strip().upper()
     if custom_code:
-        if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{2,39}", custom_code):
-            return aiohttp.web.json_response({"ok": False, "error": "Custom code must be 3–40 characters (A–Z, 0–9, _ or -)"}, status=400)
+        premium_custom_pattern = r"MTX-GLORY-(?:[A-HJ-NP-Z2-9]{4}-){3}[A-HJ-NP-Z2-9]{4}"
+        if not re.fullmatch(premium_custom_pattern, custom_code):
+            return aiohttp.web.json_response({"ok": False, "error": "Custom code must use the premium MTX-GLORY format with four 4-character blocks"}, status=400)
         count = 1
     coupons = load_coupons()
     codes = []
     now_t = time.time()
     for index in range(count):
-        code = custom_code if custom_code else "MTX-" + secrets.token_hex(4).upper()
-        while not custom_code and code in coupons:
-            code = "MTX-" + secrets.token_hex(4).upper()
+        code = custom_code if custom_code else _generate_premium_coupon_code(coupons)
         if code in coupons:
             return aiohttp.web.json_response({"ok": False, "error": "This redeem code already exists"}, status=409)
         coupons[code] = {"credits": credits, "created": now_t, "created_by": s.get("username", "__admin__"), "custom": bool(custom_code), "used_by": None}
@@ -6933,10 +7046,10 @@ async def api_admin_database_backup_download(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    name = os.path.basename(str(request.match_info.get("name") or ""))
-    if not name.startswith("database-backup-") or not name.endswith(".zip"):
+    name = str(request.match_info.get("name") or "")
+    path = _safe_database_backup_path(name)
+    if not path:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid backup name"}, status=400)
-    path = os.path.join(BACKUPS_DIR, name)
     if not os.path.isfile(path):
         return aiohttp.web.json_response({"ok": False, "error": "Backup file not found"}, status=404)
     return aiohttp.web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -7333,6 +7446,7 @@ def create_web_app() -> aiohttp.web.Application:
     # Route mappings
     app.router.add_get("/", serve_login)
     app.router.add_get("/login", serve_login)
+    app.router.add_get("/maintenance", serve_maintenance)
     app.router.add_get("/dashboard", serve_dashboard)
     app.router.add_get("/index", serve_index)
     app.router.add_get("/admin-panel", serve_admin)
@@ -7404,6 +7518,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/database/status", api_admin_database_status)
     app.router.add_get("/api/admin/database/backups", api_admin_database_backups)
     app.router.add_post("/api/admin/database/backup/create", api_admin_database_backup_create)
+    app.router.add_post("/api/admin/database/backup/delete", api_admin_database_backup_delete)
     app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
     app.router.add_post("/api/admin/coupon/delete", api_admin_coupon_delete)
     app.router.add_get("/api/admin/coupons", api_admin_coupons)

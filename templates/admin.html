@@ -622,7 +622,7 @@ button, a, [role="button"], input, select, textarea {
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">Create Coupons</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 full squad (4 bots). Generate 1 to 20 codes at once.</div></div>
-                <div class="field"><label>Custom Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-XXXXXXXX" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Set your own memorable code. Leave blank to auto-generate.</small></div>
+                <div class="field"><label>Custom Premium Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-GLORY-7K9Q-4M2X-8R6P-3W5N" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Enter your own MTX GLORY code in this format, or leave blank to auto-generate a secure premium code.</small></div>
                 <div class="eng-grid">
                     <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000000000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
@@ -922,6 +922,10 @@ button, a, [role="button"], input, select, textarea {
         <div class="info"><i class="fa-solid fa-shield-halved"></i><div>A complete operational-data reset creates a backup ZIP first. Your admin login, site payment/region configuration, maintenance/update settings and VAPID key are preserved.</div></div>
         <div id="database-health" class="info"><i class="fa-solid fa-spinner fa-spin"></i><div>Loading persistent database health…</div></div>
         <div class="database-actions"><button class="btn" id="database-health-refresh" type="button" onclick="refreshDatabaseHealth(this)"><i class="fa-solid fa-rotate"></i> Refresh Database Health</button><button class="btn btn-gold" id="database-backup-create" type="button" onclick="createDatabaseBackup(this)"><i class="fa-solid fa-box-archive"></i> Create Backup Now</button><button class="btn" id="database-backup-download" type="button" onclick="downloadLatestDatabaseBackup(this)" disabled><i class="fa-solid fa-download"></i> Download Latest Backup</button></div>
+        <div class="database-backup-toolbar">
+          <label class="database-backup-select-all"><input id="database-backup-select-all" type="checkbox" onchange="toggleAllDatabaseBackupSelection(this.checked)"> <span>Select all backups</span></label>
+          <button class="adm-sm danger" id="database-backup-delete-selected" type="button" onclick="deleteSelectedDatabaseBackups(this)" disabled><i class="fa-solid fa-trash"></i> Delete Selected</button>
+        </div>
         <div id="database-backup-list" class="database-backup-list"><div class="empty">Loading backup history…</div></div>
         <div class="database-warning"><b>Warning — irreversible data reset:</b> all customer accounts except the admin account, user credits, guild/squad records, bot account credentials, token/device caches, glory totals/history, coupons, payment records, support tickets, push subscriptions, notification inboxes and live logs will be cleared. Running squads will be stopped. A backup ZIP is created before deletion.</div>
         <button class="btn btn-danger" type="button" onclick="resetApplicationDatabase()"><i class="fa-solid fa-triangle-exclamation"></i> Reset All Application Data</button>
@@ -1485,14 +1489,21 @@ async function loadAdminPushCenter(){
     try{
         const [r,ur] = await Promise.all([fetch("/api/admin/push/status", {cache:"no-store"}),fetch("/api/admin/users",{cache:"no-store"})]);
         const d = await r.json();const ud=await ur.json();
-        if(!d.ok) return;
+        if(!r.ok || !d.ok){
+            document.getElementById("push-subscribed-users").innerText = "—";
+            document.getElementById("push-device-count").innerText = "—";
+            const unavailable = document.getElementById("push-server-status");
+            unavailable.innerText = d.error || "UNAVAILABLE";
+            unavailable.style.color = "#e6a08f";
+            return;
+        }
         document.getElementById("push-subscribed-users").innerText = Number(d.subscribed_users||0).toLocaleString();
         document.getElementById("push-device-count").innerText = Number(d.devices||0).toLocaleString();
         const server = document.getElementById("push-server-status");
         server.innerText = d.available ? "READY" : "NOT INSTALLED";
         server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
-        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||""),Number(u.devices||0)]));
-        _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||""))||0}));
+        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||"").toLowerCase(),Number(u.devices||0)]));
+        _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||"").toLowerCase())||0}));
         filterPushUsers();
         const box = document.getElementById("push-history-box");
         const rows = d.history || [];
@@ -2070,7 +2081,39 @@ async function loadDatabaseBackups(){
     const r=await fetch("/api/admin/database/backups?_="+Date.now(),{cache:"no-store"});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Backup list unavailable");
     if(download)download.disabled=!d.latest;
     const fmt=n=>{n=Number(n||0);return n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(2)+" MB"};
-    box.innerHTML=(d.backups||[]).length?d.backups.map(item=>`<div class="database-backup-row"><div><b><i class="fa-solid fa-file-zipper"></i>${esc(item.name)}</b><small>${esc(new Date(Number(item.created)*1000).toLocaleString())} · ${fmt(item.size)}</small></div><button class="adm-sm gold" type="button" onclick="downloadDatabaseBackup('${esc(item.name)}')"><i class="fa-solid fa-download"></i> Download</button></div>`).join(""):'<div class="empty">No backup created yet. Use “Create Backup Now” to create the first backup.</div>';
+    box.innerHTML=(d.backups||[]).length?d.backups.map(item=>`<div class="database-backup-row"><label class="database-backup-check"><input class="database-backup-select" type="checkbox" value="${esc(item.name)}" onchange="updateDatabaseBackupSelection()" aria-label="Select ${esc(item.name)}"></label><div class="database-backup-meta"><b><i class="fa-solid fa-file-zipper"></i>${esc(item.name)}</b><small>${esc(new Date(Number(item.created)*1000).toLocaleString())} · ${fmt(item.size)}</small></div><div class="database-backup-row-actions"><button class="adm-sm gold" type="button" onclick="downloadDatabaseBackup('${esc(item.name)}')"><i class="fa-solid fa-download"></i> Download</button><button class="adm-sm danger" type="button" onclick="deleteDatabaseBackup('${esc(item.name)}',this)"><i class="fa-solid fa-trash"></i> Delete</button></div></div>`).join(""):'<div class="empty">No backup created yet. Use “Create Backup Now” to create the first backup.</div>';
+    const all=document.getElementById("database-backup-select-all");if(all)all.checked=false;updateDatabaseBackupSelection();
+}
+function selectedDatabaseBackupNames(){return Array.from(document.querySelectorAll("#database-backup-list .database-backup-select:checked")).map(el=>String(el.value||"")).filter(name=>/^database-backup-(manual|before-reset)-\d{8}-\d{6}-\d{6}\.zip$/.test(name));}
+function toggleAllDatabaseBackupSelection(checked){document.querySelectorAll("#database-backup-list .database-backup-select").forEach(el=>{el.checked=!!checked});updateDatabaseBackupSelection();}
+function updateDatabaseBackupSelection(){
+    const checks=Array.from(document.querySelectorAll("#database-backup-list .database-backup-select")),selected=checks.filter(el=>el.checked).length;
+    const btn=document.getElementById("database-backup-delete-selected"),all=document.getElementById("database-backup-select-all");
+    if(btn){btn.disabled=selected===0;btn.innerHTML=`<i class="fa-solid fa-trash"></i> Delete Selected${selected?` (${selected})`:""}`;}
+    if(all){all.disabled=checks.length===0;all.checked=checks.length>0&&selected===checks.length;all.indeterminate=selected>0&&selected<checks.length;}
+}
+async function deleteDatabaseBackup(name,button){
+    if(!/^database-backup-(manual|before-reset)-\d{8}-\d{6}-\d{6}\.zip$/.test(String(name||""))){toast("Invalid backup filename","error");return false;}
+    const typed=await adminConfirm("Delete Database Backup",`This permanently deletes the selected backup ZIP. The live database and other backups will not be changed. Type the exact filename to confirm:\n${name}`,true,name,"Delete Backup");
+    if(typed!==name){if(typed!==null)toast("Backup filename confirmation did not match","error");return false;}
+    if(button){button.disabled=true;button.classList.add("refreshing");}
+    try{const r=await fetch("/api/admin/database/backup/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,confirmation:typed})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Backup deletion failed");toast("Backup deleted successfully","success");await Promise.all([loadDatabaseStatus(),loadDatabaseBackups()]);return true;}
+    catch(e){toast(e.message||"Could not delete backup","error");return false;}
+    finally{if(button){button.disabled=false;button.classList.remove("refreshing");}}
+}
+async function deleteSelectedDatabaseBackups(button){
+    const names=selectedDatabaseBackupNames();if(!names.length){toast("Select at least one backup first","error");return;}
+    const typed=await adminConfirm("Delete Selected Backups",`Permanently delete ${names.length} selected backup ZIP(s)? The live database and unselected backups will not be changed. Type DELETE SELECTED to continue.`,true,"DELETE SELECTED","Delete Selected");
+    if(typed!=="DELETE SELECTED"){if(typed!==null)toast("Confirmation did not match","error");return;}
+    if(button){button.disabled=true;button.classList.add("refreshing");}
+    const deleted=[],failed=[];
+    try{
+      for(const name of names){try{const r=await fetch("/api/admin/database/backup/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,confirmation:name})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Delete failed");deleted.push(name);}catch(e){failed.push({name,error:e.message||"Delete failed"});}}
+      await Promise.all([loadDatabaseStatus(),loadDatabaseBackups()]);
+      if(failed.length){toast(`${deleted.length} deleted · ${failed.length} failed. Refresh and retry failed backups.`,"error");}
+      else toast(`${deleted.length} backup(s) deleted successfully`,"success");
+    }catch(e){toast(e.message||"Could not refresh backup list","error");}
+    finally{if(button){button.disabled=false;button.classList.remove("refreshing");}updateDatabaseBackupSelection();}
 }
 async function refreshDatabaseHealth(button){
     if(button){button.disabled=true;button.classList.add("refreshing");}
@@ -2209,11 +2252,11 @@ window.matrixAdminTurnstileReady=()=>{try{if(!window.turnstile||_adminTurnstileW
 .audit-more{margin-top:10px;border-top:1px solid rgba(216,207,188,.10);padding-top:8px}.audit-more summary{cursor:pointer;color:#d8cfbc;font-size:9px;font-weight:850;list-style:none}.audit-more summary::-webkit-details-marker{display:none}.audit-more summary:after{content:'＋';float:right;color:#c8b98a}.audit-more[open] summary:after{content:'−'}.audit-more-content{display:grid;gap:9px;margin-top:10px}.audit-more-content b{display:block;margin-bottom:4px;color:#c2beaf;font-size:9px}.audit-more-content p,.audit-more-content pre{margin:0;color:#b0ad9f;font:9px/1.55 'JetBrains Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}.audit-more-content pre{max-height:190px;overflow:auto;padding:10px;border:1px solid rgba(216,207,188,.12);border-radius:9px;background:rgba(8,9,7,.75)}.audit-more-content code{color:#e2dac8;font:10px 'JetBrains Mono',monospace}
 .audit-load-wrap{display:flex;justify-content:center;padding:12px 0 0}.audit-count{color:#b0ad9f;font-size:9px}.audit-footnote{display:flex;gap:8px;align-items:flex-start;margin:0 18px 18px;padding:11px 13px;border:1px solid rgba(216,207,188,.15);border-radius:11px;background:rgba(216,207,188,.045);color:#b7b3a5;font-size:9px;line-height:1.55}.audit-footnote i{color:#c8b98a;margin-top:1px;flex:0 0 auto}.audit-empty{grid-column:1/-1;padding:24px}
 .database-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:12px 0}.database-actions .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px}.database-actions .btn:disabled{opacity:.45;cursor:not-allowed}
-.database-backup-list{display:grid;gap:8px;margin:10px 0 16px}.database-backup-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:11px 13px;border:1px solid rgba(216,207,188,.15);border-radius:12px;background:rgba(17,18,13,.55)}.database-backup-row>div{min-width:0}.database-backup-row b{display:block;color:#f1eadb;font-size:10px;overflow-wrap:anywhere}.database-backup-row b i{margin-right:7px;color:#c8b98a}.database-backup-row small{display:block;margin-top:5px;color:#b0ad9f;font-size:9px}.database-warning{border-radius:12px}
+.database-backup-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0 8px;padding:10px 12px;border:1px solid rgba(216,207,188,.13);border-radius:11px;background:rgba(17,18,13,.42)}.database-backup-select-all,.database-backup-check{display:flex;align-items:center;gap:8px;color:#cfc8b8;font-size:10px;font-weight:800;cursor:pointer}.database-backup-select-all input,.database-backup-check input{width:16px;height:16px;accent-color:#d6b85f;cursor:pointer}.database-backup-list{display:grid;gap:8px;margin:10px 0 16px}.database-backup-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:11px 13px;border:1px solid rgba(216,207,188,.15);border-radius:12px;background:rgba(17,18,13,.55)}.database-backup-meta{flex:1;min-width:0}.database-backup-row b{display:block;color:#f1eadb;font-size:10px;overflow-wrap:anywhere}.database-backup-row b i{margin-right:7px;color:#c8b98a}.database-backup-row small{display:block;margin-top:5px;color:#b0ad9f;font-size:9px}.database-backup-row-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}.database-warning{border-radius:12px}
 @media(max-width:900px){.audit-toolbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.audit-apply{grid-column:1/-1;width:100%}.audit-presence-grid{grid-template-columns:1fr}}
-@media(max-width:600px){.audit-main-head{align-items:flex-start}.audit-main-head .audit-refresh{width:100%}.audit-stats{gap:7px;padding:0 12px 13px}.audit-stat{padding:11px 10px}.audit-stat span{font-size:8px;letter-spacing:.3px}.audit-stat b{font-size:19px}.audit-toolbar{grid-template-columns:minmax(0,1fr);gap:10px;margin:0 12px 14px;padding:12px}.audit-apply{grid-column:auto}.audit-section{padding:0 12px 14px}.audit-section-head{align-items:flex-start}.audit-section-head p{font-size:9px}.audit-presence-grid{max-height:480px;grid-template-columns:minmax(0,1fr)}.audit-event-list{max-height:760px}.audit-event-top{display:block}.audit-event-top time{display:block;margin-top:6px;text-align:left}.audit-event-details{gap:8px 10px}.audit-footnote{margin:0 12px 14px}.database-actions{display:grid;grid-template-columns:1fr}.database-actions .btn{width:100%}.database-backup-row{align-items:flex-start}.database-backup-row .adm-sm{flex:0 0 auto}}
+@media(max-width:600px){.audit-main-head{align-items:flex-start}.audit-main-head .audit-refresh{width:100%}.audit-stats{gap:7px;padding:0 12px 13px}.audit-stat{padding:11px 10px}.audit-stat span{font-size:8px;letter-spacing:.3px}.audit-stat b{font-size:19px}.audit-toolbar{grid-template-columns:minmax(0,1fr);gap:10px;margin:0 12px 14px;padding:12px}.audit-apply{grid-column:auto}.audit-section{padding:0 12px 14px}.audit-section-head{align-items:flex-start}.audit-section-head p{font-size:9px}.audit-presence-grid{max-height:480px;grid-template-columns:minmax(0,1fr)}.audit-event-list{max-height:760px}.audit-event-top{display:block}.audit-event-top time{display:block;margin-top:6px;text-align:left}.audit-event-details{gap:8px 10px}.audit-footnote{margin:0 12px 14px}.database-actions{display:grid;grid-template-columns:1fr}.database-actions .btn{width:100%}.database-backup-toolbar{align-items:stretch}.database-backup-toolbar>*{flex:1}.database-backup-row{align-items:flex-start}.database-backup-row-actions{flex-wrap:wrap;justify-content:flex-end}.database-backup-row .adm-sm{flex:0 0 auto}}
 @media(min-width:761px){#audit-logs-card{max-width:100%}.audit-presence-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:380px){.audit-stats{grid-template-columns:1fr 1fr}.audit-stat:last-child{grid-column:1/-1}.audit-meta-grid{grid-template-columns:1fr}.audit-meta-grid .audit-path{grid-column:auto}.audit-event-details span{flex-basis:100%}.database-backup-row{flex-direction:column}.database-backup-row .adm-sm{width:100%}}
+@media(max-width:380px){.audit-stats{grid-template-columns:1fr 1fr}.audit-stat:last-child{grid-column:1/-1}.audit-meta-grid{grid-template-columns:1fr}.audit-meta-grid .audit-path{grid-column:auto}.audit-event-details span{flex-basis:100%}.database-backup-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px}.database-backup-row-actions{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}.database-backup-row .adm-sm{width:100%}}
 </style>
 
 <style id="matrix-glory-deployment-center">
