@@ -1067,7 +1067,7 @@ button, a, [role="button"], input, select, textarea {
                 <div class="card-title">Redeem a Coupon</div></div>
             <div class="purchase-muted">Enter a coupon code to receive credits in your balance.</div>
             <div class="field" style="margin-bottom:12px"><label>Coupon Code</label>
-                <input id="coupon-input" type="text" placeholder="MTX-PRIME-7K9Q-4M2X-8R6P-3W5N-9D2H" style="text-transform:uppercase"></div>
+                <input id="coupon-input" type="text" placeholder="MTX-GLORY-7K9Q-4M2X-8R6P-3W5N" style="text-transform:uppercase"></div>
             <button class="launch-btn" onclick="redeemCoupon()" style="background:linear-gradient(100deg,#d8bd70,#c69b3e);color:#17140c">
                 <i class="fa-solid fa-check"></i> Redeem</button>
             <div id="redeem-msg" class="msg"></div>
@@ -3242,5 +3242,39 @@ setInterval(()=>{ if(document.visibilityState === "visible"){ refreshInboxBadge(
   }, true);
 })();
 </script>
+
+<style id="matrix-android-scroll-stability">
+/* Android Chrome/WebView fast-scroll repaint guard */
+@media (max-width: 900px), (pointer: coarse) {
+  html {
+    min-height: 100%;
+    background: var(--bg, #07111f) !important;
+    background-color: var(--bg, #07111f) !important;
+    background-image: none !important;
+    overscroll-behavior-y: none !important;
+    overscroll-behavior-x: none !important;
+    scroll-behavior: auto !important;
+  }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--bg, #07111f) !important;
+    background-color: var(--bg, #07111f) !important;
+    background-image: none !important;
+    background-attachment: scroll !important;
+    overscroll-behavior-y: none !important;
+    overscroll-behavior-x: none !important;
+    -webkit-overflow-scrolling: touch;
+    transform: none !important;
+  }
+  .topbar, .nav {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: #090d12 !important;
+  }
+  .nav { background-image: linear-gradient(180deg,#101216,#050607) !important; }
+}
+</style>
+
 </body>
 </html>
