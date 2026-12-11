@@ -622,7 +622,7 @@ button, a, [role="button"], input, select, textarea {
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">Create Coupons</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 full squad (4 bots). Generate 1 to 20 codes at once.</div></div>
-                <div class="field"><label>Custom Premium Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-GLORY-7K9Q-4M2X-8R6P-3W5N" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Enter your own MTX GLORY code in this format, or leave blank to auto-generate a secure premium code.</small></div>
+                <div class="field"><label>Custom Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-XXXXXXXX" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Set your own memorable code. Leave blank to auto-generate.</small></div>
                 <div class="eng-grid">
                     <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000000000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
@@ -773,7 +773,7 @@ button, a, [role="button"], input, select, textarea {
         <div id="create-user-box" style="display:none;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.02)">
             <div class="eng-grid" style="grid-template-columns:1fr 1fr 110px auto;align-items:end">
                 <div class="field" style="margin:0"><label>Username</label><input id="nu-name" type="text" placeholder="username"></div>
-                <div class="field" style="margin:0"><label>Password (≥12 characters)</label><input id="nu-pw" type="password" minlength="12" autocomplete="new-password" placeholder="Use 12+ characters"></div>
+                <div class="field" style="margin:0"><label>Password (≥4)</label><input id="nu-pw" type="text" placeholder="password"></div>
                 <div class="field" style="margin:0"><label>Credits</label><input id="nu-cr" type="number" min="0" value="0"></div>
                 <button class="btn btn-gold" type="button" onclick="admCreateUser()" style="height:42px"><i class="fa-solid fa-check"></i> Create</button>
             </div>
@@ -860,7 +860,7 @@ button, a, [role="button"], input, select, textarea {
     </div>
 
     <div class="card section-card" id="audit-logs-card">
-      <div class="card-head audit-main-head"><div class="audit-heading"><div class="card-ic"><i class="fa-solid fa-clipboard-list"></i></div><div><div class="card-title">Audit Logs & Visitor Activity</div><div class="audit-subtitle">Persistent activity trail · live visitor presence · approximate network location</div></div></div><div class="audit-head-actions"><span id="audit-integrity-status" class="audit-integrity-badge pending">Integrity not checked</span><button class="adm-chip-btn audit-verify-btn" type="button" onclick="verifyAuditIntegrity(this)"><i class="fa-solid fa-shield-check"></i><span>Verify Integrity</span></button><button class="adm-chip-btn gold audit-refresh" type="button" onclick="refreshAuditLogs(this)"><i class="fa-solid fa-rotate"></i><span>Refresh Logs</span></button></div></div>
+      <div class="card-head audit-main-head"><div class="audit-heading"><div class="card-ic"><i class="fa-solid fa-clipboard-list"></i></div><div><div class="card-title">Audit Logs & Visitor Activity</div><div class="audit-subtitle">Persistent activity trail · live visitor presence · approximate network location</div></div></div><button class="adm-chip-btn gold audit-refresh" type="button" onclick="refreshAuditLogs(this)"><i class="fa-solid fa-rotate"></i><span>Refresh Logs</span></button></div>
       <div class="audit-stats"><div class="audit-stat"><span>Total Events</span><b id="audit-total">0</b></div><div class="audit-stat"><span>Currently Online</span><b id="audit-online">0</b></div><div class="audit-stat"><span>Tracked Visitors</span><b id="audit-presence-total">0</b></div></div>
       <div class="audit-toolbar"><div class="field"><label for="audit-filter">Event Category</label><select id="audit-filter"><option value="all">All Events</option><option value="visit">Page Visits</option><option value="authentication">Authentication / Logins</option><option value="launch">Squad Launches</option><option value="security">Security</option><option value="admin_action">Admin Actions</option><option value="user_action">User Actions</option><option value="settings">Settings</option><option value="database">Database Actions</option><option value="activity">Other Activity</option></select></div><div class="field"><label for="audit-search">Search IP, account, event, URL or device</label><input id="audit-search" type="search" placeholder="Search visitor or activity details…"></div><button class="btn btn-gold audit-apply" type="button" onclick="loadAuditLogs()"><i class="fa-solid fa-filter"></i><span>Apply Filter</span></button></div>
       <section class="audit-section"><div class="audit-section-head"><div><h3>Live Visitor Activity</h3><p>Latest visits, account status, IP, device and estimated location</p></div><span class="audit-live"><i></i> LIVE</span></div><div id="audit-presence-box" class="audit-presence-grid"><div class="empty">Loading visitor activity…</div></div></section>
@@ -909,8 +909,6 @@ button, a, [role="button"], input, select, textarea {
         <div id="site-ip-bans-list" class="scroll"><div class="empty">Loading website IP blocks…</div></div>
         <div class="info" style="margin-top:12px"><i class="fa-solid fa-laptop"></i><div>Recognized admin devices are listed here for review. The fingerprint is a hash of IP and browser user-agent; it is not a hardware identifier.</div></div>
         <div id="known-admin-clients-list" class="scroll"><div class="empty">Loading trusted admin access history…</div></div>
-        <div class="info" style="margin-top:12px"><i class="fa-solid fa-shield-halved"></i><div>Trusted devices are bound to the first-party admin browser cookie. Revoking a device immediately invalidates all active admin sessions on that browser. This is a browser profile identifier, not a hardware fingerprint.</div></div>
-        <div id="trusted-admin-devices-list" class="scroll"><div class="empty">Loading trusted devices…</div></div>
         <div class="info" style="margin-top:12px"><i class="fa-solid fa-bell"></i><div>Unauthenticated admin login-page visits from a new IP/browser are alerted to the owner and retained below. Repeated refreshes from the same IP/browser are rate-limited.</div></div>
         <div id="admin-login-page-visits-list" class="scroll"><div class="empty">Loading admin login-page access attempts…</div></div>
         <div class="info" style="margin-top:12px"><i class="fa-solid fa-mobile-screen-button"></i><div>Device blocks deny known first-party browser IDs and permanently suspend the linked account. Exact observed IPs are blocked too. A new browser with cleared cookies and a completely different VPN IP cannot be identified with certainty by a website; existing account bans still apply from any network.</div></div>
@@ -924,10 +922,6 @@ button, a, [role="button"], input, select, textarea {
         <div class="info"><i class="fa-solid fa-shield-halved"></i><div>A complete operational-data reset creates a backup ZIP first. Your admin login, site payment/region configuration, maintenance/update settings and VAPID key are preserved.</div></div>
         <div id="database-health" class="info"><i class="fa-solid fa-spinner fa-spin"></i><div>Loading persistent database health…</div></div>
         <div class="database-actions"><button class="btn" id="database-health-refresh" type="button" onclick="refreshDatabaseHealth(this)"><i class="fa-solid fa-rotate"></i> Refresh Database Health</button><button class="btn btn-gold" id="database-backup-create" type="button" onclick="createDatabaseBackup(this)"><i class="fa-solid fa-box-archive"></i> Create Backup Now</button><button class="btn" id="database-backup-download" type="button" onclick="downloadLatestDatabaseBackup(this)" disabled><i class="fa-solid fa-download"></i> Download Latest Backup</button></div>
-        <div class="database-backup-toolbar">
-          <label class="database-backup-select-all"><input id="database-backup-select-all" type="checkbox" onchange="toggleAllDatabaseBackupSelection(this.checked)"> <span>Select all backups</span></label>
-          <button class="adm-sm danger" id="database-backup-delete-selected" type="button" onclick="deleteSelectedDatabaseBackups(this)" disabled><i class="fa-solid fa-trash"></i> Delete Selected</button>
-        </div>
         <div id="database-backup-list" class="database-backup-list"><div class="empty">Loading backup history…</div></div>
         <div class="database-warning"><b>Warning — irreversible data reset:</b> all customer accounts except the admin account, user credits, guild/squad records, bot account credentials, token/device caches, glory totals/history, coupons, payment records, support tickets, push subscriptions, notification inboxes and live logs will be cleared. Running squads will be stopped. A backup ZIP is created before deletion.</div>
         <button class="btn btn-danger" type="button" onclick="resetApplicationDatabase()"><i class="fa-solid fa-triangle-exclamation"></i> Reset All Application Data</button>
@@ -1201,7 +1195,7 @@ async function loadStats(){
         const botSyncComplete = Number(d.expected_bot_glory_count||0)>0 && Number(d.synced_bot_glory_count||0)>=Number(d.expected_bot_glory_count||0);
         set("ov-guild-total",guildSyncComplete?Number(d.total_guild_glory||0).toLocaleString()+" G":"Sync pending");
         set("ov-guild-weekly",guildSyncComplete?Number(d.weekly_guild_glory||0).toLocaleString()+" G":"Sync pending");
-        set("ov-bot-glory",Number(d.total_bot_glory||0).toLocaleString()+" G");
+        set("ov-bot-glory",botSyncComplete?Number(d.total_bot_glory||0).toLocaleString()+" G":"Sync pending");
         const syncAt=Number(d.glory_updated_at||0);
         set("ov-glory-sync",syncAt?new Date(syncAt*1000).toLocaleTimeString():"Waiting");
         renderRevenueChart(d.revenue_days||[]);
@@ -1227,8 +1221,8 @@ async function bulkAction(action){
     try{
         const r = await fetch("/api/admin/bulk", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action})});
         const d = await r.json();
-        const okMsg = action === "sync_guilds" ? `Guild sync complete: ${d.synced||0}/${d.total||0} successful · ${d.failed||0} failed` : (action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`);
-        toast(d.ok ? okMsg : (d.error||"Failed"), d.ok && !(action==="sync_guilds" && Number(d.failed||0)>0) ? "success" : "error");
+        const okMsg = action === "sync_guilds" ? `Synced ${d.synced||0} guilds` : (action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`);
+        toast(d.ok ? okMsg : (d.error||"Failed"), d.ok ? "success" : "error");
         refreshAll();
     }catch(e){ toast("Network error", "error"); }
 }
@@ -1491,22 +1485,14 @@ async function loadAdminPushCenter(){
     try{
         const [r,ur] = await Promise.all([fetch("/api/admin/push/status", {cache:"no-store"}),fetch("/api/admin/users",{cache:"no-store"})]);
         const d = await r.json();const ud=await ur.json();
-        if(!r.ok || !d.ok){
-            document.getElementById("push-subscribed-users").innerText = "—";
-            document.getElementById("push-device-count").innerText = "—";
-            const unavailable = document.getElementById("push-server-status");
-            unavailable.innerText = d.error || "UNAVAILABLE";
-            unavailable.style.color = "#e6a08f";
-            return;
-        }
+        if(!d.ok) return;
         document.getElementById("push-subscribed-users").innerText = Number(d.subscribed_users||0).toLocaleString();
         document.getElementById("push-device-count").innerText = Number(d.devices||0).toLocaleString();
         const server = document.getElementById("push-server-status");
-        server.innerText = d.delivery_ready ? "READY" : (d.available ? "CONFIG ERROR" : "NOT INSTALLED");
-        server.style.color = d.delivery_ready ? "#b7d6a2" : "#e6a08f";
-        if(!d.delivery_ready && d.push_error){const note=document.querySelector("#push-center .info");if(note)note.innerHTML='<i class="fa-solid fa-triangle-exclamation"></i><div>'+esc(d.push_error)+'</div>';}
-        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||"").toLowerCase(),Number(u.devices||0)]));
-        _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||"").toLowerCase())||0}));
+        server.innerText = d.available ? "READY" : "NOT INSTALLED";
+        server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
+        const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||""),Number(u.devices||0)]));
+        _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||""))||0}));
         filterPushUsers();
         const box = document.getElementById("push-history-box");
         const rows = d.history || [];
@@ -1545,7 +1531,7 @@ async function sendAdminPushNotification(){
         const d=await r.json();
         if(!d.ok){result.className="msg err";result.innerText=d.error||"Could not send push notification";toast(result.innerText,"error");return;}
         result.className="msg ok";
-        result.innerText=`Saved to ${d.inbox_saved} inbox(es). Push delivered: ${d.sent}/${d.devices} device(s). Failed: ${d.failed}.`+(d.push_error?' '+d.push_error:'');
+        result.innerText=`Saved to ${d.inbox_saved} inbox(es). Push delivered: ${d.sent}/${d.devices} device(s). Failed: ${d.failed}.`;
         document.getElementById("push-message").value="";
         toast("Notification sent", "success");
         loadAdminPushCenter();
@@ -1811,9 +1797,9 @@ async function admQuickCredit(username, delta){
 }
 
 async function admResetPw(username){
-    const pw = await adminConfirm("Reset Password", "Enter new password (min 12 chars) for " + username, true, "New password...", "Update Password");
+    const pw = await adminConfirm("Reset Password", "Enter new password (min 4 chars) for " + username, true, "New password...", "Update Password");
     if(pw === null) return;
-    if(String(pw).trim().length < 12){ toast("Min 12 characters required", "error"); return; }
+    if(String(pw).trim().length < 4){ toast("Min 4 characters required", "error"); return; }
     try{
         const r = await fetch("/api/admin/user/action", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, action:"reset_password", password: String(pw).trim()})});
         const d = await r.json();
@@ -1831,7 +1817,7 @@ async function admCreateUser(){
     const password = (document.getElementById("nu-pw")?.value || "").trim();
     const credits = parseInt(document.getElementById("nu-cr")?.value || "0", 10);
     if(username.length < 3){ toast("Username min 3 chars", "error"); return; }
-    if(password.length < 12){ toast("Password min 12 chars", "error"); return; }
+    if(password.length < 4){ toast("Password min 4 chars", "error"); return; }
     try{
         const r = await fetch("/api/admin/user/action", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({username, action:"create_user", password, credits})});
         const d = await r.json();
@@ -2005,7 +1991,7 @@ async function loadSecurityStatus(){
         const r=await fetch("/api/admin/security/status",{cache:"no-store"});const d=await r.json();
         if(!d.ok)throw new Error(d.error||"Could not load security status");
         const changed=d.password_changed_at?new Date(d.password_changed_at*1000).toLocaleString():"Not available";
-        if(summary)summary.innerHTML=`<i class="fa-solid fa-shield-halved"></i><div><b>Owner Authenticator:</b> ${d.two_factor?"Enabled":"Not configured"}<br><b>Customer password storage:</b> ${esc(d.customer_password_hashing||"PBKDF2 hash") }<br><b>Audit integrity:</b> ${d.audit_hmac_protected?'<span style="color:#9fe2b6">HMAC protected</span>':'<span style="color:#e7c18d">Hash-chain only · set AUDIT_HMAC_SECRET in Railway</span>'}<br><b>Session idle timeout:</b> Customer ${Number(d.session_idle_timeout_minutes?.customer||45)}m · Admin ${Number(d.session_idle_timeout_minutes?.admin||15)}m<br><b>Password last changed:</b> ${esc(changed)}<br><b>Permanent IP blocks:</b> ${Number((d.permanent_ip_bans||[]).length)} shown</div>`;
+        if(summary)summary.innerHTML=`<i class="fa-solid fa-shield-halved"></i><div><b>Owner Authenticator:</b> ${d.two_factor?"Enabled":"Not configured"}<br><b>Password last changed:</b> ${esc(changed)}<br><b>Permanent IP blocks:</b> ${Number((d.permanent_ip_bans||[]).length)} shown</div>`;
         const siteList=document.getElementById("site-ip-bans-list"),clientList=document.getElementById("known-admin-clients-list"),deviceBanList=document.getElementById("device-bans-list");
         const siteBans=Array.isArray(d.site_ip_bans)?d.site_ip_bans:[];
         const deviceBans=Array.isArray(d.device_bans)?d.device_bans:[];
@@ -2014,8 +2000,6 @@ async function loadSecurityStatus(){
         if(siteList)siteList.innerHTML=siteBans.length?siteBans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.username||"Visitor")} · ${esc(item.location||item.country||"Location pending")} · ${esc(item.reason||"Blocked")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip)}','${esc(item.username||"")}',true)"><i class="fa-solid fa-unlock"></i> Unblock</button></div>`).join(""):'<div class="empty">No manually blocked website IPs.</div>';
         const clients=Array.isArray(d.known_admin_clients)?d.known_admin_clients:[];
         if(clientList)clientList.innerHTML=clients.length?clients.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")}</b><small>${esc(item.device||"Unknown browser")} · ${esc(item.location||item.country||"Location pending")} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div></div>`).join(""):'<div class="empty">No admin access clients recorded yet.</div>';
-        const trustedList=document.getElementById("trusted-admin-devices-list"),trusted=Array.isArray(d.trusted_devices)?d.trusted_devices:[];
-        if(trustedList)trustedList.innerHTML=trusted.length?trusted.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.label||item.device||"Admin browser")} ${item.current?'<span class="user-state-tag">CURRENT</span>':''} ${Number(item.revoked_at||0)>0?'<span class="user-state-tag banned">REVOKED</span>':'<span class="user-state-tag">TRUSTED</span>'}</b><small>${esc(item.ip||"IP unavailable")} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div>${Number(item.revoked_at||0)>0?'':`<button class="adm-sm danger" type="button" onclick="revokeAdminTrustedDevice('${esc(item.device_id)}')"><i class="fa-solid fa-ban"></i> Revoke</button>`}</div>`).join(""):'<div class="empty">No trusted admin devices recorded yet.</div>';
         const pageVisits=Array.isArray(d.admin_login_page_visits)?d.admin_login_page_visits:[],pageVisitList=document.getElementById("admin-login-page-visits-list");
         if(pageVisitList)pageVisitList.innerHTML=pageVisits.length?pageVisits.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")} <span class="user-state-tag banned">LOGIN PAGE VISIT</span></b><small>${esc(item.device||"Unknown browser")} · ${esc(item.location||item.country||"Location pending")} · Visits: ${Number(item.visit_count||0)} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"} · Last alert: ${item.last_alert_at?new Date(item.last_alert_at*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip||"")}','',false)"><i class="fa-solid fa-ban"></i> Block IP</button></div>`).join(""):'<div class="empty">No unauthenticated admin login-page visits recorded.</div>';
         const bans=Array.isArray(d.permanent_ip_bans)?d.permanent_ip_bans:[];
@@ -2025,17 +2009,6 @@ async function loadSecurityStatus(){
         }
     }catch(e){if(summary)summary.innerHTML=`<i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.message||"Security status unavailable")}</div>`;}
 }
-async function revokeAdminTrustedDevice(deviceId){
-    if(!(await adminConfirm("Revoke Trusted Admin Device","This immediately signs out every active admin session using this browser profile. You may need to sign in again.")))return;
-    try{const r=await fetch("/api/admin/security/device/revoke",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({device_id:deviceId})});const d=await r.json();if(!d.ok)throw new Error(d.error||"Could not revoke device");toast(`Trusted device revoked · ${Number(d.sessions_revoked||0)} session(s) closed`,"success");await loadSecurityStatus();}
-    catch(e){toast(e.message||"Network error","error");}
-}
-async function verifyAuditIntegrity(button){
-    const badge=document.getElementById("audit-integrity-status");if(badge){badge.className="audit-integrity-badge pending";badge.textContent="Verifying…";}
-    try{const r=await fetch("/api/admin/audit/integrity",{cache:"no-store"});const d=await r.json();if(!d.ok)throw new Error(d.error||"Integrity check unavailable");if(badge){badge.className="audit-integrity-badge "+(d.valid?"valid":"invalid");badge.textContent=d.valid?`VERIFIED · ${Number(d.events||0).toLocaleString()} EVENTS · ${d.hmac_protected?"HMAC":"HASH"}`:`INTEGRITY WARNING · EVENT ${d.first_invalid_event||"?"}`;}toast(d.valid?(d.hmac_protected?"HMAC audit chain verified":"Hash chain verified · set AUDIT_HMAC_SECRET for keyed protection"):"Audit integrity mismatch detected",""+(d.valid?"success":"error"));}
-    catch(e){if(badge){badge.className="audit-integrity-badge invalid";badge.textContent="CHECK FAILED";}toast(e.message||"Integrity check failed","error");}
-}
-
 async function releaseAdminIp(ip){
     if(!(await adminConfirm("Release Permanent IP Block",`Allow ${ip} to access the website again?`)))return;
     try{const r=await fetch("/api/admin/security/unban-ip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip})});const d=await r.json();toast(d.ok?(d.removed?"IP block released":"IP was not blocked"):d.error||"Could not release IP",d.ok?"success":"error");if(d.ok)await loadSecurityStatus();}
@@ -2097,39 +2070,7 @@ async function loadDatabaseBackups(){
     const r=await fetch("/api/admin/database/backups?_="+Date.now(),{cache:"no-store"});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Backup list unavailable");
     if(download)download.disabled=!d.latest;
     const fmt=n=>{n=Number(n||0);return n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(2)+" MB"};
-    box.innerHTML=(d.backups||[]).length?d.backups.map(item=>`<div class="database-backup-row"><label class="database-backup-check"><input class="database-backup-select" type="checkbox" value="${esc(item.name)}" onchange="updateDatabaseBackupSelection()" aria-label="Select ${esc(item.name)}"></label><div class="database-backup-meta"><b><i class="fa-solid fa-file-zipper"></i>${esc(item.name)}</b><small>${esc(new Date(Number(item.created)*1000).toLocaleString())} · ${fmt(item.size)}</small></div><div class="database-backup-row-actions"><button class="adm-sm gold" type="button" onclick="downloadDatabaseBackup('${esc(item.name)}')"><i class="fa-solid fa-download"></i> Download</button><button class="adm-sm danger" type="button" onclick="deleteDatabaseBackup('${esc(item.name)}',this)"><i class="fa-solid fa-trash"></i> Delete</button></div></div>`).join(""):'<div class="empty">No backup created yet. Use “Create Backup Now” to create the first backup.</div>';
-    const all=document.getElementById("database-backup-select-all");if(all)all.checked=false;updateDatabaseBackupSelection();
-}
-function selectedDatabaseBackupNames(){return Array.from(document.querySelectorAll("#database-backup-list .database-backup-select:checked")).map(el=>String(el.value||"")).filter(name=>/^database-backup-(manual|before-reset)-\d{8}-\d{6}-\d{6}\.zip$/.test(name));}
-function toggleAllDatabaseBackupSelection(checked){document.querySelectorAll("#database-backup-list .database-backup-select").forEach(el=>{el.checked=!!checked});updateDatabaseBackupSelection();}
-function updateDatabaseBackupSelection(){
-    const checks=Array.from(document.querySelectorAll("#database-backup-list .database-backup-select")),selected=checks.filter(el=>el.checked).length;
-    const btn=document.getElementById("database-backup-delete-selected"),all=document.getElementById("database-backup-select-all");
-    if(btn){btn.disabled=selected===0;btn.innerHTML=`<i class="fa-solid fa-trash"></i> Delete Selected${selected?` (${selected})`:""}`;}
-    if(all){all.disabled=checks.length===0;all.checked=checks.length>0&&selected===checks.length;all.indeterminate=selected>0&&selected<checks.length;}
-}
-async function deleteDatabaseBackup(name,button){
-    if(!/^database-backup-(manual|before-reset)-\d{8}-\d{6}-\d{6}\.zip$/.test(String(name||""))){toast("Invalid backup filename","error");return false;}
-    const typed=await adminConfirm("Delete Database Backup",`This permanently deletes the selected backup ZIP. The live database and other backups will not be changed. Type the exact filename to confirm:\n${name}`,true,name,"Delete Backup");
-    if(typed!==name){if(typed!==null)toast("Backup filename confirmation did not match","error");return false;}
-    if(button){button.disabled=true;button.classList.add("refreshing");}
-    try{const r=await fetch("/api/admin/database/backup/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,confirmation:typed})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Backup deletion failed");toast("Backup deleted successfully","success");await Promise.all([loadDatabaseStatus(),loadDatabaseBackups()]);return true;}
-    catch(e){toast(e.message||"Could not delete backup","error");return false;}
-    finally{if(button){button.disabled=false;button.classList.remove("refreshing");}}
-}
-async function deleteSelectedDatabaseBackups(button){
-    const names=selectedDatabaseBackupNames();if(!names.length){toast("Select at least one backup first","error");return;}
-    const typed=await adminConfirm("Delete Selected Backups",`Permanently delete ${names.length} selected backup ZIP(s)? The live database and unselected backups will not be changed. Type DELETE SELECTED to continue.`,true,"DELETE SELECTED","Delete Selected");
-    if(typed!=="DELETE SELECTED"){if(typed!==null)toast("Confirmation did not match","error");return;}
-    if(button){button.disabled=true;button.classList.add("refreshing");}
-    const deleted=[],failed=[];
-    try{
-      for(const name of names){try{const r=await fetch("/api/admin/database/backup/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,confirmation:name})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Delete failed");deleted.push(name);}catch(e){failed.push({name,error:e.message||"Delete failed"});}}
-      await Promise.all([loadDatabaseStatus(),loadDatabaseBackups()]);
-      if(failed.length){toast(`${deleted.length} deleted · ${failed.length} failed. Refresh and retry failed backups.`,"error");}
-      else toast(`${deleted.length} backup(s) deleted successfully`,"success");
-    }catch(e){toast(e.message||"Could not refresh backup list","error");}
-    finally{if(button){button.disabled=false;button.classList.remove("refreshing");}updateDatabaseBackupSelection();}
+    box.innerHTML=(d.backups||[]).length?d.backups.map(item=>`<div class="database-backup-row"><div><b><i class="fa-solid fa-file-zipper"></i>${esc(item.name)}</b><small>${esc(new Date(Number(item.created)*1000).toLocaleString())} · ${fmt(item.size)}</small></div><button class="adm-sm gold" type="button" onclick="downloadDatabaseBackup('${esc(item.name)}')"><i class="fa-solid fa-download"></i> Download</button></div>`).join(""):'<div class="empty">No backup created yet. Use “Create Backup Now” to create the first backup.</div>';
 }
 async function refreshDatabaseHealth(button){
     if(button){button.disabled=true;button.classList.add("refreshing");}
@@ -2268,11 +2209,11 @@ window.matrixAdminTurnstileReady=()=>{try{if(!window.turnstile||_adminTurnstileW
 .audit-more{margin-top:10px;border-top:1px solid rgba(216,207,188,.10);padding-top:8px}.audit-more summary{cursor:pointer;color:#d8cfbc;font-size:9px;font-weight:850;list-style:none}.audit-more summary::-webkit-details-marker{display:none}.audit-more summary:after{content:'＋';float:right;color:#c8b98a}.audit-more[open] summary:after{content:'−'}.audit-more-content{display:grid;gap:9px;margin-top:10px}.audit-more-content b{display:block;margin-bottom:4px;color:#c2beaf;font-size:9px}.audit-more-content p,.audit-more-content pre{margin:0;color:#b0ad9f;font:9px/1.55 'JetBrains Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}.audit-more-content pre{max-height:190px;overflow:auto;padding:10px;border:1px solid rgba(216,207,188,.12);border-radius:9px;background:rgba(8,9,7,.75)}.audit-more-content code{color:#e2dac8;font:10px 'JetBrains Mono',monospace}
 .audit-load-wrap{display:flex;justify-content:center;padding:12px 0 0}.audit-count{color:#b0ad9f;font-size:9px}.audit-footnote{display:flex;gap:8px;align-items:flex-start;margin:0 18px 18px;padding:11px 13px;border:1px solid rgba(216,207,188,.15);border-radius:11px;background:rgba(216,207,188,.045);color:#b7b3a5;font-size:9px;line-height:1.55}.audit-footnote i{color:#c8b98a;margin-top:1px;flex:0 0 auto}.audit-empty{grid-column:1/-1;padding:24px}
 .database-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:12px 0}.database-actions .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px}.database-actions .btn:disabled{opacity:.45;cursor:not-allowed}
-.database-backup-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0 8px;padding:10px 12px;border:1px solid rgba(216,207,188,.13);border-radius:11px;background:rgba(17,18,13,.42)}.database-backup-select-all,.database-backup-check{display:flex;align-items:center;gap:8px;color:#cfc8b8;font-size:10px;font-weight:800;cursor:pointer}.database-backup-select-all input,.database-backup-check input{width:16px;height:16px;accent-color:#d6b85f;cursor:pointer}.database-backup-list{display:grid;gap:8px;margin:10px 0 16px}.database-backup-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:11px 13px;border:1px solid rgba(216,207,188,.15);border-radius:12px;background:rgba(17,18,13,.55)}.database-backup-meta{flex:1;min-width:0}.database-backup-row b{display:block;color:#f1eadb;font-size:10px;overflow-wrap:anywhere}.database-backup-row b i{margin-right:7px;color:#c8b98a}.database-backup-row small{display:block;margin-top:5px;color:#b0ad9f;font-size:9px}.database-backup-row-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}.database-warning{border-radius:12px}
+.database-backup-list{display:grid;gap:8px;margin:10px 0 16px}.database-backup-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:11px 13px;border:1px solid rgba(216,207,188,.15);border-radius:12px;background:rgba(17,18,13,.55)}.database-backup-row>div{min-width:0}.database-backup-row b{display:block;color:#f1eadb;font-size:10px;overflow-wrap:anywhere}.database-backup-row b i{margin-right:7px;color:#c8b98a}.database-backup-row small{display:block;margin-top:5px;color:#b0ad9f;font-size:9px}.database-warning{border-radius:12px}
 @media(max-width:900px){.audit-toolbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.audit-apply{grid-column:1/-1;width:100%}.audit-presence-grid{grid-template-columns:1fr}}
-@media(max-width:600px){.audit-main-head{align-items:flex-start}.audit-main-head .audit-refresh{width:100%}.audit-stats{gap:7px;padding:0 12px 13px}.audit-stat{padding:11px 10px}.audit-stat span{font-size:8px;letter-spacing:.3px}.audit-stat b{font-size:19px}.audit-toolbar{grid-template-columns:minmax(0,1fr);gap:10px;margin:0 12px 14px;padding:12px}.audit-apply{grid-column:auto}.audit-section{padding:0 12px 14px}.audit-section-head{align-items:flex-start}.audit-section-head p{font-size:9px}.audit-presence-grid{max-height:480px;grid-template-columns:minmax(0,1fr)}.audit-event-list{max-height:760px}.audit-event-top{display:block}.audit-event-top time{display:block;margin-top:6px;text-align:left}.audit-event-details{gap:8px 10px}.audit-footnote{margin:0 12px 14px}.database-actions{display:grid;grid-template-columns:1fr}.database-actions .btn{width:100%}.database-backup-toolbar{align-items:stretch}.database-backup-toolbar>*{flex:1}.database-backup-row{align-items:flex-start}.database-backup-row-actions{flex-wrap:wrap;justify-content:flex-end}.database-backup-row .adm-sm{flex:0 0 auto}}
+@media(max-width:600px){.audit-main-head{align-items:flex-start}.audit-main-head .audit-refresh{width:100%}.audit-stats{gap:7px;padding:0 12px 13px}.audit-stat{padding:11px 10px}.audit-stat span{font-size:8px;letter-spacing:.3px}.audit-stat b{font-size:19px}.audit-toolbar{grid-template-columns:minmax(0,1fr);gap:10px;margin:0 12px 14px;padding:12px}.audit-apply{grid-column:auto}.audit-section{padding:0 12px 14px}.audit-section-head{align-items:flex-start}.audit-section-head p{font-size:9px}.audit-presence-grid{max-height:480px;grid-template-columns:minmax(0,1fr)}.audit-event-list{max-height:760px}.audit-event-top{display:block}.audit-event-top time{display:block;margin-top:6px;text-align:left}.audit-event-details{gap:8px 10px}.audit-footnote{margin:0 12px 14px}.database-actions{display:grid;grid-template-columns:1fr}.database-actions .btn{width:100%}.database-backup-row{align-items:flex-start}.database-backup-row .adm-sm{flex:0 0 auto}}
 @media(min-width:761px){#audit-logs-card{max-width:100%}.audit-presence-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:380px){.audit-stats{grid-template-columns:1fr 1fr}.audit-stat:last-child{grid-column:1/-1}.audit-meta-grid{grid-template-columns:1fr}.audit-meta-grid .audit-path{grid-column:auto}.audit-event-details span{flex-basis:100%}.database-backup-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px}.database-backup-row-actions{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}.database-backup-row .adm-sm{width:100%}}
+@media(max-width:380px){.audit-stats{grid-template-columns:1fr 1fr}.audit-stat:last-child{grid-column:1/-1}.audit-meta-grid{grid-template-columns:1fr}.audit-meta-grid .audit-path{grid-column:auto}.audit-event-details span{flex-basis:100%}.database-backup-row{flex-direction:column}.database-backup-row .adm-sm{width:100%}}
 </style>
 
 <style id="matrix-glory-deployment-center">
@@ -2310,58 +2251,5 @@ window.matrixAdminTurnstileReady=()=>{try{if(!window.turnstile||_adminTurnstileW
   }, true);
 })();
 </script>
-
-<style id="matrix-advanced-security-ui">
-.ov-bot-glory-breakdown{display:grid;gap:6px;margin-top:9px}.ov-bot-glory-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 8px;border:1px solid rgba(216,207,188,.13);border-radius:9px;background:rgba(10,11,8,.45);font-size:9px;line-height:1.35}.ov-bot-glory-row span{min-width:0;color:#c8c2b2;overflow-wrap:anywhere}.ov-bot-glory-row b{flex:0 0 auto;color:#e6d6a7;font:800 9px 'JetBrains Mono',monospace}.audit-integrity-badge{display:inline-flex;align-items:center;padding:7px 9px;border:1px solid rgba(216,207,188,.18);border-radius:999px;font-size:8px;font-weight:950;letter-spacing:.6px;white-space:nowrap}.audit-integrity-badge.pending{color:#d6c9a3;background:rgba(216,207,188,.07)}.audit-integrity-badge.valid{color:#9fe2b6;background:rgba(70,170,104,.1);border-color:rgba(120,210,145,.24)}.audit-integrity-badge.invalid{color:#f0a59a;background:rgba(180,70,60,.12);border-color:rgba(220,110,95,.3)}
-@media(max-width:560px){.ov-bot-glory-row{align-items:flex-start;flex-direction:column}.audit-main-head>div:last-child{width:100%;justify-content:flex-start}}
-</style>
-
-
-<div id="admin-reauth-overlay" class="admin-reauth-overlay" hidden aria-modal="true" role="dialog" aria-labelledby="admin-reauth-title">
-  <form id="admin-reauth-form" class="admin-reauth-card">
-    <div class="admin-reauth-icon"><i class="fa-solid fa-shield-halved"></i></div>
-    <div class="admin-reauth-kicker">MATRIX GLORY · OWNER SECURITY</div>
-    <h2 id="admin-reauth-title">Verify sensitive action</h2>
-    <p id="admin-reauth-action">Enter your current 6-digit Authenticator code to continue.</p>
-    <label for="admin-reauth-otp">AUTHENTICATOR CODE</label>
-    <input id="admin-reauth-otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required>
-    <div class="admin-reauth-actions"><button type="button" id="admin-reauth-cancel">Cancel</button><button type="submit" class="primary">Verify & Continue</button></div>
-    <small>Verification remains valid for 90 seconds and up to 5 sensitive actions.</small>
-  </form>
-</div>
-<style id="admin-reauth-theme">
-.admin-reauth-overlay{position:fixed;inset:0;z-index:999999;display:grid;place-items:center;padding:20px;background:rgba(4,5,4,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}.admin-reauth-overlay[hidden]{display:none}.admin-reauth-card{width:min(100%,420px);padding:25px;border:1px solid rgba(216,207,188,.3);border-radius:22px;background:linear-gradient(145deg,#292920,#161711 58%,#10110d);box-shadow:0 30px 90px rgba(0,0,0,.65),inset 0 1px rgba(255,255,255,.08);color:#fffbf4}.admin-reauth-icon{width:48px;height:48px;display:grid;place-items:center;border-radius:15px;background:rgba(216,207,188,.13);color:#e4d3a9;font-size:20px}.admin-reauth-kicker{margin-top:16px;color:#c9b985;font-size:9px;font-weight:900;letter-spacing:1.6px}.admin-reauth-card h2{margin:8px 0;color:#fffbf4;font-size:20px}.admin-reauth-card p{margin:0 0 18px;color:#bdb8a8;font-size:12px;line-height:1.6}.admin-reauth-card label{display:block;margin:0 0 7px;color:#d8cfbc;font-size:9px;font-weight:900;letter-spacing:1px}.admin-reauth-card input{width:100%;height:50px;padding:0 14px;border:1px solid rgba(216,207,188,.25);border-radius:12px;background:#0d0e0b;color:#fffbf4;font:800 21px 'JetBrains Mono',monospace;letter-spacing:6px;outline:none}.admin-reauth-card input:focus{border-color:#d8cfbc;box-shadow:0 0 0 3px rgba(216,207,188,.12)}.admin-reauth-actions{display:grid;grid-template-columns:1fr 1.5fr;gap:9px;margin-top:15px}.admin-reauth-actions button{height:44px;border:1px solid rgba(216,207,188,.22);border-radius:11px;background:rgba(216,207,188,.1);color:#fffbf4;font-weight:850}.admin-reauth-actions .primary{background:linear-gradient(135deg,#fffbf4,#d8cfbc);color:#15160f;border-color:#eee4ca}.admin-reauth-card small{display:block;margin-top:13px;color:#969284;font-size:9px;line-height:1.5}
-
-.audit-head-actions{margin-left:auto;display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}
-#admin-content .audit-verify-btn{min-height:30px!important;height:30px!important;padding:5px 8px!important;border-radius:8px!important;font-size:8px!important;line-height:1!important;letter-spacing:.25px!important;gap:5px!important;white-space:nowrap}
-#admin-content .audit-verify-btn i{font-size:9px!important}
-@media(max-width:600px){.audit-main-head .audit-head-actions{width:auto!important;margin-left:auto;justify-content:flex-end!important}.audit-main-head> .audit-head-actions{justify-content:flex-end!important}.audit-main-head .audit-refresh{width:auto!important}}
-</style>
-<script id="admin-sensitive-action-reauth">
-(()=>{
-  const nativeFetch=window.fetch.bind(window);let modalPromise=null;
-  function askForOtp(action){
-    if(modalPromise)return modalPromise;
-    const overlay=document.getElementById("admin-reauth-overlay"),form=document.getElementById("admin-reauth-form"),input=document.getElementById("admin-reauth-otp"),label=document.getElementById("admin-reauth-action"),cancel=document.getElementById("admin-reauth-cancel");
-    if(!overlay||!form||!input)return Promise.resolve(null);
-    label.textContent="This action ("+String(action||"admin operation").replace(/^\/api\/admin\//,"").replaceAll("/"," · ")+") requires fresh owner verification.";
-    overlay.hidden=false;input.value="";
-    modalPromise=new Promise(resolve=>{let settled=false;const finish=value=>{if(settled)return;settled=true;overlay.hidden=true;form.removeEventListener("submit",submit);cancel.removeEventListener("click",cancelClick);modalPromise=null;resolve(value);};const submit=e=>{e.preventDefault();const value=input.value.replace(/\D/g,"");if(value.length!==6){input.focus();return;}finish(value);};const cancelClick=()=>finish(null);form.addEventListener("submit",submit);cancel.addEventListener("click",cancelClick);setTimeout(()=>input.focus(),50);});
-    return modalPromise;
-  }
-  window.fetch=async function(input,init){
-    const isRequest=typeof Request!=="undefined"&&input instanceof Request;
-    const send=()=>isRequest?nativeFetch(input.clone(),init):nativeFetch(input,init);
-    const response=await send();if(response.status!==428)return response;
-    let info={};try{info=await response.clone().json();}catch(e){}
-    if(!info.reauth_required)return response;
-    const otp=await askForOtp(info.action);if(!otp)return response;
-    try{const verify=await nativeFetch("/api/admin/security/reauth",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify({otp})});const result=await verify.json();if(!result.ok){if(typeof toast==="function")toast(result.error||"Authenticator verification failed","error");else alert(result.error||"Authenticator verification failed");return response;}
-      return await send();
-    }catch(e){if(typeof toast==="function")toast("Could not verify the Authenticator code","error");return response;}
-  };
-})();
-</script>
-
 </body>
 </html>

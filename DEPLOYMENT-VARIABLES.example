@@ -30,11 +30,3 @@ TURNSTILE_REQUIRED=1
 # Railway automatically deploys commits pushed to the connected main branch.
 # This project intentionally does not require RAILWAY_API_TOKEN for the Admin Panel.
 # Railway injects the project/environment/service IDs automatically; no token is needed.
-
-# Security hardening (keep these secrets in Railway Variables, never GitHub).
-# ADMIN_PASSWORD is used only if the persistent admin_security.json does not exist.
-# On a new installation, use a unique value with at least 12 characters.
-ADMIN_PASSWORD=GENERATE_A_UNIQUE_STRONG_PASSWORD_12_PLUS_CHARS
-# Strong external key for HMAC-protected audit logs. Generate 32+ random bytes.
-# Keep this value stable across deploys/backups; changing it makes the audit chain report a key mismatch.
-AUDIT_HMAC_SECRET=GENERATE_AND_KEEP_A_STABLE_RANDOM_SECRET_AT_LEAST_32_CHARS

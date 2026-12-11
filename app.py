@@ -120,10 +120,6 @@ _RAILWAY_PROXY_ENV = any(os.environ.get(name) for name in ("RAILWAY_ENVIRONMENT"
 TRUST_PROXY_HEADERS = str(os.environ.get("TRUST_PROXY_HEADERS", "1" if _RAILWAY_PROXY_ENV else "0")).strip().lower() in ("1", "true", "yes", "on")
 ADMIN_PASSWORD_ITERATIONS = 420000
 ADMIN_SESSION_MAX_AGE = 6 * 60 * 60
-CUSTOMER_SESSION_MAX_AGE = 7 * 24 * 60 * 60
-ADMIN_SESSION_IDLE_TIMEOUT = 15 * 60
-CUSTOMER_SESSION_IDLE_TIMEOUT = 45 * 60
-CUSTOMER_PASSWORD_ITERATIONS = 600000
 OWNER_ADMIN_IP = "103.79.182.35"
 REGION_OPTIONS = {
     "BD": "BD - Bangladesh",
@@ -147,7 +143,7 @@ os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(ASSETS_DIR, exist_ok=True)
 
 TOKEN_CACHE_TTL = 21600
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "MATRIX")
 # Owner admin login is password + TOTP protected. Gmail is not requested.
 
 # Battle Royale Configuration (Strictly BR Mode)
@@ -535,19 +531,6 @@ def save_coupons(coupons: dict):
     _save_json_file(COUPONS_FILE, coupons if isinstance(coupons, dict) else {})
 
 
-_COUPON_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-def _generate_premium_coupon_code(existing: Optional[dict] = None) -> str:
-    """Generate a branded, high-entropy redeem code with readable grouped blocks."""
-    existing = existing if isinstance(existing, dict) else {}
-    for _ in range(100):
-        blocks = ["".join(secrets.choice(_COUPON_CODE_ALPHABET) for _ in range(4)) for _ in range(4)]
-        code = "MTX-GLORY-" + "-".join(blocks)
-        if code not in existing:
-            return code
-    raise RuntimeError("Could not allocate a unique coupon code")
-
-
 def _storage_key(path: str) -> str:
     absolute = os.path.abspath(path)
     try:
@@ -599,71 +582,6 @@ def _save_persisted_bot_match_count(uid, matches_played: int) -> None:
         pass
 
 
-AUDIT_CHAIN_GENESIS = "MATRIX_GLORY_AUDIT_V1"
-
-
-def _audit_chain_key() -> bytes:
-    # Keep this value in Railway Variables, separate from the database volume.
-    secret = str(os.environ.get("AUDIT_HMAC_SECRET") or "").strip()
-    return secret.encode("utf-8") if len(secret) >= 32 else b""
-
-
-def _audit_chain_key_id() -> str:
-    key = _audit_chain_key()
-    return hashlib.sha256(key).hexdigest()[:16] if key else "sha256-unkeyed-v1"
-
-
-def _audit_chain_digest(previous_hash: str, row_values: dict) -> str:
-    material = {
-        "id": int(row_values.get("id") or 0),
-        "occurred_at": float(row_values.get("occurred_at") or 0),
-        "actor": str(row_values.get("actor") or ""),
-        "category": str(row_values.get("category") or ""),
-        "action": str(row_values.get("action") or ""),
-        "ip": str(row_values.get("ip") or ""),
-        "user_agent": str(row_values.get("user_agent") or ""),
-        "path": str(row_values.get("path") or ""),
-        "method": str(row_values.get("method") or ""),
-        "details_json": str(row_values.get("details_json") or "{}"),
-        "prev_hash": str(previous_hash or AUDIT_CHAIN_GENESIS),
-    }
-    canonical = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    message = (material["prev_hash"] + "|" + canonical).encode("utf-8")
-    key = _audit_chain_key()
-    return hmac.new(key, message, hashlib.sha256).hexdigest() if key else hashlib.sha256(message).hexdigest()
-
-
-def _verify_audit_chain() -> dict:
-    try:
-        with _db_connect() as conn:
-            rows = [dict(row) for row in conn.execute("SELECT id,occurred_at,actor,category,action,ip,user_agent,path,method,details_json,prev_hash,chain_hash FROM audit_logs ORDER BY id ASC").fetchall()]
-            state = conn.execute("SELECT head_hash,last_id,total_count,key_id FROM audit_chain_state WHERE id=1").fetchone()
-        previous = AUDIT_CHAIN_GENESIS
-        valid = True
-        bad_id = None
-        for row in rows:
-            expected_prev = previous
-            expected_hash = _audit_chain_digest(expected_prev, row)
-            if str(row.get("prev_hash") or "") != expected_prev or not hmac.compare_digest(str(row.get("chain_hash") or ""), expected_hash):
-                valid = False
-                bad_id = int(row.get("id") or 0)
-                break
-            previous = expected_hash
-        expected_count = len(rows)
-        expected_last = int(rows[-1]["id"]) if rows else 0
-        if (not state or int(state["total_count"] or 0) != expected_count or int(state["last_id"] or 0) != expected_last
-                or not hmac.compare_digest(str(state["head_hash"] or AUDIT_CHAIN_GENESIS), previous)
-                or str(state["key_id"] or "") != _audit_chain_key_id()):
-            valid = False
-            if bad_id is None:
-                bad_id = expected_last or None
-        return {"ok": True, "valid": valid, "events": expected_count, "last_id": expected_last,
-                "head": previous[:20], "verified_at": time.time(), "first_invalid_event": bad_id,
-                "hmac_protected": bool(_audit_chain_key()), "key_id": _audit_chain_key_id()}
-    except Exception as exc:
-        return {"ok": False, "valid": False, "error": str(exc)[:180], "verified_at": time.time()}
-
-
 def _storage_init() -> None:
     """Create the durable store and import JSON files from older releases once."""
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -675,77 +593,8 @@ def _storage_init() -> None:
         conn.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at REAL NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS bot_match_counters (uid TEXT PRIMARY KEY, matches_played INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at REAL NOT NULL, actor TEXT NOT NULL, category TEXT NOT NULL, action TEXT NOT NULL, ip TEXT NOT NULL, user_agent TEXT NOT NULL, path TEXT NOT NULL, method TEXT NOT NULL, details_json TEXT NOT NULL)")
-        audit_columns = {row[1] for row in conn.execute("PRAGMA table_info(audit_logs)").fetchall()}
-        if "prev_hash" not in audit_columns:
-            conn.execute("ALTER TABLE audit_logs ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''")
-        if "chain_hash" not in audit_columns:
-            conn.execute("ALTER TABLE audit_logs ADD COLUMN chain_hash TEXT NOT NULL DEFAULT ''")
-        conn.execute("CREATE TABLE IF NOT EXISTS audit_chain_state (id INTEGER PRIMARY KEY CHECK(id=1), head_hash TEXT NOT NULL DEFAULT '', last_id INTEGER NOT NULL DEFAULT 0, total_count INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL DEFAULT 0)")
-        audit_state_columns = {row[1] for row in conn.execute("PRAGMA table_info(audit_chain_state)").fetchall()}
-        if "key_id" not in audit_state_columns:
-            conn.execute("ALTER TABLE audit_chain_state ADD COLUMN key_id TEXT NOT NULL DEFAULT ''")
-        conn.execute("CREATE TABLE IF NOT EXISTS auth_sessions (session_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, username TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, last_activity REAL NOT NULL, expires_at REAL NOT NULL, device_hash TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', revoked_at REAL NOT NULL DEFAULT 0)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(username, revoked_at, last_activity DESC)")
-        conn.execute("CREATE TABLE IF NOT EXISTS admin_trusted_devices (device_id TEXT PRIMARY KEY, device_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', first_seen REAL NOT NULL, last_seen REAL NOT NULL, trusted_at REAL NOT NULL, revoked_at REAL NOT NULL DEFAULT 0)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_admin_trusted_devices_seen ON admin_trusted_devices(last_seen DESC)")
-        conn.execute("CREATE TABLE IF NOT EXISTS credit_ledger (reference TEXT PRIMARY KEY, username TEXT NOT NULL, delta INTEGER NOT NULL, balance_after INTEGER NOT NULL, reason TEXT NOT NULL, created_at REAL NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}')")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_credit_ledger_user_time ON credit_ledger(username, created_at DESC)")
-        conn.execute("CREATE TABLE IF NOT EXISTS auth_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, ip TEXT NOT NULL, subject_hash TEXT NOT NULL, attempted_at REAL NOT NULL, succeeded INTEGER NOT NULL DEFAULT 0)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_auth_attempts_window ON auth_attempts(action, ip, subject_hash, attempted_at DESC)")
-        conn.execute("CREATE TABLE IF NOT EXISTS security_alert_throttle (alert_key TEXT PRIMARY KEY, last_sent REAL NOT NULL)")
-        conn.execute("CREATE TABLE IF NOT EXISTS admin_reauth_grants (session_id TEXT PRIMARY KEY, expires_at REAL NOT NULL, uses_remaining INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL)")
-        conn.execute("CREATE TABLE IF NOT EXISTS admin_totp_state (id INTEGER PRIMARY KEY CHECK(id=1), last_counter INTEGER NOT NULL DEFAULT -1, updated_at REAL NOT NULL DEFAULT 0)")
-        if conn.execute("SELECT 1 FROM admin_totp_state WHERE id=1").fetchone() is None:
-            saved_admin = _load_json_file(ADMIN_SECURITY_FILE, {})
-            saved_counter = int(saved_admin.get("last_totp_counter", -1)) if isinstance(saved_admin, dict) else -1
-            conn.execute("INSERT INTO admin_totp_state(id,last_counter,updated_at) VALUES(1,?,?)", (saved_counter, time.time()))
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_admin_reauth_expiry ON admin_reauth_grants(expires_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(occurred_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_logs(actor, occurred_at DESC)")
-        chain_state = conn.execute("SELECT head_hash,last_id,total_count,key_id FROM audit_chain_state WHERE id=1").fetchone()
-        active_chain_key_id = _audit_chain_key_id()
-        stored_chain_key_id = str(chain_state["key_id"] or "") if chain_state else ""
-        chain_rows = conn.execute("SELECT id,occurred_at,actor,category,action,ip,user_agent,path,method,details_json,prev_hash,chain_hash FROM audit_logs ORDER BY id ASC").fetchall()
-        needs_initial_chain = not chain_state
-        legacy_unkeyed_upgrade = bool(chain_state) and stored_chain_key_id in ("", "sha256-unkeyed-v1") and active_chain_key_id != stored_chain_key_id
-        legacy_chain_valid = False
-        if legacy_unkeyed_upgrade:
-            previous_legacy = AUDIT_CHAIN_GENESIS
-            legacy_chain_valid = True
-            for legacy_row in chain_rows:
-                item = dict(legacy_row)
-                material = {"id": int(item.get("id") or 0), "occurred_at": float(item.get("occurred_at") or 0),
-                    "actor": str(item.get("actor") or ""), "category": str(item.get("category") or ""),
-                    "action": str(item.get("action") or ""), "ip": str(item.get("ip") or ""),
-                    "user_agent": str(item.get("user_agent") or ""), "path": str(item.get("path") or ""),
-                    "method": str(item.get("method") or ""), "details_json": str(item.get("details_json") or "{}"),
-                    "prev_hash": previous_legacy}
-                canonical = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-                legacy_digest = hashlib.sha256((previous_legacy + "|" + canonical).encode("utf-8")).hexdigest()
-                if str(item.get("prev_hash") or "") != previous_legacy or not hmac.compare_digest(str(item.get("chain_hash") or ""), legacy_digest):
-                    legacy_chain_valid = False
-                    break
-                previous_legacy = legacy_digest
-            if legacy_chain_valid and chain_state:
-                legacy_chain_valid = (str(chain_state["head_hash"] or AUDIT_CHAIN_GENESIS) == previous_legacy
-                    and int(chain_state["total_count"] or 0) == len(chain_rows)
-                    and int(chain_state["last_id"] or 0) == (int(chain_rows[-1]["id"]) if chain_rows else 0))
-        should_rebuild_chain = needs_initial_chain or (legacy_unkeyed_upgrade and legacy_chain_valid)
-        if should_rebuild_chain:
-            # Initial chain creation, or verified migration from legacy unkeyed SHA-256 to HMAC.
-            previous = AUDIT_CHAIN_GENESIS
-            for chain_row in chain_rows:
-                item = dict(chain_row)
-                digest = _audit_chain_digest(previous, item)
-                conn.execute("UPDATE audit_logs SET prev_hash=?,chain_hash=? WHERE id=?", (previous, digest, item["id"]))
-                previous = digest
-            last_id = int(chain_rows[-1]["id"]) if chain_rows else 0
-            conn.execute("INSERT INTO audit_chain_state(id,head_hash,last_id,total_count,updated_at,key_id) VALUES(1,?,?,?,?,?) "
-                         "ON CONFLICT(id) DO UPDATE SET head_hash=excluded.head_hash,last_id=excluded.last_id,total_count=excluded.total_count,updated_at=excluded.updated_at,key_id=excluded.key_id",
-                         (previous, last_id, len(chain_rows), time.time(), active_chain_key_id))
-        # If a keyed secret is changed, do not silently re-hash old events under
-        # a new secret. The integrity page will flag the key mismatch; restore the
-        # original secret to resume a verifiable chain.
         # Keep legacy single-row presence for migration compatibility, while the
         # device table tracks each browser independently for the same account.
         conn.execute("CREATE TABLE IF NOT EXISTS user_presence (username TEXT PRIMARY KEY, ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_path TEXT NOT NULL DEFAULT '')")
@@ -914,65 +763,6 @@ def _save_json_file(path: str, value) -> None:
         pass
 
 
-def _atomic_json_update(path_defaults: dict, mutator):
-    """Atomically read/modify/write several SQLite-backed JSON records and credit-ledger rows.
-
-    mutator(current) must return (result, updated_json_by_path, ledger_entries).
-    A BEGIN IMMEDIATE transaction prevents two approvals/redemptions from both
-    observing the same pending/unused record.
-    """
-    current = {}
-    updated = {}
-    ledger_entries = []
-    with _db_connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        for path, default in path_defaults.items():
-            key = _storage_key(path)
-            row = conn.execute("SELECT value_json FROM kv_store WHERE key=?", (key,)).fetchone()
-            value = None
-            if row:
-                try:
-                    value = json.loads(row["value_json"])
-                except (ValueError, TypeError):
-                    value = None
-            if value is None:
-                for candidate in (path, os.path.join(LEGACY_DATA_DIR, key.replace("/", os.sep))):
-                    try:
-                        with open(candidate, "r", encoding="utf-8") as f:
-                            value = json.load(f)
-                        break
-                    except (OSError, ValueError, TypeError):
-                        continue
-            if not isinstance(value, type(default)):
-                value = default
-            current[path] = value
-        result, updated, ledger_entries = mutator(current)
-        for path, value in updated.items():
-            key = _storage_key(path)
-            payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=_json_storage_default)
-            conn.execute("INSERT INTO kv_store(key,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at", (key, payload, time.time()))
-        for entry in ledger_entries or []:
-            conn.execute(
-                "INSERT INTO credit_ledger(reference,username,delta,balance_after,reason,created_at,metadata_json) VALUES(?,?,?,?,?,?,?)",
-                (str(entry["reference"]), str(entry["username"]), int(entry["delta"]), int(entry["balance_after"]),
-                 str(entry["reason"]), float(entry.get("created_at") or time.time()),
-                 json.dumps(entry.get("metadata") or {}, ensure_ascii=False, separators=(",", ":"), default=_json_storage_default)),
-            )
-        conn.commit()
-    # Compatibility mirrors are secondary. SQLite has already committed atomically.
-    for path, value in updated.items():
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            temp_path = path + ".tmp"
-            with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(value, f, indent=2, ensure_ascii=False, default=_json_storage_default)
-                f.flush(); os.fsync(f.fileno())
-            os.replace(temp_path, path)
-        except OSError:
-            pass
-    return result
-
-
 def _delete_json_file(path: str) -> None:
     key = _storage_key(path)
     try:
@@ -987,69 +777,20 @@ def _delete_json_file(path: str) -> None:
 
 
 def _audit_event(action: str, request=None, actor: Optional[str] = None, category: str = "activity", details: Optional[dict] = None) -> None:
-    """Append a tamper-evident, hash-chained audit event to SQLite."""
     try:
         session = _current_user(request) if request is not None else None
         who = str(actor or (session.get("username") if session else "anonymous"))[:80]
         ip = _get_client_ip(request) if request is not None else "system"
+        if request is not None and _is_owner_ip(ip):
+            return
         ua = str(request.headers.get("User-Agent", "") if request is not None else "")[:500]
         path = str(request.path if request is not None else "")[:300]
         method = str(request.method if request is not None else "")[:12]
-        payload = json.dumps(details or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=_json_storage_default)
-        now = time.time()
+        payload = json.dumps(details or {}, ensure_ascii=False, default=_json_storage_default)
         with _db_connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            state = conn.execute("SELECT head_hash,last_id,total_count,key_id FROM audit_chain_state WHERE id=1").fetchone()
-            if state and str(state["key_id"] or "") and str(state["key_id"]) != _audit_chain_key_id():
-                raise RuntimeError("AUDIT_HMAC_SECRET does not match the existing audit chain")
-            previous = str(state["head_hash"] if state else AUDIT_CHAIN_GENESIS)
-            cur = conn.execute("INSERT INTO audit_logs(occurred_at,actor,category,action,ip,user_agent,path,method,details_json,prev_hash,chain_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                               (now, who, str(category)[:40], str(action)[:120], ip, ua, path, method, payload, previous, ""))
-            row_id = int(cur.lastrowid)
-            digest = _audit_chain_digest(previous, {"id": row_id, "occurred_at": now, "actor": who,
-                "category": str(category)[:40], "action": str(action)[:120], "ip": ip, "user_agent": ua,
-                "path": path, "method": method, "details_json": payload, "prev_hash": previous})
-            conn.execute("UPDATE audit_logs SET chain_hash=? WHERE id=?", (digest, row_id))
-            conn.execute("INSERT INTO audit_chain_state(id,head_hash,last_id,total_count,updated_at,key_id) VALUES(1,?,?,1,?,?) "
-                         "ON CONFLICT(id) DO UPDATE SET head_hash=excluded.head_hash,last_id=excluded.last_id,total_count=audit_chain_state.total_count+1,updated_at=excluded.updated_at,key_id=excluded.key_id",
-                         (digest, row_id, now, _audit_chain_key_id()))
-            conn.commit()
+            conn.execute("INSERT INTO audit_logs(occurred_at,actor,category,action,ip,user_agent,path,method,details_json) VALUES(?,?,?,?,?,?,?,?,?)", (time.time(), who, str(category)[:40], str(action)[:120], ip, ua, path, method, payload))
     except Exception:
         pass
-
-
-def _record_auth_attempt(action: str, ip: str, subject: str, succeeded: bool = False, window_seconds: int = 600) -> int:
-    subject_hash = hashlib.sha256(str(subject or "").casefold().encode("utf-8")).hexdigest()
-    now = time.time()
-    with _db_connect() as conn:
-        conn.execute("INSERT INTO auth_attempts(action,ip,subject_hash,attempted_at,succeeded) VALUES(?,?,?,?,?)",
-                     (str(action)[:40], str(ip)[:64], subject_hash, now, int(bool(succeeded))))
-        conn.execute("DELETE FROM auth_attempts WHERE attempted_at<?", (now - 7 * 86400,))
-        row = conn.execute("SELECT COUNT(*) AS n FROM auth_attempts WHERE action=? AND ip=? AND subject_hash=? AND succeeded=0 AND attempted_at>=?",
-                           (str(action)[:40], str(ip)[:64], subject_hash, now - max(60, int(window_seconds)))).fetchone()
-        count = int(row["n"] or 0) if row else 0
-        if succeeded:
-            conn.execute("DELETE FROM auth_attempts WHERE action=? AND ip=? AND subject_hash=? AND succeeded=0", (str(action)[:40], str(ip)[:64], subject_hash))
-    return count
-
-
-def _alert_admin_security(title: str, message: str, request=None, throttle_key: str = "security", details: Optional[dict] = None, cooldown: int = 600) -> bool:
-    """Persist an admin inbox alert and best-effort browser push with per-signal cooldown."""
-    try:
-        key = hashlib.sha256(str(throttle_key).encode("utf-8")).hexdigest()
-        now = time.time()
-        with _db_connect() as conn:
-            row = conn.execute("SELECT last_sent FROM security_alert_throttle WHERE alert_key=?", (key,)).fetchone()
-            if row and now - float(row["last_sent"] or 0) < max(60, int(cooldown)):
-                return False
-            conn.execute("INSERT INTO security_alert_throttle(alert_key,last_sent) VALUES(?,?) ON CONFLICT(alert_key) DO UPDATE SET last_sent=excluded.last_sent", (key, now))
-        notification_id = _create_user_notification("__admin__", str(title)[:80], str(message)[:500], "/admin-panel#page-security")
-        _schedule_admin_push_notification(str(title)[:80], str(message)[:240], "/admin-panel#page-security", notification_id)
-        _audit_event("Suspicious activity alert generated", request, actor="__system__", category="security", details=details or {})
-        return True
-    except Exception as exc:
-        print(f"[Security] Could not create admin alert: {str(exc)[:160]}")
-        return False
 
 
 PRESENCE_DEVICE_COOKIE = "mg_device"
@@ -1464,15 +1205,15 @@ def _maintenance_is_active(controls: Optional[dict] = None) -> bool:
 def _maintenance_response(request_path: str = "/dashboard") -> aiohttp.web.Response:
     controls = load_site_controls()
     message = (controls.get("maintenance_message") or "We are upgrading MATRIX GLORY.").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    html = f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover'><meta name='robots' content='noindex,nofollow'><title>MATRIX GLORY · Maintenance</title><style>*{{box-sizing:border-box}}html,body{{width:100%;height:100%;min-height:100%;margin:0;overflow:hidden!important;overscroll-behavior:none!important;touch-action:none!important;background:#0b0c09!important}}body{{position:fixed;inset:0;display:grid;place-items:center;padding:clamp(16px,5vw,28px);background:radial-gradient(circle at 20% 10%,#34352c,#11120d 55%,#090a08)!important;color:#f7f1e4;font-family:Inter,Arial,sans-serif;user-select:none;-webkit-user-select:none}}main{{width:min(560px,100%);max-height:calc(100dvh - 32px);padding:clamp(22px,6vw,36px);border-radius:24px;border:1px solid #77735c66;background:#1c1d16e8;box-shadow:0 28px 90px #0009;text-align:center;overflow:hidden}}.ic{{width:68px;height:68px;margin:0 auto 20px;border-radius:20px;display:grid;place-items:center;background:linear-gradient(135deg,#a0a58a,#d8cfbc);color:#15160f;font-size:30px}}h1{{margin:0 0 12px;font-size:clamp(20px,5vw,25px)}}p{{margin:0;color:#c8c2b2;line-height:1.7;font-size:14px;overflow-wrap:anywhere}}small{{display:block;margin-top:24px;color:#a0a58a;letter-spacing:2px;font-weight:800}}@media(max-height:480px){{.ic{{width:46px;height:46px;margin-bottom:10px}}main{{padding:16px}}small{{margin-top:12px}}}}</style></head><body><main role='status' aria-live='polite'><div class='ic'>⚙</div><h1>MATRIX GLORY is under maintenance</h1><p>{message}</p><small>WE WILL BE BACK SOON</small></main></body></html>"""
+    html = f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>MATRIX GLORY · Maintenance</title><style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 20% 10%,#34352c,#11120d 55%,#090a08);color:#f7f1e4;font-family:Inter,Arial,sans-serif}}main{{width:min(560px,100%);padding:36px;border-radius:24px;border:1px solid #77735c66;background:#1c1d16e8;box-shadow:0 28px 90px #0009;text-align:center}}.ic{{width:68px;height:68px;margin:0 auto 20px;border-radius:20px;display:grid;place-items:center;background:linear-gradient(135deg,#a0a58a,#d8cfbc);color:#15160f;font-size:30px}}h1{{margin:0 0 12px;font-size:25px}}p{{margin:0;color:#c8c2b2;line-height:1.7;font-size:14px}}small{{display:block;margin-top:24px;color:#858475;letter-spacing:2px;font-weight:800}}</style></head><body><main><div class='ic'>⚙</div><h1>MATRIX GLORY is under maintenance</h1><p>{message}</p><small>WE WILL BE BACK SOON</small></main></body></html>"""
     html = html.replace("</body>", _MAINTENANCE_PAGE_LIVE_SCRIPT + "</body>")
     return aiohttp.web.Response(text=html, content_type="text/html", status=503, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 _SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;display:flex;gap:14px;align-items:flex-start;margin:14px auto;max-width:1100px;padding:17px 18px;border:1px solid rgba(216,207,188,.25);border-radius:18px;background:linear-gradient(125deg,rgba(44,45,36,.98),rgba(19,21,17,.98));color:#f7f1e4;font:13px/1.55 Inter,Arial,sans-serif;box-shadow:0 18px 48px #0007;overflow:hidden}#matrix-site-update:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#d8cfbc,#7cd7b0)}#matrix-site-update .msu-icon{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border:1px solid #d8cfbc33;border-radius:13px;background:#d8cfbc13;color:#e8dec6;font-size:17px}#matrix-site-update .msu-copy{min-width:0;flex:1}#matrix-site-update .msu-type{display:block;margin-bottom:3px;color:#c9c1a9;font-size:9px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase}#matrix-site-update b{display:block;margin-bottom:4px;color:#fffbf4;font-size:15px}#matrix-site-update .msu-version{display:inline-block;margin-left:7px;padding:2px 7px;border:1px solid #d8cfbc2b;border-radius:99px;color:#d8cfbc;font-size:9px;font-weight:800}#matrix-site-update p{margin:0;color:#d0ccbe;white-space:pre-wrap;overflow-wrap:anywhere}#matrix-site-update button{flex:0 0 auto;border:1px solid #bdb39155;border-radius:9px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800;cursor:pointer}#matrix-site-update[data-type="warning"]{border-color:#c98e7166}#matrix-site-update[data-type="warning"]:before{background:#dc9274}#matrix-site-update[data-type="discount"]:before{background:#75d5ad}#matrix-site-update[data-type="benefit"]:before{background:#82c8e8}@media(max-width:560px){#matrix-site-update{margin:10px 10px;padding:14px;gap:10px}#matrix-site-update .msu-icon{width:34px;height:34px;flex-basis:34px}}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-announcement-dismissed-'+(d.update_id||d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const themes={update:['fa-cloud-arrow-up','WEBSITE UPDATE'],discount:['fa-tags','SPECIAL DISCOUNT'],benefit:['fa-gift','EXTRA BENEFIT'],warning:['fa-triangle-exclamation','IMPORTANT WARNING'],info:['fa-circle-info','ANNOUNCEMENT']};const [icon,label]=themes[d.update_type]||themes.update;const box=document.createElement('aside');box.id='matrix-site-update';box.dataset.type=d.update_type||'update';const ic=document.createElement('div');ic.className='msu-icon';ic.innerHTML='<i class="fa-solid '+icon+'"></i>';const copy=document.createElement('div');copy.className='msu-copy';const type=document.createElement('small');type.className='msu-type';type.textContent=label;const title=document.createElement('b');title.textContent=d.update_title||label; if(d.update_version){const version=document.createElement('span');version.className='msu-version';version.textContent=d.update_version;title.appendChild(version)}const message=document.createElement('p');message.textContent=d.update_message;copy.append(type,title,message);const close=document.createElement('button');close.type='button';close.setAttribute('aria-label','Dismiss announcement');close.textContent='×';close.addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});box.append(ic,copy,close);document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
 
-_LIVE_MAINTENANCE_SCRIPT = r"""<script>(()=>{let busy=false,redirecting=false;async function check(){if(busy||redirecting||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(d.ok&&d.maintenance_enabled){redirecting=true;location.replace('/maintenance')}}catch(e){}finally{busy=false}}check();setInterval(check,1200);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});window.addEventListener('focus',check)})();</script>"""
+_LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.97);backdrop-filter:blur(18px);color:#fffbf4;font-family:Inter,Arial,sans-serif}#matrix-live-maintenance .mlm-card{width:min(540px,100%);padding:32px;border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,wasMaintenance=false,busy=false;function show(message){if(!box){box=document.createElement('div');box.id='matrix-live-maintenance';box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.';wasMaintenance=true}function hide(){if(box){box.remove();box=null}wasMaintenance=false}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}let lastBeat=0;async function heartbeat(){if(document.visibilityState==='hidden'||Date.now()-lastBeat<12000)return;lastBeat=Date.now();try{await fetch('/api/presence/heartbeat',{method:'POST',credentials:'same-origin',cache:'no-store'})}catch(e){}}check();heartbeat();setInterval(check,1500);setInterval(heartbeat,12000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){check();heartbeat()}})})();</script>"""
 
-_MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false,leaving=false;async function check(){if(busy||leaving)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){leaving=true;location.replace('/dashboard')}}catch(e){}finally{busy=false}}check();setInterval(check,800);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});window.addEventListener('focus',check)})();</script>"""
+_MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false;async function check(){if(busy)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){location.replace(location.pathname==='/'?'/':location.pathname)}}catch(e){}finally{busy=false}}check();setInterval(check,1500)})();</script>"""
 
 def _serve_user_template(path: str, include_announcement: bool = True) -> aiohttp.web.Response:
     controls = load_site_controls()
@@ -1537,191 +1278,24 @@ def save_notices(notices: list):
 
 
 def _hash_password(pw: str) -> str:
-    """Versioned PBKDF2-SHA256 customer password hash with an independent salt."""
-    salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", str(pw).encode("utf-8"), salt, CUSTOMER_PASSWORD_ITERATIONS)
-    return "pbkdf2_sha256${}${}${}".format(
-        CUSTOMER_PASSWORD_ITERATIONS,
-        base64.b64encode(salt).decode("ascii"),
-        base64.b64encode(digest).decode("ascii"),
-    )
-
-
-def _verify_password_hash(password: str, stored: str) -> tuple:
-    """Return (valid, legacy_hash_needs_upgrade). Supports legacy SHA-256 for migration."""
-    value = str(stored or "")
-    if value.startswith("pbkdf2_sha256$"):
-        try:
-            _, rounds_text, salt_text, digest_text = value.split("$", 3)
-            rounds = max(200000, min(1000000, int(rounds_text)))
-            salt = base64.b64decode(salt_text, validate=True)
-            expected = base64.b64decode(digest_text, validate=True)
-            candidate = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, rounds)
-            return hmac.compare_digest(candidate, expected), False
-        except Exception:
-            return False, False
-    # Legacy accounts used an unsalted SHA-256 digest. Migrate immediately
-    # after a successful sign-in; never write new accounts in this format.
-    if re.fullmatch(r"[0-9a-fA-F]{64}", value):
-        candidate = hashlib.sha256(str(password).encode("utf-8")).hexdigest()
-        return hmac.compare_digest(candidate, value.lower()), True
-    return False, False
+    return hashlib.sha256(pw.encode()).hexdigest()
 
 
 def _make_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def _token_digest(token: str) -> str:
-    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
-
-
-def _record_admin_trusted_device(device_hash: str, raw_device_key: str, ip: str, user_agent: str) -> None:
-    if not device_hash:
-        return
-    now = time.time()
-    label = _browser_label(user_agent) if "_browser_label" in globals() else "Admin browser"
-    with _db_connect() as conn:
-        conn.execute("INSERT INTO admin_trusted_devices(device_id,device_hash,label,ip,user_agent,first_seen,last_seen,trusted_at,revoked_at) VALUES(?,?,?,?,?,?,?,?,0) "
-                     "ON CONFLICT(device_hash) DO UPDATE SET label=excluded.label,ip=excluded.ip,user_agent=excluded.user_agent,last_seen=excluded.last_seen,revoked_at=0",
-                     (secrets.token_hex(10), device_hash, label, str(ip), str(user_agent)[:500], now, now, now))
-
-
-def _create_auth_session(username: str, is_admin: bool, request, device_key: str = "") -> str:
-    token = _make_session_token()
-    now = time.time()
-    max_age = ADMIN_SESSION_MAX_AGE if is_admin else CUSTOMER_SESSION_MAX_AGE
-    ua = str(request.headers.get("User-Agent", "") or "")[:500]
-    device_hash = hashlib.sha256(str(device_key).encode("utf-8")).hexdigest() if device_key else ""
-    session_id = secrets.token_hex(12)
-    session = {
-        "session_id": session_id, "username": str(username), "is_admin": bool(is_admin),
-        "created": now, "last_activity": now, "expires_at": now + max_age,
-        "device_hash": device_hash, "ip": _get_client_ip(request), "user_agent": ua,
-        "auth_level": "owner_totp" if is_admin else "password",
-        "reauth_nonce": "", "reauth_expires": 0, "_db_checked_at": now,
-    }
-    _sessions[token] = session
-    with _db_connect() as conn:
-        # Keep one active customer session per stable browser-device cookie.
-        # The device cookie is random and HttpOnly; IP is deliberately not used
-        # as identity because multiple people can share a home/mobile network.
-        if not is_admin and device_hash:
-            previous_rows = conn.execute(
-                "SELECT session_id,token_hash FROM auth_sessions "
-                "WHERE lower(username)=lower(?) AND is_admin=0 AND device_hash=? AND revoked_at=0",
-                (str(username), device_hash),
-            ).fetchall()
-            if previous_rows:
-                conn.execute(
-                    "UPDATE auth_sessions SET revoked_at=? "
-                    "WHERE lower(username)=lower(?) AND is_admin=0 AND device_hash=? AND revoked_at=0",
-                    (now, str(username), device_hash),
-                )
-                old_session_ids = {str(row["session_id"]) for row in previous_rows}
-                for old_token, old_session in list(_sessions.items()):
-                    if str(old_session.get("session_id") or "") in old_session_ids:
-                        _sessions.pop(old_token, None)
-        conn.execute("INSERT INTO auth_sessions(session_id,token_hash,username,is_admin,created_at,last_activity,expires_at,device_hash,ip,user_agent,revoked_at) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
-                     (session_id, _token_digest(token), str(username), int(bool(is_admin)), now, now, now + max_age, device_hash, session["ip"], ua))
-    if is_admin and device_hash:
-        _record_admin_trusted_device(device_hash, device_key, session["ip"], ua)
-    return token
-
-
-def _revoke_session(token: str, reason: str = "logout") -> None:
-    if not token:
-        return
-    digest = _token_digest(token)
-    _sessions.pop(token, None)
-    try:
-        with _db_connect() as conn:
-            conn.execute("UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at=0", (time.time(), digest))
-    except sqlite3.Error:
-        pass
-
-
-def _revoke_user_sessions(username: str, except_token: str = "") -> int:
-    target = str(username or "").casefold()
-    removed = 0
-    for token, data in list(_sessions.items()):
-        if str(data.get("username") or "").casefold() == target and token != except_token:
-            _sessions.pop(token, None); removed += 1
-    try:
-        with _db_connect() as conn:
-            if except_token:
-                cur = conn.execute("UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=? AND revoked_at=0 AND token_hash<>?",
-                                   (time.time(), target, _token_digest(except_token)))
-            else:
-                cur = conn.execute("UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=? AND revoked_at=0", (time.time(), target))
-            removed = max(removed, cur.rowcount)
-    except sqlite3.Error:
-        pass
-    return removed
-
-
 def _current_user(request):
     token = request.cookies.get("session")
-    if not token:
+    if not token or token not in _sessions:
         return None
-    session = _sessions.get(token)
-    now = time.time()
-    if session is None:
-        try:
-            with _db_connect() as conn:
-                row = conn.execute("SELECT * FROM auth_sessions WHERE token_hash=? AND revoked_at=0", (_token_digest(token),)).fetchone()
-            if not row:
-                return None
-            session = {
-                "session_id": row["session_id"], "username": row["username"], "is_admin": bool(row["is_admin"]),
-                "created": float(row["created_at"]), "last_activity": float(row["last_activity"]),
-                "expires_at": float(row["expires_at"]), "device_hash": row["device_hash"],
-                "ip": row["ip"], "user_agent": row["user_agent"], "auth_level": "owner_totp" if row["is_admin"] else "password",
-                "reauth_nonce": "", "reauth_expires": 0,
-                "_db_last_sync": float(row["last_activity"]), "_db_checked_at": now,
-            }
-            _sessions[token] = session
-        except sqlite3.Error:
-            return None
-    # Re-check the durable record periodically so revocation from another worker
-    # or admin device is observed without waiting for the session's idle timeout.
-    if now - float(session.get("_db_checked_at") or 0) >= 2:
-        try:
-            with _db_connect() as conn:
-                durable = conn.execute("SELECT revoked_at,expires_at,last_activity FROM auth_sessions WHERE token_hash=?", (_token_digest(token),)).fetchone()
-            if not durable or float(durable["revoked_at"] or 0) > 0:
-                _sessions.pop(token, None)
-                return None
-            session["expires_at"] = min(float(session.get("expires_at") or durable["expires_at"]), float(durable["expires_at"]))
-            session["last_activity"] = max(float(session.get("last_activity") or 0), float(durable["last_activity"] or 0))
-            session["_db_checked_at"] = now
-        except sqlite3.Error:
-            return None
-    is_admin = bool(session.get("is_admin"))
-    created = float(session.get("created") or now)
-    last_activity = float(session.get("last_activity") or created)
-    expires_at = float(session.get("expires_at") or (created + (ADMIN_SESSION_MAX_AGE if is_admin else CUSTOMER_SESSION_MAX_AGE)))
-    idle_timeout = ADMIN_SESSION_IDLE_TIMEOUT if is_admin else CUSTOMER_SESSION_IDLE_TIMEOUT
-    if now >= expires_at or (now - last_activity) > idle_timeout:
-        _revoke_session(token, "expired")
+    session = _sessions[token]
+    created = float(session.get("created") or time.time())
+    max_age = ADMIN_SESSION_MAX_AGE if session.get("is_admin") else (7 * 86400)
+    if time.time() - created > max_age:
+        _sessions.pop(token, None)
         return None
-    if is_admin and session.get("device_hash"):
-        try:
-            with _db_connect() as conn:
-                device = conn.execute("SELECT revoked_at FROM admin_trusted_devices WHERE device_hash=?", (session["device_hash"],)).fetchone()
-            if device and float(device["revoked_at"] or 0) > 0:
-                _revoke_session(token, "trusted device revoked")
-                return None
-        except sqlite3.Error:
-            return None
-    session["last_activity"] = now
-    if now - float(session.get("_db_last_sync") or 0) >= 30:
-        try:
-            with _db_connect() as conn:
-                conn.execute("UPDATE auth_sessions SET last_activity=? WHERE token_hash=? AND revoked_at=0", (now, _token_digest(token)))
-            session["_db_last_sync"] = now
-        except sqlite3.Error:
-            pass
+    session["last_activity"] = time.time()
     return session
 
 
@@ -1737,8 +1311,8 @@ def _admin_password_record() -> dict:
         except (OSError, ValueError) as exc:
             raise RuntimeError("Cannot read admin_security.json; admin login is disabled until it is repaired") from exc
     bootstrap = str(ADMIN_PASSWORD or "").strip()
-    if len(bootstrap) < 12:
-        raise RuntimeError("Set a strong ADMIN_PASSWORD environment variable (minimum 12 characters) before first owner login")
+    if len(bootstrap) < 6:
+        raise RuntimeError("Set ADMIN_PASSWORD to the existing bootstrap password (minimum 6 characters)")
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", bootstrap.encode("utf-8"), salt, ADMIN_PASSWORD_ITERATIONS)
     record = {
@@ -1784,7 +1358,7 @@ def _verify_admin_password(password: str) -> bool:
 
 
 def _verify_admin_totp(code: str, enforce_replay: bool = True) -> Optional[int]:
-    """Verify RFC 6238 TOTP; replay state is read from the durable SQLite counter."""
+    """Verify RFC 6238 6-digit TOTP using stdlib only; return matched counter."""
     secret_text = str(os.environ.get("ADMIN_TOTP_SECRET") or "").strip().replace(" ", "").upper()
     candidate = re.sub(r"\D", "", str(code or ""))
     if not secret_text or len(candidate) != 6:
@@ -1792,16 +1366,8 @@ def _verify_admin_totp(code: str, enforce_replay: bool = True) -> Optional[int]:
     try:
         padded = secret_text + ("=" * ((8 - len(secret_text) % 8) % 8))
         key = base64.b32decode(padded, casefold=True)
-        if enforce_replay:
-            with _db_connect() as conn:
-                row = conn.execute("SELECT last_counter FROM admin_totp_state WHERE id=1").fetchone()
-            if row is None:
-                record = _admin_password_record()
-                last_counter = int(record.get("last_totp_counter", -1))
-            else:
-                last_counter = int(row["last_counter"] or -1)
-        else:
-            last_counter = -1
+        record = _admin_password_record()
+        last_counter = int(record.get("last_totp_counter", -1)) if enforce_replay else -1
         current = int(time.time() // 30)
         for counter in (current - 1, current, current + 1):
             if counter <= last_counter:
@@ -1818,37 +1384,10 @@ def _verify_admin_totp(code: str, enforce_replay: bool = True) -> Optional[int]:
     return None
 
 
-def _consume_admin_totp_counter(counter: int) -> bool:
-    """Atomically consume a TOTP counter so concurrent requests cannot replay it."""
-    value = int(counter)
-    now = time.time()
-    try:
-        with _db_connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT last_counter FROM admin_totp_state WHERE id=1").fetchone()
-            current = int(row["last_counter"] or -1) if row else -1
-            if value <= current:
-                conn.rollback()
-                return False
-            if row:
-                cur = conn.execute("UPDATE admin_totp_state SET last_counter=?,updated_at=? WHERE id=1 AND last_counter<?",
-                                   (value, now, value))
-                if cur.rowcount != 1:
-                    conn.rollback()
-                    return False
-            else:
-                conn.execute("INSERT INTO admin_totp_state(id,last_counter,updated_at) VALUES(1,?,?)", (value, now))
-            conn.commit()
-        # Keep compatibility metadata, but the SQLite counter is authoritative.
-        try:
-            record = _admin_password_record()
-            record["last_totp_counter"] = value
-            _save_json_file(ADMIN_SECURITY_FILE, record)
-        except Exception:
-            pass
-        return True
-    except sqlite3.Error:
-        return False
+def _consume_admin_totp_counter(counter: int) -> None:
+    record = _admin_password_record()
+    record["last_totp_counter"] = int(counter)
+    _save_json_file(ADMIN_SECURITY_FILE, record)
 
 
 def _admin_security_ready() -> bool:
@@ -1942,9 +1481,7 @@ def _clear_admin_login_failures(ip: str) -> None:
 def _set_admin_session_cookie(response, request, token: str) -> None:
     forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
     secure = bool(request.secure or (TRUST_PROXY_HEADERS and forwarded_proto == "https"))
-    session = _sessions.get(token, {})
-    max_age = ADMIN_SESSION_MAX_AGE if session.get("is_admin") else CUSTOMER_SESSION_MAX_AGE
-    response.set_cookie("session", token, max_age=max_age, httponly=True,
+    response.set_cookie("session", token, max_age=ADMIN_SESSION_MAX_AGE, httponly=True,
                         secure=secure, samesite="Strict", path="/")
 
 
@@ -3945,34 +3482,24 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
 
 
 # ==================== WEB HANDLERS & ROUTING ====================
-async def serve_maintenance(request):
-    """Serve the original standalone maintenance page only while maintenance is active."""
-    session = _current_user(request)
-    if session and session.get("is_admin"):
-        raise aiohttp.web.HTTPFound("/admin-panel")
-    if not _maintenance_is_active():
-        raise aiohttp.web.HTTPFound("/dashboard")
-    return _maintenance_response(request.path)
-
-
 async def serve_index(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        raise aiohttp.web.HTTPFound("/maintenance")
+        return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"), include_announcement=False)
 
 
 async def serve_dashboard(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        raise aiohttp.web.HTTPFound("/maintenance")
+        return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"))
 
 
 async def serve_login(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        raise aiohttp.web.HTTPFound("/maintenance")
+        return _maintenance_response(request.path)
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"), include_announcement=False)
 
 
@@ -4527,50 +4054,33 @@ async def api_push_public_key(request):
 async def api_push_subscribe(request):
     session = _current_user(request)
     if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401,
-                                        headers={"Cache-Control": "no-store"})
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
     try:
         body = await request.json()
     except Exception:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400,
-                                        headers={"Cache-Control": "no-store"})
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
     subscription = body.get("subscription") if isinstance(body, dict) else None
     if not _valid_push_subscription(subscription):
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid browser push subscription"}, status=400,
-                                        headers={"Cache-Control": "no-store"})
-
-    # Admin Panel uses this endpoint too. Store admin devices in a dedicated
-    # bucket rather than treating the admin session as a customer account.
-    is_admin_session = bool(session.get("is_admin"))
-    username = "__admin__" if is_admin_session else str(session.get("username") or "").strip().casefold()
-    if not username or (not is_admin_session and username in {"admin", "__admin__"}):
-        return aiohttp.web.json_response({"ok": False, "error": "A valid signed-in account is required"}, status=403,
-                                        headers={"Cache-Control": "no-store"})
-
-    endpoint = str(subscription.get("endpoint") or "")
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid browser push subscription"}, status=400)
+    username = str(session.get("username") or "")
+    endpoint = str(subscription.get("endpoint"))
     subscriptions = _load_push_subscriptions()
-    current = []
-    previous = {}
+    # Capture this endpoint's existing record before moving it between accounts.
+    # Otherwise the de-duplication loop below would erase its original creation time.
+    previous = next((item for item in subscriptions.get(username, [])
+                     if isinstance(item, dict) and item.get("endpoint") == endpoint), {})
 
-    # Merge account keys created before username case normalization.
+    # A browser endpoint belongs to the account that most recently enabled it.
     for owner, entries in list(subscriptions.items()):
-        if str(owner).strip().casefold() == username:
-            if isinstance(entries, list):
-                current.extend(item for item in entries if isinstance(item, dict))
-            subscriptions.pop(owner, None)
-            continue
         if not isinstance(entries, list):
             subscriptions.pop(owner, None)
             continue
-        subscriptions[owner] = [item for item in entries
-                                if isinstance(item, dict) and str(item.get("endpoint") or "") != endpoint]
+        subscriptions[owner] = [x for x in entries if isinstance(x, dict) and x.get("endpoint") != endpoint]
         if not subscriptions[owner]:
             subscriptions.pop(owner, None)
 
-    for item in current:
-        if str(item.get("endpoint") or "") == endpoint:
-            previous = item
-    current = [item for item in current if str(item.get("endpoint") or "") != endpoint]
+    current = subscriptions.setdefault(username, [])
+    current = [item for item in current if item.get("endpoint") != endpoint]
     current.append({
         "endpoint": endpoint,
         "keys": {"p256dh": str(subscription["keys"]["p256dh"]), "auth": str(subscription["keys"]["auth"])},
@@ -4580,11 +4090,7 @@ async def api_push_subscribe(request):
     })
     subscriptions[username] = current[-8:]
     _save_push_subscriptions(subscriptions)
-    saved_devices = sum(1 for item in subscriptions[username] if _valid_push_subscription(item))
-    _audit_event("Push device subscription saved", request, actor=username, category="notification",
-                 details={"saved_devices": saved_devices})
-    return aiohttp.web.json_response({"ok": True, "username": username, "devices": saved_devices,
-                                      "saved": True}, headers={"Cache-Control": "no-store"})
+    return aiohttp.web.json_response({"ok": True, "devices": len(subscriptions.get(username, []))})
 
 
 async def api_push_unsubscribe(request):
@@ -4597,17 +4103,10 @@ async def api_push_unsubscribe(request):
         body = {}
     if not isinstance(body, dict):
         body = {}
-    username = "__admin__" if session.get("is_admin") else str(session.get("username") or "").strip().casefold()
+    username = str(session.get("username") or "")
     endpoint = str(body.get("endpoint") or "")
     subscriptions = _load_push_subscriptions()
-    # Merge any legacy customer-key capitalization before editing the account.
-    entries = []
-    for owner, saved in list(subscriptions.items()):
-        owner_key = str(owner).strip().casefold()
-        if (session.get("is_admin") and owner == "__admin__") or (not session.get("is_admin") and owner_key == username):
-            if isinstance(saved, list):
-                entries.extend(item for item in saved if isinstance(item, dict))
-            subscriptions.pop(owner, None)
+    entries = subscriptions.get(username, [])
     if endpoint:
         entries = [x for x in entries if x.get("endpoint") != endpoint]
     else:
@@ -4617,7 +4116,7 @@ async def api_push_unsubscribe(request):
     else:
         subscriptions.pop(username, None)
     _save_push_subscriptions(subscriptions)
-    return aiohttp.web.json_response({"ok": True, "devices": len(entries)}, headers={"Cache-Control": "no-store"})
+    return aiohttp.web.json_response({"ok": True})
 
 
 async def api_user_notifications(request):
@@ -4634,7 +4133,7 @@ async def api_user_notifications(request):
         "ok": True,
         "notifications": [] if summary_only else rows[:100],
         "unread_count": unread_count,
-        "push_devices": len(_push_entries_for_account(username, _load_push_subscriptions())),
+        "push_devices": len(subscriptions),
     })
 
 
@@ -4675,52 +4174,24 @@ async def api_admin_push_admin_status(request):
 async def api_admin_push_status(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401,
-                                        headers={"Cache-Control": "no-store"})
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
     users = load_users()
-    account_by_key = {
-        str(username).strip().casefold(): record
-        for username, record in users.items()
-        if isinstance(record, dict)
-    }
     subscriptions = _load_push_subscriptions()
-    merged = {}
-    for owner, entries in subscriptions.items():
-        key = str(owner).strip().casefold()
-        if not key or key in {"admin", "__admin__"} or not isinstance(entries, list):
-            continue
-        record = account_by_key.get(key)
-        if not record or record.get("is_admin"):
-            continue
-        valid = [item for item in entries if _valid_push_subscription(item)]
-        if valid:
-            merged.setdefault(key, []).extend(valid)
-
-    targets = []
-    for username, entries in merged.items():
-        # Endpoint-level deduplication prevents the same browser being counted twice
-        # after an account rename or a legacy mixed-case registry entry.
-        unique = {str(item.get("endpoint") or ""): item for item in entries if item.get("endpoint")}
-        if unique:
-            targets.append({"username": username, "devices": len(unique)})
-    targets.sort(key=lambda item: item["username"])
-    history = sorted(_load_push_history(), key=lambda item: item.get("created", 0), reverse=True)[:30]
-    try:
-        push_config_ready = bool(_get_vapid_key_config())
-        push_config_error = ""
-    except Exception as exc:
-        push_config_ready = False
-        push_config_error = str(exc)[:180]
+    targets = [
+        {"username": username, "devices": len(items) if isinstance(items, list) else 0}
+        for username, items in subscriptions.items()
+        if username in users and not users.get(username, {}).get("is_admin") and isinstance(items, list) and items
+    ]
+    targets.sort(key=lambda x: x["username"])
+    history = sorted(_load_push_history(), key=lambda x: x.get("created", 0), reverse=True)[:30]
     return aiohttp.web.json_response({
         "ok": True,
         "available": _push_library_available(),
-        "delivery_ready": bool(_push_library_available() and push_config_ready),
-        "push_error": push_config_error if not push_config_ready else ("pywebpush is not installed" if not _push_library_available() else ""),
         "subscribed_users": len(targets),
         "devices": sum(item["devices"] for item in targets),
         "users": targets,
         "history": history,
-    }, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
+    })
 
 
 async def _send_one_web_push(subscription: dict, payload: dict, private_key_path: str, subject: str) -> tuple:
@@ -4738,10 +4209,7 @@ async def _send_one_web_push(subscription: dict, payload: dict, private_key_path
     except Exception as exc:
         response = getattr(exc, "response", None)
         status = getattr(response, "status_code", None) or getattr(response, "status", None)
-        detail = str(exc).replace("\n", " ").strip()[:180]
-        if status:
-            detail = f"HTTP {status}: {detail}"[:180]
-        return False, status, detail
+        return False, status
 
 
 def _schedule_admin_push_notification(title: str, message: str, url: str, notification_id: str) -> None:
@@ -4768,48 +4236,16 @@ def _create_user_notification(username: str, title: str, message: str, url: str 
     return notification_id
 
 
-def _push_entries_for_account(username: str, subscriptions: Optional[dict] = None) -> list:
-    """Return deduplicated device subscriptions using case-insensitive account matching."""
-    registry = subscriptions if isinstance(subscriptions, dict) else _load_push_subscriptions()
-    target = "__admin__" if str(username).strip().casefold() in {"__admin__", "admin"} else str(username).strip().casefold()
-    merged = []
-    seen = set()
-    for owner, entries in registry.items():
-        key = "__admin__" if str(owner).strip().casefold() in {"__admin__", "admin"} else str(owner).strip().casefold()
-        if key != target or not isinstance(entries, list):
-            continue
-        for item in entries:
-            if not _valid_push_subscription(item):
-                continue
-            endpoint = str(item.get("endpoint") or "")
-            if endpoint and endpoint not in seen:
-                seen.add(endpoint)
-                merged.append(item)
-    return merged
-
-
-def _canonicalize_push_account(username: str, subscriptions: dict, entries: list) -> None:
-    target = "__admin__" if str(username).strip().casefold() in {"__admin__", "admin"} else str(username).strip().casefold()
-    for owner in list(subscriptions):
-        key = "__admin__" if str(owner).strip().casefold() in {"__admin__", "admin"} else str(owner).strip().casefold()
-        if key == target:
-            subscriptions.pop(owner, None)
-    if entries:
-        subscriptions[target] = entries
-
-
 async def _send_push_to_account(username: str, title: str, message: str, url: str, notification_id: Optional[str] = None) -> dict:
     """Best-effort Web Push delivery to one account/device group."""
     subscriptions = _load_push_subscriptions()
-    entries = _push_entries_for_account(username, subscriptions)
-    if not entries:
-        return {"devices": 0, "sent": 0, "failed": 0, "error": "No active browser subscription is registered for this account."}
-    if not _push_library_available():
-        return {"devices": len(entries), "sent": 0, "failed": len(entries), "error": "pywebpush is not installed in the running environment."}
+    entries = subscriptions.get(str(username), [])
+    if not isinstance(entries, list) or not entries or not _push_library_available():
+        return {"devices": len(entries) if isinstance(entries, list) else 0, "sent": 0, "failed": 0}
     try:
         config = _get_vapid_key_config()
-    except Exception as exc:
-        return {"devices": len(entries), "sent": 0, "failed": len(entries), "error": str(exc)[:180]}
+    except Exception:
+        return {"devices": len(entries), "sent": 0, "failed": len(entries)}
     nid = notification_id or secrets.token_hex(12)
     safe_url = str(url or "/dashboard")
     if not safe_url.startswith("/") or safe_url.startswith("//") or "\\" in safe_url:
@@ -4824,24 +4260,20 @@ async def _send_push_to_account(username: str, title: str, message: str, url: st
     sent = 0
     expired = set()
     failed = 0
-    errors = []
     for item, result in zip(entries, results):
         if isinstance(result, tuple) and result[0]:
             sent += 1
         else:
             failed += 1
             status = result[1] if isinstance(result, tuple) and len(result) > 1 else None
-            detail = result[2] if isinstance(result, tuple) and len(result) > 2 else (str(result)[:160] if isinstance(result, BaseException) else "Push delivery failed")
-            if detail and detail not in errors:
-                errors.append(str(detail)[:180])
             if status in (404, 410):
                 expired.add(str(item.get("endpoint") or ""))
     if expired:
-        remaining = [item for item in entries if str(item.get("endpoint") or "") not in expired]
-        _canonicalize_push_account(username, subscriptions, remaining)
+        subscriptions[str(username)] = [item for item in entries if str(item.get("endpoint") or "") not in expired]
+        if not subscriptions[str(username)]:
+            subscriptions.pop(str(username), None)
         _save_push_subscriptions(subscriptions)
-    return {"devices": len(entries), "sent": sent, "failed": failed,
-            "error": "; ".join(errors[:3])[:500] if errors else ("Push delivery failed for all registered devices." if failed else "")}
+    return {"devices": len(entries), "sent": sent, "failed": failed}
 
 
 async def api_admin_push_send(request):
@@ -4857,7 +4289,7 @@ async def api_admin_push_send(request):
     title = str(body.get("title") or "MATRIX GLORY").strip()[:60]
     message = str(body.get("message") or "").strip()[:240]
     target = str(body.get("target") or "all").strip().lower()
-    target_user = str(body.get("username") or "").strip().casefold()
+    target_user = str(body.get("username") or "").strip().lower()
     url = str(body.get("url") or "/dashboard").strip()[:300]
     if not title or not message:
         return aiohttp.web.json_response({"ok": False, "error": "Title and message are required"}, status=400)
@@ -4865,16 +4297,14 @@ async def api_admin_push_send(request):
         url = "/dashboard"
     users = load_users()
     subscriptions = _load_push_subscriptions()
-    canonical_users = {str(name).strip().casefold(): (str(name), record) for name, record in users.items()}
     if target == "all":
-        recipients = [str(u) for u, record in users.items() if not record.get("is_admin")]
+        recipients = [u for u, record in users.items() if not record.get("is_admin")]
         target_label = "All users"
     else:
-        chosen = canonical_users.get(target_user)
-        if not chosen or chosen[1].get("is_admin"):
+        if target_user not in users or users[target_user].get("is_admin"):
             return aiohttp.web.json_response({"ok": False, "error": "Choose a valid user"}, status=400)
-        recipients = [chosen[0]]
-        target_label = "@" + chosen[0]
+        recipients = [target_user]
+        target_label = "@" + target_user
 
     # Persist every announcement to the in-app inbox even when the optional
     # pywebpush dependency or VAPID configuration is unavailable.
@@ -4893,38 +4323,52 @@ async def api_admin_push_send(request):
                            "message": message, "url": url, "created": now, "read": False})
     _save_user_notifications(inbox_rows)
 
-    delivery_results = []
+    config = None
+    push_error = ""
     if _push_library_available():
-        async def send_to(username):
-            try:
-                return await _send_push_to_account(username, title, message, url, notification_id)
-            except Exception as exc:
-                return {"devices": 0, "sent": 0, "failed": 0, "error": str(exc)[:180]}
-        delivery_results = await asyncio.gather(*(send_to(username) for username in recipients), return_exceptions=False)
+        try:
+            config = _get_vapid_key_config()
+        except Exception as exc:
+            push_error = str(exc)[:200]
     else:
-        delivery_results = [{"devices": len(_push_entries_for_account(username, subscriptions)), "sent": 0,
-                             "failed": len(_push_entries_for_account(username, subscriptions)),
-                             "error": "pywebpush is not installed in the running environment."}
-                            for username in recipients]
-    devices = sum(int(item.get("devices", 0) or 0) for item in delivery_results)
-    sent = sum(int(item.get("sent", 0) or 0) for item in delivery_results)
-    failed = sum(int(item.get("failed", 0) or 0) for item in delivery_results)
-    push_errors = sorted({str(item.get("error")) for item in delivery_results if item.get("error")})
-    push_error = "; ".join(push_errors)[:500]
-    if not devices and not push_error:
-        push_error = "No active browser subscriptions were found for the selected recipient(s). Inbox messages were saved."
+        push_error = "Web Push dependency is not installed; announcement was saved to the in-app inbox."
+
+    delivery_jobs = []
+    if config:
+        for username in recipients:
+            entries = subscriptions.get(username, [])
+            if isinstance(entries, list):
+                delivery_jobs.extend((username, item) for item in entries if isinstance(item, dict))
+
+    semaphore = asyncio.Semaphore(20)
+    async def deliver(entry):
+        username, subscription = entry
+        async with semaphore:
+            ok, status = await _send_one_web_push(subscription, payload, config["private_key_path"], config["subject"])
+            return username, subscription.get("endpoint"), ok, status
+
+    results = await asyncio.gather(*(deliver(entry) for entry in delivery_jobs), return_exceptions=False) if delivery_jobs else []
+    sent = sum(1 for item in results if item[2])
+    failed = len(results) - sent
+    removed_endpoints = {item[1] for item in results if not item[2] and item[3] in (404, 410)}
+    if removed_endpoints:
+        for username, entries in list(subscriptions.items()):
+            subscriptions[username] = [item for item in entries if item.get("endpoint") not in removed_endpoints]
+            if not subscriptions[username]:
+                subscriptions.pop(username, None)
+        _save_push_subscriptions(subscriptions)
 
     history = _load_push_history()
     history.append({"id": notification_id, "title": title, "message": message, "url": url,
-                    "target": target_label, "recipients": len(recipients), "devices": devices,
+                    "target": target_label, "recipients": len(recipients), "devices": len(delivery_jobs),
                     "sent": sent, "failed": failed, "created": now, "inbox_saved": len(recipients),
                     "push_error": push_error})
     _save_push_history(history)
     _audit_event("Admin announcement sent", request, actor="__admin__", category="admin_action",
                  details={"target": target_label, "recipients": len(recipients), "push_sent": sent, "push_failed": failed})
-    return aiohttp.web.json_response({"ok": True, "recipients": len(recipients), "devices": devices,
+    return aiohttp.web.json_response({"ok": True, "recipients": len(recipients), "devices": len(delivery_jobs),
                                       "sent": sent, "failed": failed, "inbox_saved": len(recipients),
-                                      "push_error": push_error}, headers={"Cache-Control": "no-store"})
+                                      "push_error": push_error})
 
 
 # User Auth APIs
@@ -4945,8 +4389,8 @@ async def api_register(request):
         return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=403)
     u = str(body.get("username", "")).strip().lower()
     p = str(body.get("password", "")).strip()
-    if not u or len(u) < 3 or len(u) > 32 or not re.fullmatch(r"[a-z0-9_.-]+", u) or len(p) < 12 or u in {"admin", "__admin__"}:
-        return aiohttp.web.json_response({"ok": False, "error": "Username is invalid or password must contain at least 12 characters"}, status=400)
+    if not u or len(u) < 3 or len(u) > 32 or not re.fullmatch(r"[a-z0-9_.-]+", u) or len(p) < 4 or u in {"admin", "__admin__"}:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid username or password"})
     users = load_users()
     if u in users:
         return aiohttp.web.json_response({"ok": False, "error": "Username already exists"})
@@ -4964,9 +4408,10 @@ async def api_register(request):
     }
     save_users(users)
     _audit_event("Account registered", request, actor=u, category="authentication", details={"username": u})
-    device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
-    token = _create_auth_session(u, False, request, device_key)
+    token = _make_session_token()
+    _sessions[token] = {"username": u, "is_admin": False, "created": time.time()}
     response = aiohttp.web.json_response({"ok": True, "signed_in": True})
+    device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
     _record_presence_for_device(u, request, device_key)
     _set_presence_device_cookie(response, request, device_key)
     _set_admin_session_cookie(response, request, token)
@@ -4992,19 +4437,9 @@ async def api_login(request):
     p = str(body.get("password", "")).strip()
     users = load_users()
     user_rec = users.get(u)
-    password_ok, legacy_hash = _verify_password_hash(p, (user_rec or {}).get("password"))
-    if not user_rec or not password_ok:
-        attempt_count = _record_auth_attempt("customer_login", ip, u, succeeded=False)
-        _audit_event("Failed customer sign-in", request, actor=u or "anonymous", category="authentication", details={"username": u, "recent_failures": attempt_count})
-        if attempt_count >= 5:
-            _alert_admin_security("Repeated customer login failures", f"Repeated failed sign-in attempts for @{u or 'unknown'} from {ip}. Review Security and Audit Logs.", request, "customer-login:" + ip + ":" + (u or "unknown"), {"username": u, "failures": attempt_count})
-        if attempt_count >= 12:
-            return aiohttp.web.json_response({"ok": False, "error": "Too many sign-in attempts. Try again later."}, status=429, headers={"Retry-After": "600", "Cache-Control": "no-store"})
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"}, status=401)
-    _record_auth_attempt("customer_login", ip, u, succeeded=True)
-    if legacy_hash:
-        user_rec["password"] = _hash_password(p)
-        user_rec["password_hash_upgraded_at"] = time.time()
+    if not user_rec or user_rec.get("password") != _hash_password(p):
+        _audit_event("Failed customer sign-in", request, actor=u or "anonymous", category="authentication", details={"username": u})
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
     if user_rec.get("device_ban"):
         _audit_event("Blocked sign-in: permanent device/account block", request, actor=u, category="security", details={"reason": str((user_rec.get("device_ban") or {}).get("reason") or "Device ban")[:200]})
         return aiohttp.web.json_response({"ok": False, "banned": True, "error": "This account is permanently blocked by the site administrator."}, status=403)
@@ -5017,17 +4452,15 @@ async def api_login(request):
             _audit_event("Blocked sign-in: account ban", request, actor=u, category="security", details={"reason": str(ban.get("reason") or "")[:200]})
             return aiohttp.web.json_response({"ok": False, "error": f"This account is suspended {until}. Reason: {str(ban.get('reason') or 'No reason provided')[:200]}"}, status=403)
         user_rec.pop("ban", None)
-    previous_login_ip = str(user_rec.get("last_login_ip") or "")
-    if previous_login_ip and previous_login_ip != ip:
-        _alert_admin_security("Customer login from a new network", f"@{u} signed in from a new network address ({ip}); previous successful network was {previous_login_ip}.", request, "customer-new-ip:" + u + ":" + ip, {"username": u, "new_ip": ip, "previous_ip": previous_login_ip}, cooldown=3600)
     user_rec["last_login"] = time.time()
     user_rec["last_login_ip"] = ip
     user_rec["last_login_user_agent"] = str(request.headers.get("User-Agent", "") or "")[:500]
     save_users(users)
-    device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
-    tok = _create_auth_session(u, False, request, device_key)
+    tok = _make_session_token()
+    _sessions[tok] = {"username": u, "is_admin": False, "created": time.time()}
     _audit_event("Customer signed in", request, actor=u, category="authentication", details={"username": u})
     response = aiohttp.web.json_response({"ok": True})
+    device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
     _record_presence_for_device(u, request, device_key)
     _set_presence_device_cookie(response, request, device_key)
     _set_admin_session_cookie(response, request, tok)
@@ -5036,8 +4469,8 @@ async def api_login(request):
 
 async def api_logout(request):
     tok = request.cookies.get("session")
-    if tok:
-        _revoke_session(tok, "logout")
+    if tok and tok in _sessions:
+        del _sessions[tok]
     resp = aiohttp.web.json_response({"ok": True})
     resp.del_cookie("session")
     return resp
@@ -5050,11 +4483,15 @@ async def api_me(request):
     users = load_users()
     user_rec = users.get(s["username"], {})
     if user_rec.get("device_ban") or _is_device_banned(_presence_cookie_key(request)):
-        _revoke_user_sessions(s.get("username"), except_token="")
+        for token, session_data in list(_sessions.items()):
+            if session_data.get("username") == s.get("username"):
+                _sessions.pop(token, None)
         return aiohttp.web.json_response({"ok": False, "banned": True, "error": "Account/device access is permanently blocked."}, status=403)
     ban = user_rec.get("ban") or {}
     if ban and (ban.get("type") == "permanent" or float(ban.get("until") or 0) > time.time()):
-        _revoke_user_sessions(s.get("username"), except_token="")
+        for token, session_data in list(_sessions.items()):
+            if session_data.get("username") == s.get("username"):
+                _sessions.pop(token, None)
         return aiohttp.web.json_response({"ok": False, "error": "Account suspended"}, status=403)
     return aiohttp.web.json_response({
         "ok": True,
@@ -5063,172 +4500,6 @@ async def api_me(request):
         "credits": user_rec.get("credits", 0),
         "guilds": user_rec.get("guilds", []),
     })
-
-
-async def api_user_sessions(request):
-    session = _current_user(request)
-    if not session or session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Customer login required"}, status=401)
-    username = str(session.get("username") or "")
-    now = time.time()
-    current_device_hash = str(session.get("device_hash") or "")
-    with _db_connect() as conn:
-        rows = conn.execute(
-            "SELECT session_id,created_at,last_activity,expires_at,ip,user_agent,device_hash,revoked_at "
-            "FROM auth_sessions WHERE lower(username)=lower(?) AND is_admin=0 "
-            "ORDER BY last_activity DESC LIMIT 250", (username,)
-        ).fetchall()
-
-    # Present one row per stable device cookie, not one row per login event.
-    # Different devices remain distinct even when they share the same public IP.
-    grouped = {}
-    for row in rows:
-        if float(row["revoked_at"] or 0):
-            continue
-        if now >= float(row["expires_at"] or 0) or now - float(row["last_activity"] or 0) > CUSTOMER_SESSION_IDLE_TIMEOUT:
-            continue
-        device_hash = str(row["device_hash"] or "")
-        group_key = device_hash or ("legacy-session:" + str(row["session_id"]))
-        item = grouped.get(group_key)
-        current = str(row["session_id"]) == str(session.get("session_id") or "")
-        if item is None:
-            public_device_id = hashlib.sha256((username.casefold() + "|" + group_key).encode("utf-8")).hexdigest()
-            grouped[group_key] = {
-                "device_id": public_device_id,
-                "created_at": float(row["created_at"] or now),
-                "last_activity": float(row["last_activity"] or 0),
-                "ip": str(row["ip"] or ""),
-                "device": _browser_label(row["user_agent"]),
-                "user_agent": str(row["user_agent"] or ""),
-                "active_sessions": 1,
-                "current": current,
-                "_device_hash": device_hash,
-            }
-        else:
-            item["created_at"] = min(float(item["created_at"]), float(row["created_at"] or now))
-            item["active_sessions"] += 1
-            if float(row["last_activity"] or 0) > float(item["last_activity"] or 0):
-                item["last_activity"] = float(row["last_activity"] or 0)
-                item["ip"] = str(row["ip"] or "")
-                item["device"] = _browser_label(row["user_agent"])
-                item["user_agent"] = str(row["user_agent"] or "")
-            item["current"] = bool(item["current"] or current)
-
-    items = []
-    for item in grouped.values():
-        stored_device_hash = item.pop("_device_hash", "")
-        item["current_device"] = bool((current_device_hash and stored_device_hash == current_device_hash) or item.get("current"))
-        items.append(item)
-    items.sort(key=lambda item: (not item["current_device"], -float(item["last_activity"] or 0)))
-    return aiohttp.web.json_response({"ok": True, "sessions": items, "device_count": len(items)}, headers={"Cache-Control": "no-store"})
-
-
-async def api_user_sessions_revoke(request):
-    session = _current_user(request)
-    if not session or session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Customer login required"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    username = str(session.get("username") or "")
-    current_device_hash = str(session.get("device_hash") or "")
-    now = time.time()
-
-    if body.get("all_others"):
-        removed = 0
-        with _db_connect() as conn:
-            if current_device_hash:
-                cur = conn.execute(
-                    "UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND is_admin=0 "
-                    "AND revoked_at=0 AND device_hash<>?", (now, username, current_device_hash)
-                )
-            else:
-                cur = conn.execute(
-                    "UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND is_admin=0 "
-                    "AND revoked_at=0 AND session_id<>?", (now, username, str(session.get("session_id") or ""))
-                )
-            removed = cur.rowcount
-        for token, data in list(_sessions.items()):
-            if str(data.get("username") or "").casefold() != username.casefold():
-                continue
-            if current_device_hash and str(data.get("device_hash") or "") == current_device_hash:
-                continue
-            if not current_device_hash and data.get("session_id") == session.get("session_id"):
-                continue
-            _sessions.pop(token, None)
-        _audit_event("Customer revoked other devices", request, actor=username, category="security", details={"sessions_revoked": removed})
-        return aiohttp.web.json_response({"ok": True, "revoked": removed})
-
-    # New clients revoke by grouped device ID; old clients may still send a
-    # single session_id during a rolling deployment.
-    device_id = str(body.get("device_id") or "").strip()
-    if device_id:
-        with _db_connect() as conn:
-            candidates = conn.execute(
-                "SELECT session_id,device_hash FROM auth_sessions WHERE lower(username)=lower(?) AND is_admin=0 "
-                "AND revoked_at=0", (username,)
-            ).fetchall()
-            target_hash = ""
-            target_legacy_session = ""
-            for candidate in candidates:
-                candidate_hash = str(candidate["device_hash"] or "")
-                group_key = candidate_hash or ("legacy-session:" + str(candidate["session_id"]))
-                public_id = hashlib.sha256((username.casefold() + "|" + group_key).encode("utf-8")).hexdigest()
-                if hmac.compare_digest(public_id, device_id):
-                    target_hash = candidate_hash
-                    target_legacy_session = str(candidate["session_id"])
-                    break
-            if not target_hash and not target_legacy_session:
-                return aiohttp.web.json_response({"ok": False, "error": "Device not found or already signed out"}, status=404)
-            if target_hash and current_device_hash and hmac.compare_digest(target_hash, current_device_hash):
-                return aiohttp.web.json_response({"ok": False, "error": "You cannot revoke the device currently in use"}, status=400)
-            if not target_hash and target_legacy_session == str(session.get("session_id") or ""):
-                return aiohttp.web.json_response({"ok": False, "error": "You cannot revoke the device currently in use"}, status=400)
-            if target_hash:
-                cur = conn.execute(
-                    "UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND is_admin=0 "
-                    "AND device_hash=? AND revoked_at=0", (now, username, target_hash)
-                )
-                revoked_rows = conn.execute(
-                    "SELECT session_id FROM auth_sessions WHERE lower(username)=lower(?) AND is_admin=0 AND device_hash=?",
-                    (username, target_hash)
-                ).fetchall()
-            else:
-                cur = conn.execute(
-                    "UPDATE auth_sessions SET revoked_at=? WHERE lower(username)=lower(?) AND is_admin=0 "
-                    "AND session_id=? AND revoked_at=0", (now, username, target_legacy_session)
-                )
-                revoked_rows = [{"session_id": target_legacy_session}]
-            removed = cur.rowcount
-        revoked_ids = {str(row["session_id"]) for row in revoked_rows}
-        for token, data in list(_sessions.items()):
-            if str(data.get("username") or "").casefold() == username.casefold() and str(data.get("session_id") or "") in revoked_ids:
-                _sessions.pop(token, None)
-        _audit_event("Customer revoked device session", request, actor=username, category="security", details={"sessions_revoked": removed})
-        return aiohttp.web.json_response({"ok": True, "revoked": removed})
-
-    session_id = str(body.get("session_id") or "")
-    if not session_id or session_id == session.get("session_id"):
-        return aiohttp.web.json_response({"ok": False, "error": "Choose another session"}, status=400)
-    with _db_connect() as conn:
-        cur = conn.execute("UPDATE auth_sessions SET revoked_at=? WHERE session_id=? AND lower(username)=lower(?) AND is_admin=0 AND revoked_at=0", (now, session_id, username))
-    for token, data in list(_sessions.items()):
-        if data.get("session_id") == session_id and str(data.get("username") or "").casefold() == username.casefold():
-            _sessions.pop(token, None)
-    return aiohttp.web.json_response({"ok": True, "revoked": cur.rowcount})
-
-
-async def api_user_credit_ledger(request):
-    session = _current_user(request)
-    if not session or session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Customer login required"}, status=401)
-    with _db_connect() as conn:
-        rows = [dict(row) for row in conn.execute("SELECT reference,delta,balance_after,reason,created_at,metadata_json FROM credit_ledger WHERE lower(username)=lower(?) ORDER BY created_at DESC LIMIT 100", (str(session.get("username") or ""),)).fetchall()]
-    for row in rows:
-        try: row["metadata"] = json.loads(row.pop("metadata_json") or "{}")
-        except ValueError: row["metadata"] = {}
-    return aiohttp.web.json_response({"ok": True, "entries": rows}, headers={"Cache-Control": "no-store"})
 
 
 async def api_public_config(request):
@@ -5251,36 +4522,32 @@ async def api_public_config(request):
 async def api_user_create_coupon(request):
     s = _current_user(request)
     if not s:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
     body = await request.json()
     try:
         credits = int(body.get("credits", 0))
     except (TypeError, ValueError):
         credits = 0
     if credits < 1 or credits > 100:
-        return aiohttp.web.json_response({"ok": False, "error": "Choose between 1 and 100 credits"}, status=400)
-    username = str(s["username"])
-    def mutate(current):
-        users = current[USERS_FILE]
-        coupons = current[COUPONS_FILE]
-        user = users.get(username)
-        if not user or int(user.get("credits", 0) or 0) < credits:
-            raise ValueError("Not enough credits")
-        code = _generate_premium_coupon_code(coupons)
-        now = time.time()
-        balance = int(user.get("credits", 0)) - credits
-        user["credits"] = balance
-        coupons[code] = {"credits": credits, "created": now, "created_by": username, "used_by": None}
-        ledger = [{"reference": "coupon-create:" + code, "username": username, "delta": -credits,
-                   "balance_after": balance, "reason": "Created redeem coupon", "created_at": now,
-                   "metadata": {"coupon_code": code}}]
-        return {"code": code, "credits": credits, "new_balance": balance}, {USERS_FILE: users, COUPONS_FILE: coupons}, ledger
-    try:
-        result = _atomic_json_update({USERS_FILE: {}, COUPONS_FILE: {}}, mutate)
-    except ValueError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
-    _audit_event("Customer created a redeem coupon", request, actor=username, category="user_action", details={"credits": credits, "coupon_reference": hashlib.sha256(result["code"].encode()).hexdigest()[:12]})
-    return aiohttp.web.json_response({"ok": True, **result})
+        return aiohttp.web.json_response({"ok": False, "error": "Choose between 1 and 100 credits"})
+    users = load_users()
+    user = users.get(s["username"])
+    if not user or int(user.get("credits", 0)) < credits:
+        return aiohttp.web.json_response({"ok": False, "error": "Not enough credits"})
+    coupons = load_coupons()
+    code = "JXE-" + secrets.token_hex(4).upper()
+    while code in coupons:
+        code = "JXE-" + secrets.token_hex(4).upper()
+    user["credits"] = int(user.get("credits", 0)) - credits
+    coupons[code] = {
+        "credits": credits,
+        "created": time.time(),
+        "created_by": s["username"],
+        "used_by": None,
+    }
+    save_users(users)
+    save_coupons(coupons)
+    return aiohttp.web.json_response({"ok": True, "code": code, "credits": credits, "new_balance": user["credits"]})
 
 
 async def api_user_coupon_history(request):
@@ -5308,26 +4575,28 @@ async def api_user_payment_create(request):
         credits = 0
     order_id = str(body.get("order_id", "")).strip()
     if credits < 1 or credits > 500:
-        return aiohttp.web.json_response({"ok": False, "error": "Choose between 1 and 500 credits"}, status=400)
+        return aiohttp.web.json_response({"ok": False, "error": "Choose between 1 and 500 credits"})
     if len(order_id) < 6 or len(order_id) > 100:
-        return aiohttp.web.json_response({"ok": False, "error": "Enter a valid Binance Pay order ID"}, status=400)
+        return aiohttp.web.json_response({"ok": False, "error": "Enter a valid Binance Pay order ID"})
     settings = load_site_settings()
     if not settings["payment_id"]:
-        return aiohttp.web.json_response({"ok": False, "error": "Binance ID (BUID), email or phone is not configured yet. Contact support."}, status=400)
-    payment = {"id": secrets.token_hex(10), "username": s["username"], "credits": credits,
-               "amount_usdt": round(float(credits), 2), "order_id": order_id,
-               "payment_id": settings["payment_id"], "status": "pending",
-               "note": "Payment submitted. Waiting for admin approval.", "created": time.time()}
-    def mutate(current):
-        payments = current[PAYMENTS_FILE]
-        if any(str(item.get("order_id", "")).strip().casefold() == order_id.casefold() for item in payments):
-            raise ValueError("This Binance order ID has already been submitted")
-        payments.append(payment)
-        return dict(payment), {PAYMENTS_FILE: payments}, []
-    try:
-        payment = _atomic_json_update({PAYMENTS_FILE: []}, mutate)
-    except ValueError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=409)
+        return aiohttp.web.json_response({"ok": False, "error": "Binance ID (BUID), email or phone is not configured yet. Contact support."})
+    payments = load_payments()
+    if any(str(item.get("order_id", "")).strip().lower() == order_id.lower() for item in payments):
+        return aiohttp.web.json_response({"ok": False, "error": "This Binance order ID has already been submitted"})
+    payment = {
+        "id": secrets.token_hex(10),
+        "username": s["username"],
+        "credits": credits,
+        "amount_usdt": round(float(credits), 2),
+        "order_id": order_id,
+        "payment_id": settings["payment_id"],
+        "status": "pending",
+        "note": "Payment submitted. Waiting for admin approval.",
+        "created": time.time(),
+    }
+    payments.append(payment)
+    save_payments(payments)
     admin_message = f"@{s['username']} submitted {credits} credits ({payment['amount_usdt']:.2f} USDT). Tap to review and verify."
     admin_push = await _send_push_to_account("__admin__", "New Payment Request", admin_message, "/admin-panel#page-payments", payment["id"])
     payment["admin_alert_sent"] = int(admin_push.get("sent", 0))
@@ -5419,107 +4688,69 @@ async def api_user_support_list(request):
 async def api_redeem(request):
     s = _current_user(request)
     if not s:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
     body = await request.json()
     code = str(body.get("code", "")).strip().upper()
-    if not code or len(code) > 100:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid or expired coupon"}, status=400)
-    username = str(s["username"])
-    def mutate(current):
-        coupons = current[COUPONS_FILE]
-        users = current[USERS_FILE]
-        coupon = coupons.get(code)
-        if not coupon or coupon.get("used_by"):
-            raise ValueError("Invalid or expired coupon")
-        user = users.get(username)
-        if not user or user.get("is_admin"):
-            raise ValueError("Customer account not found")
-        credits = int(coupon.get("credits", 0) or 0)
-        if credits < 1:
-            raise ValueError("Coupon has an invalid credit value")
-        now = time.time()
-        user["credits"] = int(user.get("credits", 0) or 0) + credits
-        coupon["used_by"] = username
-        coupon["used_at"] = now
-        ledger = [{"reference": "coupon-redeem:" + code, "username": username, "delta": credits,
-                   "balance_after": int(user["credits"]), "reason": "Redeemed coupon", "created_at": now,
-                   "metadata": {"coupon_code": code}}]
-        return {"credits_added": credits, "new_balance": int(user["credits"])}, {COUPONS_FILE: coupons, USERS_FILE: users}, ledger
-    try:
-        result = _atomic_json_update({COUPONS_FILE: {}, USERS_FILE: {}}, mutate)
-    except ValueError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=409)
-    _audit_event("Customer redeemed coupon", request, actor=username, category="user_action", details={"credits_added": result["credits_added"], "coupon_ref": hashlib.sha256(code.encode()).hexdigest()[:12]})
-    return aiohttp.web.json_response({"ok": True, **result})
+    coupons = load_coupons()
+    if code not in coupons or coupons[code].get("used_by"):
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid or expired coupon"})
+    credits = coupons[code].get("credits", 0)
+    coupons[code]["used_by"] = s["username"]
+    coupons[code]["used_at"] = time.time()
+    save_coupons(coupons)
+    users = load_users()
+    users[s["username"]]["credits"] = users[s["username"]].get("credits", 0) + credits
+    save_users(users)
+    return aiohttp.web.json_response({"ok": True, "credits_added": credits, "new_balance": users[s["username"]]["credits"]})
 
 
 async def api_start_guild(request):
-    session = _current_user(request)
-    if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    body = await request.json()
     guild_id = str(body.get("clan_id") or body.get("guild_id", "")).strip()
-    try:
-        count = int(body.get("count", 4))
-    except (TypeError, ValueError):
-        count = 0
+    count = int(body.get("count", 4))
     region = str(body.get("region", "BD")).upper()
     if count != 4:
-        return aiohttp.web.json_response({"ok": False, "error": "A launch always contains exactly 4 bots"}, status=400)
+        return aiohttp.web.json_response({"ok": False, "error": "A launch always contains exactly 4 bots"})
     settings = load_site_settings()
     if region not in settings["enabled_regions"]:
-        return aiohttp.web.json_response({"ok": False, "error": "This region is currently unavailable"}, status=400)
-    if not guild_id or not guild_id.isdigit():
-        return aiohttp.web.json_response({"ok": False, "error": "A valid numeric Guild / Clan ID is required"}, status=400)
+        return aiohttp.web.json_response({"ok": False, "error": "This region is currently unavailable"})
+    if not guild_id:
+        return aiohttp.web.json_response({"ok": False, "error": "Guild / Clan ID is required"})
     if bot_state.creating:
-        return aiohttp.web.json_response({"ok": False, "error": "Another squad launch is already in progress. Wait a moment and retry."}, status=409)
-    username = str(session.get("username") or "")
+        return aiohttp.web.json_response({"ok": False, "error": "Another squad launch is already in progress. Wait a moment and retry."})
+    users = load_users()
+    u = users.get(s["username"])
+    if not u or int(u.get("credits", 0)) < 1:
+        return aiohttp.web.json_response({"ok": False, "error": f"Insufficient credits (Need 1, Have {int((u or {}).get('credits', 0))})"})
+    credits_before = int(u.get("credits", 0))
+    u["credits"] = credits_before - 1
     launch_time = time.time()
     launch_ip = _get_client_ip(request)
     launch_ua = str(request.headers.get("User-Agent", "") or "")[:500]
     launch_id = secrets.token_hex(8)
-    launch_record = {
-        "launch_id": launch_id, "guild_id": guild_id, "clan_id": guild_id,
-        "guild_name": str(body.get("guild_name") or "")[:80], "count": 4, "credit_cost": 1,
-        "region": region, "status": "started", "at": launch_time,
-        "source_ip": "" if _is_owner_ip(launch_ip) else launch_ip, "user_agent": launch_ua,
-    }
-    def mutate(current):
-        users = current[USERS_FILE]
-        user = users.get(username)
-        if not user or user.get("is_admin"):
-            raise LookupError("Customer account not found")
-        before = int(user.get("credits", 0) or 0)
-        if before < 1:
-            raise ValueError(f"Insufficient credits (Need 1, Have {before})")
-        after = before - 1
-        user["credits"] = after
-        launch_record["credits_before"] = before
-        launch_record["credits_after"] = after
-        user.setdefault("guilds", []).append(dict(launch_record))
-        ledger = [{"reference": "launch-charge:" + launch_id, "username": username, "delta": -1,
-                   "balance_after": after, "reason": "4-bot squad launch", "created_at": launch_time,
-                   "metadata": {"launch_id": launch_id, "guild_id": guild_id, "region": region}}]
-        return {"credits_left": after, "launch": dict(launch_record)}, {USERS_FILE: users}, ledger
-    try:
-        charged = _atomic_json_update({USERS_FILE: {}}, mutate)
-    except LookupError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=404)
-    except ValueError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=402)
-    _persist_launch_history(username, charged["launch"])
-    _audit_event("Guild launch requested", request, actor=username, category="launch", details={"launch_id": launch_id, "guild_id": guild_id, "region": region, "bot_count": 4, "credit_cost": 1})
-    try:
-        asyncio.create_task(create_four_accounts(region, guild_id, count, "MTX", owner_username=username, launch_id=launch_id))
-    except RuntimeError:
-        _audit_event("Guild launch worker could not be scheduled", request, actor=username, category="launch", details={"launch_id": launch_id})
-        return aiohttp.web.json_response({"ok": False, "error": "Launch worker is unavailable. Contact support with launch ID " + launch_id, "launch_id": launch_id}, status=503)
-    return aiohttp.web.json_response({"ok": True, "credits_left": charged["credits_left"], "launch_id": launch_id})
+    u.setdefault("guilds", []).append({
+        "launch_id": launch_id,
+        "guild_id": guild_id,
+        "clan_id": guild_id,
+        "guild_name": str(body.get("guild_name") or "")[:80],
+        "count": 4,
+        "credit_cost": 1,
+        "credits_before": credits_before,
+        "credits_after": u["credits"],
+        "region": region,
+        "status": "started",
+        "at": launch_time,
+        "source_ip": "" if _is_owner_ip(launch_ip) else launch_ip,
+        "user_agent": launch_ua,
+    })
+    save_users(users)
+    _persist_launch_history(s["username"], u["guilds"][-1])
+    _audit_event("Guild launch requested", request, actor=s["username"], category="launch", details={"launch_id": launch_id, "guild_id": guild_id, "region": region, "bot_count": 4, "credit_cost": 1})
+    asyncio.create_task(create_four_accounts(region, guild_id, count, "MTX", owner_username=s["username"], launch_id=launch_id))
+    return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"]})
 
 
 async def api_teams(request):
@@ -5862,21 +5093,16 @@ async def api_change_password(request):
     new_pw = str(body.get("new_password", "")).strip()
     if not old_pw or not new_pw:
         return aiohttp.web.json_response({"ok": False, "error": "Password required"})
-    if len(new_pw) < 12:
-        return aiohttp.web.json_response({"ok": False, "error": "New password must contain at least 12 characters"}, status=400)
+    if len(new_pw) < 4:
+        return aiohttp.web.json_response({"ok": False, "error": "New password too short (min 4)"})
     users = load_users()
     u = users.get(s["username"])
-    valid_old, _legacy = _verify_password_hash(old_pw, (u or {}).get("password"))
-    if not u or not valid_old:
-        return aiohttp.web.json_response({"ok": False, "error": "Incorrect current password"}, status=403)
+    if not u or u.get("password") != _hash_password(old_pw):
+        return aiohttp.web.json_response({"ok": False, "error": "Incorrect current password"})
     u["password"] = _hash_password(new_pw)
-    u["password_changed_at"] = time.time()
     users[s["username"]] = u
     save_users(users)
-    current_token = request.cookies.get("session") or ""
-    revoked = _revoke_user_sessions(s["username"], except_token=current_token)
-    _audit_event("Customer password changed; other sessions revoked", request, actor=s["username"], category="security", details={"other_sessions_revoked": revoked})
-    return aiohttp.web.json_response({"ok": True, "other_sessions_revoked": revoked})
+    return aiohttp.web.json_response({"ok": True})
 
 
 async def api_squad_info(request):
@@ -6252,7 +5478,7 @@ def _pick_clan_auth_candidates_for_guild(clan_id: str, region: str = "BD") -> Li
         if key not in seen:
             seen.add(key)
             broad_fallback.append((token, server_url, server_time))
-    return fresh_targeted + fallback_targeted + broad_fallback
+    return fresh_targeted + broad_fallback + fallback_targeted
 
 
 def _pick_clan_auth(region: str = "BD") -> Tuple[str, str]:
@@ -6400,7 +5626,7 @@ async def _fetch_clan_info_live_unlocked(clan_id: str, region: str = "BD") -> di
     sync_ok = False
     expected_member_groups = _clan_expected_member_key_groups(cid)
     cands = _pick_clan_auth_candidates_for_guild(cid, region)
-    candidate_limit = min(len(cands), max(8, min(80, len(expected_member_groups) + 8)))
+    candidate_limit = min(len(cands), max(4, min(24, len(expected_member_groups) + 4)))
     if cands:
         try:
             req_msg = infoClan_pb2.GuildReq()
@@ -6581,14 +5807,7 @@ async def _fetch_clan_info_live_unlocked(clan_id: str, region: str = "BD") -> di
 
 
 async def api_clan_info(request):
-    session = _current_user(request)
-    if not session:
-        return aiohttp.web.json_response({"ok": False, "error": "Authentication required"}, status=401)
     clan_id = str(request.rel_url.query.get("clan_id", "")).strip()
-    if not session.get("is_admin"):
-        owned_clans = {str(team.get("clan_id") or "") for team in _teams_visible_to_session(load_all_team_files(), session)}
-        if clan_id not in owned_clans:
-            return aiohttp.web.json_response({"ok": False, "error": "Guild is not part of your account"}, status=403)
     region = str(request.rel_url.query.get("region", "BD")).strip() or "BD"
     force = request.rel_url.query.get("refresh") in ("1", "true", "yes")
     data = await fetch_clan_info_live(clan_id, region=region, force=force)
@@ -6644,18 +5863,12 @@ async def api_admin_login(request):
         password_ok = _verify_admin_password(password)
         otp_counter = _verify_admin_totp(otp) if password_ok else None
         if not password_ok or otp_counter is None:
-            recent_failures = _record_auth_attempt("admin_login", ip, "__admin__", succeeded=False)
             attempts, banned = _record_admin_login_failure(ip)
             _audit_event("Admin login failed", request, actor="anonymous", category="security", details={"attempt": attempts, "ip_blocked": banned, "device": _browser_label(str(request.headers.get("User-Agent", "") or ""))})
-            if recent_failures >= 2:
-                _alert_admin_security("Repeated admin login failures", f"Repeated failed owner login attempts from {ip} · {_browser_label(str(request.headers.get('User-Agent','') or ''))}.", request, "admin-login:" + ip, {"failures": recent_failures, "ip": ip}, cooldown=300)
             message = ("This IP is permanently blocked after three failed attempts." if banned
                        else f"Incorrect password or security code. Attempt {attempts}/3.")
             return aiohttp.web.json_response({"ok": False, "banned": banned, "error": message}, status=403 if banned else 401)
-        if not _consume_admin_totp_counter(otp_counter):
-            _record_auth_attempt("admin_login", ip, "__admin__", succeeded=False)
-            return aiohttp.web.json_response({"ok": False, "banned": False, "error": "Authenticator code has already been used. Wait for the next code."}, status=403)
-        _record_auth_attempt("admin_login", ip, "__admin__", succeeded=True)
+        _consume_admin_totp_counter(otp_counter)
         _clear_admin_login_failures(ip)
         ua = str(request.headers.get("User-Agent", "") or "")[:500]
         known_client = _admin_client_seen(ip, ua)
@@ -6665,10 +5878,9 @@ async def api_admin_login(request):
             message = f"Admin panel login from {ip} · {_browser_label(ua)}. Review Security and Audit Logs."
             notification_id = _create_user_notification("__admin__", title, message, "/admin-panel#page-security")
             await _send_push_to_account("__admin__", title, message, "/admin-panel#page-security", notification_id)
-        device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
-        token = _create_auth_session("__admin__", True, request, device_key)
+        token = _make_session_token()
+        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp"}
         resp = aiohttp.web.json_response({"ok": True, "new_client": not known_client})
-        _set_presence_device_cookie(resp, request, device_key)
         _set_admin_session_cookie(resp, request, token)
         return resp
     except Exception:
@@ -6695,7 +5907,6 @@ async def api_admin_security_status(request):
         site_bans = [dict(row) for row in conn.execute("SELECT ip,reason,banned_at,banned_by,username,user_agent FROM ip_bans" + exclusion + " ORDER BY banned_at DESC LIMIT 300", owner_ips).fetchall()]
         known_clients = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen FROM known_admin_clients" + exclusion + " ORDER BY last_seen DESC LIMIT 30", owner_ips).fetchall()]
         page_alerts = [dict(row) for row in conn.execute("SELECT ip,user_agent,first_seen,last_seen,last_alert_at,visit_count FROM admin_login_page_alerts" + exclusion + " ORDER BY last_seen DESC LIMIT 50", owner_ips).fetchall()]
-        trusted_devices = [dict(row) for row in conn.execute("SELECT device_id,label,ip,user_agent,first_seen,last_seen,trusted_at,revoked_at,device_hash FROM admin_trusted_devices ORDER BY last_seen DESC LIMIT 100").fetchall()]
         device_bans = [dict(row) for row in conn.execute("SELECT username,MAX(ip) AS ip,MAX(reason) AS reason,MAX(banned_at) AS banned_at,COUNT(*) AS device_count FROM device_bans GROUP BY username ORDER BY MAX(banned_at) DESC LIMIT 150").fetchall()]
         if owner_ips:
             device_bans = [item for item in device_bans if not _is_owner_ip(str(item.get("ip") or ""))]
@@ -6703,96 +5914,14 @@ async def api_admin_security_status(request):
         item["device"] = _browser_label(item.get("user_agent", ""))
     for item in page_alerts:
         item["device"] = _browser_label(item.get("user_agent", ""))
-    current_device_hash = str(session.get("device_hash") or "")
-    for item in trusted_devices:
-        item["device"] = _browser_label(item.get("user_agent", ""))
-        item["current"] = bool(current_device_hash and hmac.compare_digest(str(item.get("device_hash") or ""), current_device_hash))
-        item.pop("device_hash", None)
-    await _enrich_ip_locations(bans + site_bans + known_clients + page_alerts + trusted_devices)
+    await _enrich_ip_locations(bans + site_bans + known_clients + page_alerts)
     return aiohttp.web.json_response({"ok": True, "two_factor": _admin_security_ready(),
-                                      "customer_password_hashing": "PBKDF2-SHA256 · 600,000 iterations",
-                                      "audit_hmac_protected": bool(_audit_chain_key()),
-                                      "audit_chain_key_id": _audit_chain_key_id(),
-                                      "session_idle_timeout_minutes": {"customer": int(CUSTOMER_SESSION_IDLE_TIMEOUT / 60), "admin": int(ADMIN_SESSION_IDLE_TIMEOUT / 60)},
                                       "password_changed_at": float(record.get("password_changed_at") or 0),
                                       "permanent_ip_bans": bans[:200],
                                       "site_ip_bans": site_bans,
                                       "device_bans": device_bans,
-                                      "trusted_devices": trusted_devices,
                                       "known_admin_clients": known_clients,
                                       "admin_login_page_visits": page_alerts})
-
-
-async def api_admin_security_reauth(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Admin login required"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    otp = str(body.get("otp") or "").strip()
-    counter = _verify_admin_totp(otp)
-    if counter is None:
-        ip = _get_client_ip(request)
-        attempts = _record_auth_attempt("admin_reauth", ip, session.get("session_id") or "admin", succeeded=False)
-        _audit_event("Sensitive action re-authentication failed", request, actor="__admin__", category="security", details={"recent_failures": attempts})
-        if attempts >= 3:
-            _alert_admin_security("Repeated failed sensitive-action verification", f"Several invalid Authenticator codes were entered for sensitive admin actions from {ip}.", request, "admin-reauth:" + str(session.get("session_id") or ip), {"failures": attempts}, cooldown=300)
-        return aiohttp.web.json_response({"ok": False, "error": "Authenticator code is invalid or already used."}, status=403)
-    if not _consume_admin_totp_counter(counter):
-        _record_auth_attempt("admin_reauth", _get_client_ip(request), session.get("session_id") or "admin", succeeded=False)
-        return aiohttp.web.json_response({"ok": False, "error": "Authenticator code has already been used. Wait for the next code."}, status=403)
-    _record_auth_attempt("admin_reauth", _get_client_ip(request), session.get("session_id") or "admin", succeeded=True)
-    now = time.time()
-    with _db_connect() as conn:
-        conn.execute("DELETE FROM admin_reauth_grants WHERE expires_at<?", (now - 3600,))
-        conn.execute("INSERT INTO admin_reauth_grants(session_id,expires_at,uses_remaining,created_at) VALUES(?,?,5,?) "
-                     "ON CONFLICT(session_id) DO UPDATE SET expires_at=excluded.expires_at,uses_remaining=5,created_at=excluded.created_at",
-                     (str(session.get("session_id") or ""), now + 90, now))
-    _audit_event("Sensitive admin action re-authenticated", request, actor="__admin__", category="security", details={"valid_for_seconds": 90, "max_actions": 5})
-    return aiohttp.web.json_response({"ok": True, "expires_in": 90, "remaining_actions": 5}, headers={"Cache-Control": "no-store"})
-
-
-async def api_admin_security_device_revoke(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    device_id = str(body.get("device_id") or "").strip()[:80]
-    if not device_id:
-        return aiohttp.web.json_response({"ok": False, "error": "Choose a trusted device"}, status=400)
-    now = time.time()
-    with _db_connect() as conn:
-        row = conn.execute("SELECT device_hash,label,ip FROM admin_trusted_devices WHERE device_id=?", (device_id,)).fetchone()
-        if not row:
-            return aiohttp.web.json_response({"ok": False, "error": "Trusted device not found"}, status=404)
-        device_hash = str(row["device_hash"] or "")
-        conn.execute("UPDATE admin_trusted_devices SET revoked_at=? WHERE device_id=?", (now, device_id))
-        conn.execute("UPDATE auth_sessions SET revoked_at=? WHERE device_hash=? AND is_admin=1 AND revoked_at=0", (now, device_hash))
-    revoked_sessions = 0
-    for token, data in list(_sessions.items()):
-        if data.get("is_admin") and str(data.get("device_hash") or "") == device_hash:
-            _sessions.pop(token, None)
-            revoked_sessions += 1
-    _audit_event("Admin trusted device revoked", request, actor="__admin__", category="security", details={"device_id": device_id, "device_label": str(row["label"] or ""), "sessions_revoked": revoked_sessions})
-    return aiohttp.web.json_response({"ok": True, "sessions_revoked": revoked_sessions})
-
-
-async def api_admin_audit_integrity(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    result = _verify_audit_chain()
-    if not result.get("valid"):
-        _alert_admin_security("Audit trail integrity warning", f"The audit hash chain did not verify. First invalid event: {result.get('first_invalid_event') or 'unknown'}. Review the database backup and audit history immediately.", request, "audit-integrity-failed", result, cooldown=300)
-        _audit_event("Audit integrity verification reported a mismatch", request, actor="__admin__", category="security", details={"first_invalid_event": result.get("first_invalid_event")})
-    else:
-        _audit_event("Audit trail integrity verified", request, actor="__admin__", category="security", details={"events": result.get("events"), "head": result.get("head")})
-    return aiohttp.web.json_response({"ok": bool(result.get("ok")), **result}, headers={"Cache-Control": "no-store"})
 
 
 async def api_admin_change_password(request):
@@ -6816,8 +5945,6 @@ async def api_admin_change_password(request):
             return aiohttp.web.json_response({"ok": False, "error": "Use at least 12 characters with uppercase, lowercase, number and symbol."}, status=400)
         if hmac.compare_digest(current_password, new_password):
             return aiohttp.web.json_response({"ok": False, "error": "Choose a different password."}, status=400)
-        if not _consume_admin_totp_counter(otp_counter):
-            return aiohttp.web.json_response({"ok": False, "error": "Authenticator code has already been used. Wait for the next code."}, status=403)
         record = _admin_password_hash(new_password)
         record["last_totp_counter"] = int(otp_counter)
         _save_json_file(ADMIN_SECURITY_FILE, record)
@@ -6828,11 +5955,10 @@ async def api_admin_change_password(request):
         # Password rotation invalidates every other admin session immediately.
         for old_token, data in list(_sessions.items()):
             if data.get("is_admin"):
-                _revoke_session(old_token, "admin password rotated")
-        device_key = _presence_cookie_key(request) or secrets.token_urlsafe(32)
-        token = _create_auth_session("__admin__", True, request, device_key)
+                _sessions.pop(old_token, None)
+        token = _make_session_token()
+        _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time(), "auth_level": "owner_totp"}
         resp = aiohttp.web.json_response({"ok": True, "message": "Admin password changed. The previous password is now invalid."})
-        _set_presence_device_cookie(resp, request, device_key)
         _set_admin_session_cookie(resp, request, token)
         return resp
     except Exception:
@@ -6987,11 +6113,10 @@ async def api_admin_audit_logs(request):
         offset = 0
     category = str(request.query.get("category") or "all").lower()
     search = str(request.query.get("q") or "").strip().lower()[:120]
-    # Admin audit view includes owner actions too; the endpoint is admin-only.
-    owner_ips = []
-    owner_placeholders = ""
-    clauses = []
-    args = []
+    owner_ips = sorted(_owner_ip_addresses())
+    owner_placeholders = ",".join("?" for _ in owner_ips)
+    clauses = [f"ip NOT IN ({owner_placeholders})"] if owner_ips else []
+    args = list(owner_ips)
     if category != "all":
         clauses.append("category=?")
         args.append(category)
@@ -7075,9 +6200,10 @@ async def api_admin_database_backups(request):
     os.makedirs(BACKUPS_DIR, exist_ok=True)
     files = []
     for name in os.listdir(BACKUPS_DIR):
-        path = _safe_database_backup_path(name)
-        if path and os.path.isfile(path):
-            files.append({"name": name, "size": os.path.getsize(path), "created": os.path.getmtime(path), "url": "/api/admin/database/backup/" + name})
+        if name.startswith("database-backup-") and name.endswith(".zip"):
+            path = os.path.join(BACKUPS_DIR, name)
+            if os.path.isfile(path):
+                files.append({"name": name, "size": os.path.getsize(path), "created": os.path.getmtime(path), "url": "/api/admin/database/backup/" + name})
     files.sort(key=lambda item: item["created"], reverse=True)
     return aiohttp.web.json_response({"ok": True, "backups": files[:50], "latest": files[0] if files else None}, headers={"Cache-Control": "no-store"})
 
@@ -7092,52 +6218,6 @@ async def api_admin_database_backup_create(request):
         return aiohttp.web.json_response({"ok": True, "backup": name, "backup_url": "/api/admin/database/backup/" + name, "bytes": os.path.getsize(path)})
     except Exception as exc:
         return aiohttp.web.json_response({"ok": False, "error": "Database backup failed: " + str(exc)[:180]}, status=500)
-
-
-_DATABASE_BACKUP_NAME_RE = re.compile(r"^database-backup-(?:manual|before-reset)-\d{8}-\d{6}-\d{6}\.zip$")
-
-
-def _safe_database_backup_path(name: str) -> Optional[str]:
-    """Resolve only generated backup ZIPs directly inside BACKUPS_DIR; never follow symlinks."""
-    candidate_name = str(name or "")
-    if not _DATABASE_BACKUP_NAME_RE.fullmatch(candidate_name):
-        return None
-    backup_root = os.path.realpath(BACKUPS_DIR)
-    candidate = os.path.join(BACKUPS_DIR, candidate_name)
-    if os.path.islink(candidate):
-        return None
-    resolved = os.path.realpath(candidate)
-    if os.path.dirname(resolved) != backup_root:
-        return None
-    return resolved
-
-
-async def api_admin_database_backup_delete(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
-    name = str(body.get("name") or "").strip()
-    confirmation = str((body or {}).get("confirmation") or "")
-    if confirmation != name or not name:
-        return aiohttp.web.json_response({"ok": False, "error": "Type the exact backup filename to confirm deletion."}, status=400)
-    path = _safe_database_backup_path(name)
-    if not path:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid or protected backup path."}, status=400)
-    if not os.path.isfile(path):
-        return aiohttp.web.json_response({"ok": False, "error": "Backup file not found."}, status=404)
-    try:
-        size = os.path.getsize(path)
-        await asyncio.to_thread(os.remove, path)
-        _audit_event("Deleted database backup", request, actor="__admin__", category="database", details={"backup": name, "bytes": size})
-        return aiohttp.web.json_response({"ok": True, "deleted": name, "bytes": size}, headers={"Cache-Control": "no-store"})
-    except OSError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": "Could not delete backup: " + str(exc)[:160]}, status=500)
 
 
 async def api_admin_database_status(request):
@@ -7161,14 +6241,12 @@ async def api_admin_database_status(request):
 
 
 async def api_admin_create_coupon(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
     try:
         body = await request.json()
     except Exception:
-        body = {}
-    if not isinstance(body, dict):
         body = {}
     try:
         credits = int(body.get("credits", 1))
@@ -7179,28 +6257,22 @@ async def api_admin_create_coupon(request):
         return aiohttp.web.json_response({"ok": False, "error": "Credits must be between 1 and 1,000,000,000"}, status=400)
     custom_code = str(body.get("code") or "").strip().upper()
     if custom_code:
-        premium_custom_pattern = r"MTX-GLORY-(?:[A-HJ-NP-Z2-9]{4}-){3}[A-HJ-NP-Z2-9]{4}"
-        if not re.fullmatch(premium_custom_pattern, custom_code):
-            return aiohttp.web.json_response({"ok": False, "error": "Custom code must use the premium MTX-GLORY format with four 4-character blocks"}, status=400)
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{2,39}", custom_code):
+            return aiohttp.web.json_response({"ok": False, "error": "Custom code must be 3–40 characters (A–Z, 0–9, _ or -)"}, status=400)
         count = 1
+    coupons = load_coupons()
+    codes = []
     now_t = time.time()
-    def mutate(current):
-        coupons = current[COUPONS_FILE]
-        codes = []
-        for _ in range(count):
-            code = custom_code if custom_code else _generate_premium_coupon_code(coupons)
-            if code in coupons:
-                raise FileExistsError("This redeem code already exists")
-            coupons[code] = {"credits": credits, "created": now_t, "created_by": session.get("username", "__admin__"),
-                             "custom": bool(custom_code), "used_by": None}
-            codes.append(code)
-        return {"codes": codes, "code": codes[0], "credits": credits, "count": len(codes), "custom": bool(custom_code)}, {COUPONS_FILE: coupons}, []
-    try:
-        result = _atomic_json_update({COUPONS_FILE: {}}, mutate)
-    except FileExistsError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=409)
-    _audit_event("Admin created redeem coupons", request, actor="__admin__", category="coupon", details={"count": result["count"], "credits_each": credits, "custom": bool(custom_code)})
-    return aiohttp.web.json_response({"ok": True, **result})
+    for index in range(count):
+        code = custom_code if custom_code else "MTX-" + secrets.token_hex(4).upper()
+        while not custom_code and code in coupons:
+            code = "MTX-" + secrets.token_hex(4).upper()
+        if code in coupons:
+            return aiohttp.web.json_response({"ok": False, "error": "This redeem code already exists"}, status=409)
+        coupons[code] = {"credits": credits, "created": now_t, "created_by": s.get("username", "__admin__"), "custom": bool(custom_code), "used_by": None}
+        codes.append(code)
+    save_coupons(coupons)
+    return aiohttp.web.json_response({"ok": True, "code": codes[0], "codes": codes, "credits": credits, "count": len(codes), "custom": bool(custom_code)})
 
 
 async def api_admin_coupons(request):
@@ -7277,37 +6349,26 @@ async def api_admin_users(request):
 async def api_admin_add_credits(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
     body = await request.json()
-    username = str(body.get("username", "")).strip().casefold()
-    try: amount = int(body.get("amount", 0))
+    username = str(body.get("username", "")).strip().lower()
+    try:
+        amount = int(body.get("amount", 0))
     except (TypeError, ValueError):
         return aiohttp.web.json_response({"ok": False, "error": "Credit amount must be a whole number"}, status=400)
+    # Keep credit values inside JavaScript's exact integer range while allowing
+    # very large custom grants/deductions from the admin panel.
     max_safe_credit = 9_007_199_254_740_991
     if abs(amount) > max_safe_credit:
         return aiohttp.web.json_response({"ok": False, "error": "Credit amount is above the safe integer limit"}, status=400)
-    def mutate(current):
-        users = current[USERS_FILE]
-        original = next((key for key in users if str(key).casefold() == username), None)
-        if original is None: raise LookupError("User not found")
-        user = users[original]
-        if user.get("is_admin"): raise ValueError("Admin account credits cannot be adjusted here")
-        before = int(user.get("credits", 0) or 0)
-        after = min(max_safe_credit, max(0, before + amount))
-        delta = after - before
-        user["credits"] = after
-        ledger = []
-        if delta:
-            ledger.append({"reference": "admin-credit:" + secrets.token_hex(16), "username": original,
-                           "delta": delta, "balance_after": after, "reason": "Manual admin credit adjustment",
-                           "created_at": time.time(), "metadata": {"admin": str(s.get("username") or "owner")}})
-        return {"new_balance": after, "delta": delta}, {USERS_FILE: users}, ledger
-    try:
-        result = _atomic_json_update({USERS_FILE: {}}, mutate)
-    except LookupError as exc: return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=404)
-    except ValueError as exc: return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
-    _audit_event("Admin adjusted customer credits", request, actor="__admin__", category="payment", details={"username": username, "delta": result["delta"]})
-    return aiohttp.web.json_response({"ok": True, **result})
+    users = load_users()
+    if username not in users:
+        return aiohttp.web.json_response({"ok": False, "error": "User not found"})
+    if users[username].get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Admin account credits cannot be adjusted here"}, status=400)
+    users[username]["credits"] = min(max_safe_credit, max(0, int(users[username].get("credits", 0) or 0) + amount))
+    save_users(users)
+    return aiohttp.web.json_response({"ok": True, "new_balance": users[username]["credits"]})
 
 
 async def api_admin_notices(request):
@@ -7358,64 +6419,54 @@ async def api_admin_payment_action(request):
     body = await request.json()
     payment_id = str(body.get("payment_id", "")).strip()
     action = str(body.get("action", "")).strip().lower()
-    if action == "cancel": action = "reject"
-    if action not in ("approve", "reject"):
+    if action == "cancel":
+        action = "reject"
+    payments = load_payments()
+    payment = next((item for item in payments if item.get("id") == payment_id), None)
+    if not payment:
+        return aiohttp.web.json_response({"ok": False, "error": "Payment request not found"}, status=404)
+    if payment.get("status") != "pending":
+        return aiohttp.web.json_response({"ok": False, "error": "This payment request has already been processed"}, status=409)
+    username = str(payment.get("username") or "")
+    amount = int(payment.get("credits", 0) or 0)
+    if action == "approve":
+        users = load_users()
+        user = users.get(username)
+        if not user:
+            return aiohttp.web.json_response({"ok": False, "error": "The payment owner no longer exists"}, status=404)
+        if amount < 1:
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid credit amount"}, status=400)
+        user["credits"] = int(user.get("credits", 0)) + amount
+        save_users(users)
+        payment["status"] = "approved"
+        payment["approved_at"] = time.time()
+        payment["note"] = f"Payment verified. {amount} credits added to your balance."
+        notification_title = "Payment APPROVED"
+        notification_message = f"Your payment was approved. {amount} credits have been added to your balance. Payment ID: {payment_id}."
+    elif action == "reject":
+        payment["status"] = "rejected"
+        payment["rejected_at"] = time.time()
+        payment["note"] = "Payment was rejected by admin. No credits were added. Contact support if you need help."
+        notification_title = "Payment REJECTED"
+        notification_message = f"Your payment was rejected. No credits were added. Payment ID: {payment_id}. Contact support if you believe this is a mistake."
+    else:
         return aiohttp.web.json_response({"ok": False, "error": "Invalid payment action"}, status=400)
-    def mutate(current):
-        payments = current[PAYMENTS_FILE]
-        users = current[USERS_FILE]
-        payment = next((item for item in payments if str(item.get("id")) == payment_id), None)
-        if not payment:
-            raise LookupError("Payment request not found")
-        if str(payment.get("status") or "").lower() != "pending":
-            raise RuntimeError("This payment request has already been processed")
-        username = str(payment.get("username") or "")
-        amount = int(payment.get("credits", 0) or 0)
-        now = time.time()
-        ledger = []
-        if action == "approve":
-            user = users.get(username)
-            if not user or user.get("is_admin"):
-                raise LookupError("The payment owner no longer exists")
-            if amount < 1:
-                raise ValueError("Invalid credit amount")
-            user["credits"] = int(user.get("credits", 0) or 0) + amount
-            payment["status"] = "approved"
-            payment["approved_at"] = now
-            payment["note"] = f"Payment verified. {amount} credits added to your balance."
-            notification_title = "Payment APPROVED"
-            notification_message = f"Your payment was approved. {amount} credits have been added to your balance. Payment ID: {payment_id}."
-            ledger.append({"reference": "payment-approval:" + payment_id, "username": username, "delta": amount,
-                           "balance_after": int(user["credits"]), "reason": "Approved payment", "created_at": now,
-                           "metadata": {"payment_id": payment_id, "order_id": str(payment.get("order_id") or "")}})
-        else:
-            payment["status"] = "rejected"
-            payment["rejected_at"] = now
-            payment["note"] = "Payment was rejected by admin. No credits were added. Contact support if you need help."
-            notification_title = "Payment REJECTED"
-            notification_message = f"Your payment was rejected. No credits were added. Payment ID: {payment_id}. Contact support if you believe this is a mistake."
-        payment["processed_by"] = str(s.get("username", "admin"))
-        return {"payment": dict(payment), "username": username, "title": notification_title,
-                "message": notification_message}, {PAYMENTS_FILE: payments, USERS_FILE: users}, ledger
+    payment["processed_by"] = s.get("username", "admin")
+    save_payments(payments)
+    # Save the in-app Inbox item first so the customer receives the status update
+    # even when Web Push is unavailable, denied, or a device endpoint has expired.
+    nid = _create_user_notification(username, notification_title, notification_message, "/dashboard")
     try:
-        result = _atomic_json_update({PAYMENTS_FILE: [], USERS_FILE: {}}, mutate)
-    except LookupError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=404)
-    except RuntimeError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=409)
-    except ValueError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
-    username = result["username"]
-    nid = _create_user_notification(username, result["title"], result["message"], "/dashboard")
-    try:
-        user_push = await _send_push_to_account(username, result["title"], result["message"], "/dashboard", nid)
+        user_push = await _send_push_to_account(username, notification_title, notification_message, "/dashboard", nid)
     except Exception as exc:
         print(f"[Payments] Web Push delivery failed for {payment_id}: {exc}")
         user_push = {"devices": 0, "sent": 0, "failed": 0, "error": "Push delivery unavailable; Inbox notification was saved."}
-    _audit_event("Payment " + action, request, actor="__admin__", category="payment", details={"payment_id": payment_id, "username": username, "credits": int(result["payment"].get("credits") or 0)})
-    return aiohttp.web.json_response({"ok": True, "payment": result["payment"],
-                                      "user_notification": {"id": nid, **user_push}, "notification_saved": True})
-
+    return aiohttp.web.json_response({
+        "ok": True,
+        "payment": payment,
+        "user_notification": {"id": nid, **user_push},
+        "notification_saved": True,
+    })
 
 async def api_admin_tickets(request):
     s = _current_user(request)
@@ -7518,44 +6569,22 @@ async def api_admin_stats(request):
                 synced_guild_count += 1
     seen_bot_glory_ids = set()
     expected_bot_glory_ids = set()
-    squad_bot_glory_breakdown = []
     for team in team_records:
         clan_id = str(team.get("clan_id") or "")
         clan_data = clan_hist.get(clan_id, {}) or {}
         member_map = clan_data.get("member_glory", {}) or {}
         baseline_map = clan_data.get("initial_member_glory", {}) or {}
         seen_map = clan_data.get("member_glory_seen_at", {}) or {}
-        squad_total = 0
-        squad_seen = set()
-        squad_expected = set()
-        active_bot_count = 0
         for account in team.get("accounts", []) or []:
             live = bot_state.get_account(account.get("uid")) or bot_state.get_account(account.get("account_id")) or {}
             expected_id = str(live.get("uid") or account.get("account_id") or account.get("uid") or "")
             if expected_id:
                 expected_bot_glory_ids.add(expected_id)
-                squad_expected.add(expected_id)
-            status_text = str(live.get("status") or "").upper()
-            if not live.get("is_paused") and any(k in status_text for k in ("ONLINE", "IN_MATCH", "SEARCHING", "IN_TEAM", "JOINING", "CONNECTING")):
-                active_bot_count += 1
             snapshot = _member_glory_snapshot(account, live, member_map, baseline_map, seen_map)
             dedupe_id = str(expected_id or snapshot.get("matched_key") or "")
-            if snapshot["available"] and dedupe_id and dedupe_id not in squad_seen:
-                squad_total += int(snapshot["current"] or 0)
-                squad_seen.add(dedupe_id)
-                if dedupe_id not in seen_bot_glory_ids:
-                    bot_glory_total += int(snapshot["current"] or 0)
-                    seen_bot_glory_ids.add(dedupe_id)
-        if squad_expected or squad_seen:
-            squad_bot_glory_breakdown.append({
-                "group_id": str(team.get("group_id") or team.get("team_id") or team.get("id") or ""),
-                "clan_id": clan_id,
-                "clan_name": str(((_clan_info_cache.get(clan_id) or {}).get("data") or {}).get("clan_name") or (clan_data.get("last_info") or {}).get("clan_name") or team.get("guild_name") or ("Guild " + clan_id)),
-                "bot_glory": squad_total, "synced_bots": len(squad_seen),
-                "expected_bots": len(squad_expected), "active_bots": active_bot_count,
-                "active": active_bot_count > 0,
-            })
-    squad_bot_glory_breakdown.sort(key=lambda item: (not item["active"], item["clan_name"].casefold(), item["group_id"]))
+            if snapshot["available"] and dedupe_id and dedupe_id not in seen_bot_glory_ids:
+                bot_glory_total += int(snapshot["current"])
+                seen_bot_glory_ids.add(dedupe_id)
     live_weekly_glory = sum(int((clan_hist.get(cid, {}).get("last_info") or {}).get("weekly_glory", 0) or 0) for cid in active_clan_ids)
     return aiohttp.web.json_response({
         "ok": True,
@@ -7575,8 +6604,6 @@ async def api_admin_stats(request):
         "total_guild_glory": guild_total_glory,
         "weekly_guild_glory": guild_weekly_glory,
         "total_bot_glory": bot_glory_total,
-        "squad_bot_glory_breakdown": squad_bot_glory_breakdown,
-        "active_squad_count": sum(1 for item in squad_bot_glory_breakdown if item.get("active")),
         "synced_bot_glory_count": len(seen_bot_glory_ids),
         "expected_bot_glory_count": len(expected_bot_glory_ids),
         "synced_guild_count": synced_guild_count,
@@ -7590,133 +6617,95 @@ async def api_admin_stats(request):
 
 
 async def api_admin_coupon_delete(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
     mode = str(body.get("mode") or "single").strip().lower()
     code = str(body.get("code") or "").strip().upper()
-    def mutate(current):
-        coupons = current[COUPONS_FILE]
-        removed = 0
-        if mode == "used":
-            for key in [key for key, value in coupons.items() if value.get("used_by")]:
-                del coupons[key]
-                removed += 1
-        elif code and code in coupons:
-            del coupons[code]
-            removed = 1
-        else:
-            raise LookupError("Coupon not found")
-        return {"removed": removed}, {COUPONS_FILE: coupons}, []
-    try:
-        result = _atomic_json_update({COUPONS_FILE: {}}, mutate)
-    except LookupError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=404)
-    _audit_event("Admin deleted redeem coupons", request, actor="__admin__", category="coupon", details={"mode": mode, "code_hash": hashlib.sha256(code.encode()).hexdigest()[:12] if code else "", "removed": result["removed"]})
-    return aiohttp.web.json_response({"ok": True, **result})
+    coupons = load_coupons()
+    removed = 0
+    if mode == "used":
+        for k in [k for k, v in coupons.items() if v.get("used_by")]:
+            del coupons[k]
+            removed += 1
+    elif code and code in coupons:
+        del coupons[code]
+        removed = 1
+    else:
+        return aiohttp.web.json_response({"ok": False, "error": "Coupon not found"})
+    save_coupons(coupons)
+    return aiohttp.web.json_response({"ok": True, "removed": removed})
 
 
 async def api_admin_user_action(request):
-    session = _current_user(request)
-    if not session or not session.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
-    username = str(body.get("username") or "").strip().casefold()
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    username = str(body.get("username") or "").strip().lower()
     action = str(body.get("action") or "").strip().lower()
-    if action not in {"create_user", "set_credits", "reset_password", "ban_user", "unban_user", "delete_user"}:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid user action"}, status=400)
-    pw = str(body.get("password") or "").strip()
-    if action in ("create_user", "reset_password") and len(pw) < 12:
-        return aiohttp.web.json_response({"ok": False, "error": "Password must be at least 12 characters"}, status=400)
-    try:
-        credits = int(body.get("credits", 0) or 0) if action == "create_user" else None
-        set_value = int(body.get("credits", 0)) if action == "set_credits" else None
-    except (TypeError, ValueError):
-        return aiohttp.web.json_response({"ok": False, "error": "Credits must be a whole number"}, status=400)
-    max_safe_credit = 9_007_199_254_740_991
-    if action == "create_user" and (credits < 0 or credits > max_safe_credit):
-        return aiohttp.web.json_response({"ok": False, "error": "Credits are outside the safe integer range"}, status=400)
-    if action == "set_credits" and (abs(set_value) > max_safe_credit or set_value < 0):
-        return aiohttp.web.json_response({"ok": False, "error": "Credit balance is outside the allowed range"}, status=400)
-    now = time.time()
-    def mutate(current):
-        users = current[USERS_FILE]
-        original = next((key for key in users if str(key).casefold() == username), None)
-        ledger = []
-        if action == "create_user":
-            if len(username) < 3 or not username.isalnum():
-                raise ValueError("Username must be at least 3 alphanumeric characters")
-            if original is not None:
-                raise FileExistsError("Username already exists")
-            users[username] = {"password": _hash_password(pw), "credits": credits, "created": now, "guilds": [], "is_admin": False}
-            if credits:
-                ledger.append({"reference": "admin-create-user:" + secrets.token_hex(16), "username": username,
-                               "delta": credits, "balance_after": credits, "reason": "Initial admin-created balance",
-                               "created_at": now, "metadata": {"admin": str(session.get("username") or "owner")}})
-            return {"username": username, "credits": credits}, {USERS_FILE: users}, ledger
-        if original is None:
-            raise LookupError("User not found")
-        user = users[original]
-        if user.get("is_admin") and action in ("set_credits", "ban_user", "delete_user"):
-            raise ValueError("This action is not allowed for an admin account")
-        if action == "set_credits":
-            before = int(user.get("credits", 0) or 0)
-            delta = set_value - before
-            user["credits"] = set_value
-            if delta:
-                ledger.append({"reference": "admin-set-credit:" + secrets.token_hex(16), "username": original,
-                               "delta": delta, "balance_after": set_value, "reason": "Admin set customer balance",
-                               "created_at": now, "metadata": {"admin": str(session.get("username") or "owner")}})
-            return {"new_balance": set_value, "delta": delta}, {USERS_FILE: users}, ledger
-        if action == "reset_password":
-            user["password"] = _hash_password(pw)
-            user["password_changed_at"] = now
-            return {"username": original, "password_reset": True}, {USERS_FILE: users}, []
-        if action == "ban_user":
-            ban_type = str(body.get("ban_type") or "permanent").lower()
-            reason = str(body.get("reason") or "No reason provided").strip()[:300]
-            if ban_type == "temporary":
-                try: duration_hours = float(body.get("duration_hours", 24))
-                except (TypeError, ValueError): duration_hours = 24
-                if not (1 <= duration_hours <= 24 * 365):
-                    raise ValueError("Temporary ban must be 1 hour to 365 days")
-                user["ban"] = {"type": "temporary", "until": now + duration_hours * 3600, "reason": reason, "created": now}
-            elif ban_type == "permanent":
-                user["ban"] = {"type": "permanent", "until": None, "reason": reason, "created": now}
-            else:
-                raise ValueError("Invalid ban type")
-            return {"ban": user["ban"], "username": original}, {USERS_FILE: users}, []
-        if action == "unban_user":
-            user.pop("ban", None)
-            return {"username": original, "unbanned": True}, {USERS_FILE: users}, []
-        if action == "delete_user":
-            del users[original]
-            return {"username": original, "deleted": True}, {USERS_FILE: users}, []
-        raise ValueError("Invalid user action")
-    try:
-        result = _atomic_json_update({USERS_FILE: {}}, mutate)
-    except FileExistsError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=409)
-    except LookupError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=404)
-    except ValueError as exc:
-        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400)
-    if action in ("reset_password", "ban_user", "delete_user"):
-        revoked = _revoke_user_sessions(result.get("username") or username)
-        result["sessions_revoked"] = revoked
-    _audit_event("Admin user action: " + action, request, actor="__admin__", category="user_admin", details={"username": username, "action": action, "delta": result.get("delta", 0), "sessions_revoked": result.get("sessions_revoked", 0)})
-    return aiohttp.web.json_response({"ok": True, **result})
+    users = load_users()
+    if action == "create_user":
+        pw = str(body.get("password") or "").strip()
+        cr = max(0, int(body.get("credits", 0) or 0))
+        if len(username) < 3 or not username.isalnum():
+            return aiohttp.web.json_response({"ok": False, "error": "Username must be ≥3 alphanumeric chars"})
+        if len(pw) < 4:
+            return aiohttp.web.json_response({"ok": False, "error": "Password must be at least 4 characters"})
+        if username in users:
+            return aiohttp.web.json_response({"ok": False, "error": "Username already exists"})
+        users[username] = {"password": _hash_password(pw), "credits": cr, "created": time.time(), "guilds": [], "is_admin": False}
+        save_users(users)
+        return aiohttp.web.json_response({"ok": True, "username": username, "credits": cr})
+    if username not in users:
+        return aiohttp.web.json_response({"ok": False, "error": "User not found"})
+    if action == "set_credits":
+        val = max(0, int(body.get("credits", 0)))
+        users[username]["credits"] = val
+        save_users(users)
+        return aiohttp.web.json_response({"ok": True, "new_balance": val})
+    if action == "reset_password":
+        pw = str(body.get("password") or "").strip()
+        if len(pw) < 4:
+            return aiohttp.web.json_response({"ok": False, "error": "Password must be at least 4 characters"})
+        users[username]["password"] = _hash_password(pw)
+        save_users(users)
+        return aiohttp.web.json_response({"ok": True})
+    if action == "ban_user":
+        if users[username].get("is_admin"):
+            return aiohttp.web.json_response({"ok": False, "error": "Cannot ban the admin account"})
+        ban_type = str(body.get("ban_type") or "permanent").lower()
+        reason = str(body.get("reason") or "No reason provided").strip()[:300]
+        now = time.time()
+        if ban_type == "temporary":
+            try:
+                duration_hours = float(body.get("duration_hours", 24))
+            except (TypeError, ValueError):
+                duration_hours = 24
+            if not (1 <= duration_hours <= 24 * 365):
+                return aiohttp.web.json_response({"ok": False, "error": "Temporary ban must be 1 hour to 365 days"}, status=400)
+            users[username]["ban"] = {"type": "temporary", "until": now + duration_hours * 3600, "reason": reason, "created": now}
+        elif ban_type == "permanent":
+            users[username]["ban"] = {"type": "permanent", "until": None, "reason": reason, "created": now}
+        else:
+            return aiohttp.web.json_response({"ok": False, "error": "Invalid ban type"}, status=400)
+        save_users(users)
+        for token, session_data in list(_sessions.items()):
+            if str(session_data.get("username") or "").lower() == username:
+                _sessions.pop(token, None)
+        return aiohttp.web.json_response({"ok": True, "ban": users[username]["ban"]})
+    if action == "unban_user":
+        users[username].pop("ban", None)
+        save_users(users)
+        return aiohttp.web.json_response({"ok": True})
+    if action == "delete_user":
+        if users[username].get("is_admin"):
+            return aiohttp.web.json_response({"ok": False, "error": "Cannot delete admin account"})
+        del users[username]
+        save_users(users)
+        return aiohttp.web.json_response({"ok": True})
+    return aiohttp.web.json_response({"ok": False, "error": "Invalid user action"})
 
 
 async def api_admin_squads(request):
@@ -7944,10 +6933,10 @@ async def api_admin_database_backup_download(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
         return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    name = str(request.match_info.get("name") or "")
-    path = _safe_database_backup_path(name)
-    if not path:
+    name = os.path.basename(str(request.match_info.get("name") or ""))
+    if not name.startswith("database-backup-") or not name.endswith(".zip"):
         return aiohttp.web.json_response({"ok": False, "error": "Invalid backup name"}, status=400)
+    path = os.path.join(BACKUPS_DIR, name)
     if not os.path.isfile(path):
         return aiohttp.web.json_response({"ok": False, "error": "Backup file not found"}, status=404)
     return aiohttp.web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -7994,47 +6983,10 @@ async def api_admin_bulk_action(request):
         return aiohttp.web.json_response({"ok": True, "message": "Logs cleared"})
     if action == "sync_guilds":
         teams = load_all_team_files()
-        guilds = {}
-        for team in teams:
-            cid = str(team.get("clan_id") or "").strip()
-            if cid.isdigit():
-                guilds.setdefault(cid, set()).add(str(team.get("region") or "BD").upper())
-        pairs = [(cid, region) for cid, regions in guilds.items() for region in sorted(regions)]
-        semaphore = asyncio.Semaphore(3)
-        async def sync_one(cid, region):
-            async with semaphore:
-                expected_groups = _clan_expected_member_key_groups(cid)
-                expected = len(expected_groups)
-                last_result = {}
-                fresh_synced = 0
-                started_at = int(time.time())
-                for attempt in range(3):
-                    try:
-                        last_result = await fetch_clan_info_live(cid, region=region, force=True)
-                        history = _load_clan_history().get(cid, {})
-                        member_map = last_result.get("member_glory") if isinstance(last_result, dict) else {}
-                        member_seen = history.get("member_glory_seen_at", {}) if isinstance(history, dict) else {}
-                        fresh_synced = sum(1 for aliases in expected_groups if any(
-                            str(key) in (member_map or {}) and int(member_seen.get(str(key), 0) or 0) >= started_at - 1
-                            for key in aliases
-                        ))
-                        if last_result.get("sync_ok") and (expected == 0 or fresh_synced >= expected):
-                            break
-                    except Exception as exc:
-                        last_result = {"ok": False, "error": str(exc)[:160]}
-                    if attempt < 2 and (expected == 0 or fresh_synced < expected):
-                        await asyncio.sleep(0.35 * (attempt + 1))
-                complete = bool(last_result.get("sync_ok")) and (expected == 0 or fresh_synced >= expected)
-                return {"clan_id": cid, "region": region, "ok": complete, "partial": bool(last_result.get("sync_ok")) and not complete,
-                        "synced_bots": fresh_synced, "expected_bots": expected, "attempts": attempt + 1,
-                        "clan_name": str(last_result.get("clan_name") or ""),
-                        "glory": int(last_result.get("total_glory") or 0),
-                        "updated_at": int(last_result.get("updated_at") or 0),
-                        "error": "" if complete else str(last_result.get("error") or "Not all managed bot members were observed in the latest sync")[:180]}
-        results = await asyncio.gather(*(sync_one(cid, region) for cid, region in pairs), return_exceptions=False) if pairs else []
-        completed = sum(1 for item in results if item.get("ok"))
-        return aiohttp.web.json_response({"ok": completed == len(results), "synced": completed, "failed": len(results)-completed,
-                                          "total": len(results), "results": results}, headers={"Cache-Control": "no-store"})
+        cids = {(str(t.get("clan_id") or ""), str(t.get("region") or "BD").upper()) for t in teams if t.get("clan_id")}
+        if cids:
+            await asyncio.gather(*(fetch_clan_info_live(c, region=r, force=True) for c, r in cids), return_exceptions=True)
+        return aiohttp.web.json_response({"ok": True, "synced": len(cids)})
     if action in ("pause_all", "resume_all"):
         new_p = (action == "pause_all")
         for u in list(bot_state.accounts.keys()):
@@ -8104,21 +7056,6 @@ async def api_admin_history(request):
 
 # ==================== WEB APPLICATION INITIALIZATION ====================
 @aiohttp.web.middleware
-async def security_headers_middleware(request, handler):
-    response = await handler(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
-    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
-    forwarded_proto = str(request.headers.get("X-Forwarded-Proto", "")).split(",", 1)[0].strip().lower()
-    if request.secure or (TRUST_PROXY_HEADERS and forwarded_proto == "https"):
-        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    return response
-
-
-@aiohttp.web.middleware
 async def site_maintenance_middleware(request, handler):
     # Keep the public hostname canonical so both www and apex resolve to the same SEO URL.
     if request.host.lower().split(":", 1)[0] == "www.matrix-cheats.xyz":
@@ -8142,19 +7079,6 @@ async def site_maintenance_middleware(request, handler):
         return aiohttp.web.Response(status=403, text="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta name='robots' content='noindex,nofollow'><title>Access blocked · Matrix Glory</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#10110d;color:#f7f1e4;font:15px system-ui;padding:24px}main{max-width:520px;padding:30px;border:1px solid #6d6755;border-radius:20px;background:#202117}h1{font-size:22px}p{color:#c8c2b2;line-height:1.7}</style></head><body><main><h1>Access blocked</h1><p>" + message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</p></main></body></html>", content_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
 
     session = _current_user(request)
-    if session and request.path.startswith("/api/") and request.method in ("POST", "PUT", "PATCH", "DELETE"):
-        fetch_site = str(request.headers.get("Sec-Fetch-Site") or "").lower()
-        if fetch_site == "cross-site":
-            return aiohttp.web.json_response({"ok": False, "error": "Cross-site request rejected."}, status=403, headers={"Cache-Control": "no-store"})
-        origin = str(request.headers.get("Origin") or "").strip()
-        if origin:
-            try:
-                origin_host = (urlparse(origin).hostname or "").lower()
-                request_host = request.host.lower().split(":", 1)[0]
-                if not origin_host or origin_host != request_host:
-                    return aiohttp.web.json_response({"ok": False, "error": "Request origin validation failed."}, status=403, headers={"Cache-Control": "no-store"})
-            except Exception:
-                return aiohttp.web.json_response({"ok": False, "error": "Invalid request origin."}, status=403, headers={"Cache-Control": "no-store"})
     if session:
         _record_presence(str(session.get("username") or ""), request)
     is_html_page = (request.method == "GET" and not request.path.startswith(("/api/", "/assets/"))
@@ -8175,37 +7099,6 @@ async def site_maintenance_middleware(request, handler):
                 _schedule_admin_push_notification(title, message, "/admin-panel#page-security", notification_id)
         except Exception as exc:
             print(f"[Security] Could not record admin login page alert: {exc}")
-
-    admin_reauth_paths = {
-        "/api/admin/payment/action", "/api/admin/coupon/create", "/api/admin/coupon/delete",
-        "/api/admin/user/action", "/api/admin/credits/add", "/api/admin/database/reset",
-        "/api/admin/database/backup/create", "/api/admin/database/backup/delete",
-        "/api/admin/push/send", "/api/admin/push/delete", "/api/admin/site-controls",
-        "/api/admin/settings", "/api/admin/security/ip-ban", "/api/admin/security/ip-unban",
-        "/api/admin/security/unban-ip", "/api/admin/security/device-ban",
-        "/api/admin/security/device-unban", "/api/admin/security/device/revoke",
-        "/api/admin/deployment/github/upload", "/api/admin/deployment/cloudflare/apply",
-        "/api/admin/bulk",
-    }
-    if session and session.get("is_admin") and request.method in ("POST", "PUT", "PATCH", "DELETE") and request.path in admin_reauth_paths:
-        session_id = str(session.get("session_id") or "")
-        now_reauth = time.time()
-        valid_grant = False
-        try:
-            with _db_connect() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute("SELECT expires_at,uses_remaining FROM admin_reauth_grants WHERE session_id=?", (session_id,)).fetchone()
-                if row and float(row["expires_at"] or 0) > now_reauth and int(row["uses_remaining"] or 0) > 0:
-                    cur = conn.execute("UPDATE admin_reauth_grants SET uses_remaining=uses_remaining-1 WHERE session_id=? AND expires_at>? AND uses_remaining>0", (session_id, now_reauth))
-                    valid_grant = cur.rowcount == 1
-                conn.commit()
-        except sqlite3.Error:
-            valid_grant = False
-        if not valid_grant:
-            return aiohttp.web.json_response({"ok": False, "reauth_required": True,
-                "error": "Authenticator verification is required for this sensitive action.",
-                "action": request.path, "expires_in": 90}, status=428,
-                headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
     # Keep admin endpoints and public maintenance status reachable while the site is closed.
     if request.path.startswith("/api/") and not request.path.startswith("/api/admin/") and request.path not in ("/api/site/status", "/api/presence/heartbeat"):
@@ -8435,12 +7328,11 @@ def create_web_app() -> aiohttp.web.Application:
         br_engine.GLORY_COUNT = int(_load_glory())
     except Exception:
         pass
-    app = aiohttp.web.Application(middlewares=[security_headers_middleware, site_maintenance_middleware], client_max_size=45 * 1024 * 1024)
+    app = aiohttp.web.Application(middlewares=[site_maintenance_middleware], client_max_size=45 * 1024 * 1024)
 
     # Route mappings
     app.router.add_get("/", serve_login)
     app.router.add_get("/login", serve_login)
-    app.router.add_get("/maintenance", serve_maintenance)
     app.router.add_get("/dashboard", serve_dashboard)
     app.router.add_get("/index", serve_index)
     app.router.add_get("/admin-panel", serve_admin)
@@ -8484,9 +7376,6 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/push/subscribe", api_push_subscribe)
     app.router.add_post("/api/push/unsubscribe", api_push_unsubscribe)
     app.router.add_get("/api/user/notifications", api_user_notifications)
-    app.router.add_get("/api/user/sessions", api_user_sessions)
-    app.router.add_post("/api/user/sessions/revoke", api_user_sessions_revoke)
-    app.router.add_get("/api/user/credit-ledger", api_user_credit_ledger)
     app.router.add_post("/api/user/notifications/read", api_user_notifications_read)
     app.router.add_get("/api/public/config", api_public_config)
     app.router.add_post("/api/user/redeem", api_redeem)
@@ -8505,9 +7394,6 @@ def create_web_app() -> aiohttp.web.Application:
     # Admin APIs
     app.router.add_post("/api/admin/login", api_admin_login)
     app.router.add_get("/api/admin/security/status", api_admin_security_status)
-    app.router.add_post("/api/admin/security/reauth", api_admin_security_reauth)
-    app.router.add_post("/api/admin/security/device/revoke", api_admin_security_device_revoke)
-    app.router.add_get("/api/admin/audit/integrity", api_admin_audit_integrity)
     app.router.add_post("/api/admin/security/password", api_admin_change_password)
     app.router.add_post("/api/admin/security/unban-ip", api_admin_unban_ip)
     app.router.add_post("/api/admin/security/ip-ban", api_admin_ip_ban)
@@ -8518,7 +7404,6 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/database/status", api_admin_database_status)
     app.router.add_get("/api/admin/database/backups", api_admin_database_backups)
     app.router.add_post("/api/admin/database/backup/create", api_admin_database_backup_create)
-    app.router.add_post("/api/admin/database/backup/delete", api_admin_database_backup_delete)
     app.router.add_post("/api/admin/coupon/create", api_admin_create_coupon)
     app.router.add_post("/api/admin/coupon/delete", api_admin_coupon_delete)
     app.router.add_get("/api/admin/coupons", api_admin_coupons)
