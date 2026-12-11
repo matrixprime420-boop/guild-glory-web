@@ -927,6 +927,38 @@ button, a, [role="button"], input, select, textarea {
 .lh-ids{padding:10px;border:1px solid rgba(216,207,188,.1);border-radius:10px;background:rgba(0,0,0,.17)}.lh-ids>span{display:block;margin-bottom:7px;color:#a0a58a;font-size:8px;font-weight:950;letter-spacing:1px}.lh-ids>div{display:flex;gap:6px;flex-wrap:wrap}.lh-ids code,.lh-foot code{padding:4px 6px;border-radius:6px;background:rgba(216,207,188,.08);color:#e8d7aa;font:700 9px ui-monospace,monospace;overflow-wrap:anywhere}.lh-error{display:flex;gap:7px;margin-top:9px;padding:10px;border:1px solid rgba(248,113,113,.22);border-radius:9px;background:rgba(127,29,29,.14);color:#ffb4a9;font-size:10px;line-height:1.5;overflow-wrap:anywhere}.lh-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#969687;font-size:8px;font-weight:850;letter-spacing:.35px}.lh-foot>span{min-width:0;overflow-wrap:anywhere}.lh-foot button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:6px 9px;border:1px solid rgba(216,207,188,.18);border-radius:8px;background:rgba(216,207,188,.07);color:#e8dfc9;font-size:9px;font-weight:850;white-space:nowrap}
 @media(max-width:620px){.launch-history-card{padding:12px}.lh-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.lh-top{align-items:flex-start}.lh-status{font-size:7px;padding:6px 7px}.lh-stats>div{padding:8px}.lh-foot{align-items:flex-start;flex-direction:column}}
 </style>
+<style id="matrix-single-root-scroll-fix">
+/* Keep normal dashboard scrolling on the document viewport (one root scroller).
+   Do not create independent scroll containers on both html and body. */
+html {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow-x: clip !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto !important;
+  touch-action: pan-y pinch-zoom !important;
+  scroll-behavior: auto !important;
+}
+body {
+  height: auto !important;
+  min-height: 100vh !important;
+  min-height: 100dvh !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+  position: static !important;
+  overscroll-behavior-y: auto !important;
+  touch-action: pan-y pinch-zoom !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+.shell, .tab-page, .tab-page.active {
+  height: auto !important;
+  min-height: 1px !important;
+  max-height: none !important;
+  overflow: visible !important;
+  touch-action: pan-y pinch-zoom !important;
+}
+.nav { touch-action: manipulation !important; }
+</style>
 </head>
 <body>
 

@@ -1224,7 +1224,7 @@ def _maintenance_response(request_path: str = "/dashboard") -> aiohttp.web.Respo
 
 _SITE_UPDATE_SCRIPT = r"""<style id="matrix-site-update-style">#matrix-site-update{position:relative;z-index:99998;display:flex;gap:14px;align-items:flex-start;margin:14px auto;max-width:1100px;padding:17px 18px;border:1px solid rgba(216,207,188,.25);border-radius:18px;background:linear-gradient(125deg,rgba(44,45,36,.98),rgba(19,21,17,.98));color:#f7f1e4;font:13px/1.55 Inter,Arial,sans-serif;box-shadow:0 18px 48px #0007;overflow:hidden}#matrix-site-update:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#d8cfbc,#7cd7b0)}#matrix-site-update .msu-icon{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border:1px solid #d8cfbc33;border-radius:13px;background:#d8cfbc13;color:#e8dec6;font-size:17px}#matrix-site-update .msu-copy{min-width:0;flex:1}#matrix-site-update .msu-type{display:block;margin-bottom:3px;color:#c9c1a9;font-size:9px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase}#matrix-site-update b{display:block;margin-bottom:4px;color:#fffbf4;font-size:15px}#matrix-site-update .msu-version{display:inline-block;margin-left:7px;padding:2px 7px;border:1px solid #d8cfbc2b;border-radius:99px;color:#d8cfbc;font-size:9px;font-weight:800}#matrix-site-update p{margin:0;color:#d0ccbe;white-space:pre-wrap;overflow-wrap:anywhere}#matrix-site-update button{flex:0 0 auto;border:1px solid #bdb39155;border-radius:9px;background:#ffffff10;color:#eee;padding:6px 10px;font-weight:800;cursor:pointer}#matrix-site-update[data-type="warning"]{border-color:#c98e7166}#matrix-site-update[data-type="warning"]:before{background:#dc9274}#matrix-site-update[data-type="discount"]:before{background:#75d5ad}#matrix-site-update[data-type="benefit"]:before{background:#82c8e8}@media(max-width:560px){#matrix-site-update{margin:10px 10px;padding:14px;gap:10px}#matrix-site-update .msu-icon{width:34px;height:34px;flex-basis:34px}}</style><script>(async()=>{try{const r=await fetch('/api/site/status',{cache:'no-store'});const d=await r.json();if(!d.ok||!d.update_message)return;const key='matrix-announcement-dismissed-'+(d.update_id||d.update_version||'latest');if(localStorage.getItem(key)==='1')return;const themes={update:['fa-cloud-arrow-up','WEBSITE UPDATE'],discount:['fa-tags','SPECIAL DISCOUNT'],benefit:['fa-gift','EXTRA BENEFIT'],warning:['fa-triangle-exclamation','IMPORTANT WARNING'],info:['fa-circle-info','ANNOUNCEMENT']};const [icon,label]=themes[d.update_type]||themes.update;const box=document.createElement('aside');box.id='matrix-site-update';box.dataset.type=d.update_type||'update';const ic=document.createElement('div');ic.className='msu-icon';ic.innerHTML='<i class="fa-solid '+icon+'"></i>';const copy=document.createElement('div');copy.className='msu-copy';const type=document.createElement('small');type.className='msu-type';type.textContent=label;const title=document.createElement('b');title.textContent=d.update_title||label; if(d.update_version){const version=document.createElement('span');version.className='msu-version';version.textContent=d.update_version;title.appendChild(version)}const message=document.createElement('p');message.textContent=d.update_message;copy.append(type,title,message);const close=document.createElement('button');close.type='button';close.setAttribute('aria-label','Dismiss announcement');close.textContent='×';close.addEventListener('click',()=>{localStorage.setItem(key,'1');box.remove()});box.append(ic,copy,close);document.body.insertBefore(box,document.body.firstChild)}catch(e){}})();</script>"""
 
-_LIVE_MAINTENANCE_SCRIPT = r"""<style id="matrix-live-maintenance-style">#matrix-live-maintenance{position:fixed;inset:0;width:100vw;height:100dvh;z-index:2147483000;display:grid;place-items:center;padding:clamp(16px,5vw,22px);overflow:hidden;overscroll-behavior:none;touch-action:none;background:radial-gradient(circle at 15% 12%,rgba(160,165,138,.2),transparent 38%),rgba(8,9,7,.985);color:#fffbf4;font-family:Inter,Arial,sans-serif;user-select:none;-webkit-user-select:none}#matrix-live-maintenance .mlm-card{width:min(540px,100%);max-height:calc(100dvh - 32px);overflow:hidden;padding:clamp(22px,6vw,32px);border:1px solid rgba(216,207,188,.24);border-radius:24px;background:linear-gradient(145deg,#28291f,#11120d);box-shadow:0 30px 100px #000a;text-align:center}#matrix-live-maintenance .mlm-icon{width:62px;height:62px;margin:0 auto 18px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(135deg,#565449,#d8cfbc);color:#11120d;font-size:25px}#matrix-live-maintenance h2{font-size:22px;margin:0 0 10px}#matrix-live-maintenance p{color:#c4c0b3;font-size:13px;line-height:1.7;margin:0;overflow-wrap:anywhere}#matrix-live-maintenance small{display:block;margin-top:22px;color:#a0a58a;font-size:9px;letter-spacing:2px;font-weight:900}</style><script>(()=>{let box=null,busy=false,oldOverflow=null,oldTouchAction=null;function show(message){if(!box){oldOverflow={html:document.documentElement.style.overflow,body:document.body.style.overflow,touch:document.body.style.touchAction};document.documentElement.style.overflow='hidden';document.body.style.overflow='hidden';document.body.style.touchAction='none';box=document.createElement('div');box.id='matrix-live-maintenance';box.setAttribute('role','alertdialog');box.setAttribute('aria-modal','true');box.innerHTML='<main class="mlm-card"><div class="mlm-icon">⚙</div><h2>MATRIX GLORY is under maintenance</h2><p></p><small>LIVE SYSTEM STATUS · PLEASE STAY CONNECTED</small></main>';document.body.appendChild(box)}box.querySelector('p').textContent=message||'We are upgrading MATRIX GLORY. Please check back shortly.'}function hide(){if(box){box.remove();box=null}if(oldOverflow){document.documentElement.style.overflow=oldOverflow.html;document.body.style.overflow=oldOverflow.body;document.body.style.touchAction=oldOverflow.touch;oldOverflow=null}}async function check(){if(busy||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(!d.ok)return;if(d.maintenance_enabled)show(d.maintenance_message);else hide()}catch(e){}finally{busy=false}}let lastBeat=0;async function heartbeat(){if(document.visibilityState==='hidden'||Date.now()-lastBeat<12000)return;lastBeat=Date.now();try{await fetch('/api/presence/heartbeat',{method:'POST',credentials:'same-origin',cache:'no-store'})}catch(e){}}check();heartbeat();setInterval(check,800);setInterval(heartbeat,12000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){check();heartbeat()}});window.addEventListener('focus',check)})();</script>"""
+_LIVE_MAINTENANCE_SCRIPT = r"""<script>(()=>{let busy=false,redirecting=false;async function check(){if(busy||redirecting||document.visibilityState==='hidden')return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const d=await r.json();if(d.ok&&d.maintenance_enabled){redirecting=true;location.replace('/maintenance')}}catch(e){}finally{busy=false}}check();setInterval(check,1200);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});window.addEventListener('focus',check)})();</script>"""
 
 _MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false,leaving=false;async function check(){if(busy||leaving)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){leaving=true;location.replace('/dashboard')}}catch(e){}finally{busy=false}}check();setInterval(check,800);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});window.addEventListener('focus',check)})();</script>"""
 
@@ -3495,24 +3495,34 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
 
 
 # ==================== WEB HANDLERS & ROUTING ====================
+async def serve_maintenance(request):
+    """Serve the original standalone maintenance page only while maintenance is active."""
+    session = _current_user(request)
+    if session and session.get("is_admin"):
+        raise aiohttp.web.HTTPFound("/admin-panel")
+    if not _maintenance_is_active():
+        raise aiohttp.web.HTTPFound("/dashboard")
+    return _maintenance_response(request.path)
+
+
 async def serve_index(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        return _maintenance_response(request.path)
+        raise aiohttp.web.HTTPFound("/maintenance")
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"), include_announcement=False)
 
 
 async def serve_dashboard(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        return _maintenance_response(request.path)
+        raise aiohttp.web.HTTPFound("/maintenance")
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"))
 
 
 async def serve_login(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
-        return _maintenance_response(request.path)
+        raise aiohttp.web.HTTPFound("/maintenance")
     return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"), include_announcement=False)
 
 
@@ -7436,6 +7446,7 @@ def create_web_app() -> aiohttp.web.Application:
     # Route mappings
     app.router.add_get("/", serve_login)
     app.router.add_get("/login", serve_login)
+    app.router.add_get("/maintenance", serve_maintenance)
     app.router.add_get("/dashboard", serve_dashboard)
     app.router.add_get("/index", serve_index)
     app.router.add_get("/admin-panel", serve_admin)
