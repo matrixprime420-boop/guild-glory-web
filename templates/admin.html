@@ -563,7 +563,7 @@ button, a, [role="button"], input, select, textarea {
 
     <!-- Master Quick Controls -->
     <div class="adm-bulk-bar" id="adm-bulk-bar">
-        <button class="adm-chip-btn gold" type="button" onclick="bulkAction('sync_guilds')"><i class="fa-solid fa-arrows-rotate"></i>Sync All Guilds</button>
+        <button class="adm-chip-btn gold" type="button" onclick="bulkAction('sync_guilds',this)"><i class="fa-solid fa-arrows-rotate"></i>Sync All Guilds</button>
         <button class="adm-chip-btn emerald" type="button" onclick="bulkAction('resume_all')"><i class="fa-solid fa-play"></i>Resume All Bots</button>
         <button class="adm-chip-btn" type="button" onclick="bulkAction('pause_all')"><i class="fa-solid fa-pause"></i>Pause All Bots</button>
         <button class="adm-chip-btn gold" type="button" onclick="bulkAction('restart_all')"><i class="fa-solid fa-rotate"></i>Restart All Squads</button>
@@ -622,7 +622,7 @@ button, a, [role="button"], input, select, textarea {
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-ticket"></i></div><div class="card-title">Create Coupons</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>1 credit = 1 full squad (4 bots). Generate 1 to 20 codes at once.</div></div>
-                <div class="field"><label>Custom Premium Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-GLORY-7K9Q-4M2X-8R6P-3W5N" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Enter your own MTX GLORY code in this format, or leave blank to auto-generate a secure premium code.</small></div>
+                <div class="field"><label>Custom Premium Redeem Code (optional)</label><input id="cp-custom-code" type="text" maxlength="40" placeholder="MTX-GLORY-PVE5-ZY7F-GJNZ-TDMY" autocomplete="off"><small style="display:block;color:#a9a697;margin-top:5px">Enter your own MTX GLORY code in this format, or leave blank to auto-generate a secure premium code.</small></div>
                 <div class="eng-grid">
                     <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000000000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
@@ -1196,10 +1196,11 @@ async function loadStats(){
         set("ov-banned",Number(d.banned_users||0).toLocaleString());
         set("ov-approved",Number(d.approved_payments||0).toLocaleString());
         const guildSyncComplete = Number(d.expected_guild_count||0)>0 && Number(d.synced_guild_count||0)>=Number(d.expected_guild_count||0);
-        const botSyncComplete = Number(d.expected_bot_glory_count||0)>0 && Number(d.synced_bot_glory_count||0)>=Number(d.expected_bot_glory_count||0);
         set("ov-guild-total",guildSyncComplete?Number(d.total_guild_glory||0).toLocaleString()+" G":"Sync pending");
         set("ov-guild-weekly",guildSyncComplete?Number(d.weekly_guild_glory||0).toLocaleString()+" G":"Sync pending");
-        set("ov-bot-glory",botSyncComplete?Number(d.total_bot_glory||0).toLocaleString()+" G":"Sync pending");
+        // This card is an aggregate only: glory from currently running squads,
+        // never a per-squad breakdown or stopped historical squads.
+        set("ov-bot-glory",Number(d.total_bot_glory||0).toLocaleString()+" G");
         const syncAt=Number(d.glory_updated_at||0);
         set("ov-glory-sync",syncAt?new Date(syncAt*1000).toLocaleTimeString():"Waiting");
         renderRevenueChart(d.revenue_days||[]);
@@ -1219,16 +1220,38 @@ function renderRevenueChart(rows){
     svg.innerHTML=`<defs><linearGradient id="revArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#d8cfbc" stop-opacity=".35"/><stop offset="100%" stop-color="#a0a58a" stop-opacity=".02"/></linearGradient></defs>${grid}<polygon points="${area}" fill="url(#revArea)"/><polyline points="${points.join(" ")}" fill="none" stroke="#d8cfbc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
 }
 
-async function bulkAction(action){
+async function bulkAction(action,button){
     if(action === "clear_logs" && !(await adminConfirm("Clear Logs", "Clear all live console logs from memory?"))) return;
     if(action === "restart_all" && !(await adminConfirm("Restart All Squads", "Reconnect every active squad and restart matchmaking?"))) return;
+    const oldButton=button?.innerHTML;
+    if(button && action === "sync_guilds"){button.disabled=true;button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i>Syncing Guilds';}
     try{
-        const r = await fetch("/api/admin/bulk", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action})});
+        const r = await fetch("/api/admin/bulk", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action}),cache:"no-store"});
         const d = await r.json();
-        const okMsg = action === "sync_guilds" ? `Synced ${d.synced||0} guilds` : (action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`);
-        toast(d.ok ? okMsg : (d.error||"Failed"), d.ok ? "success" : "error");
-        refreshAll();
-    }catch(e){ toast("Network error", "error"); }
+        if(!r.ok || !d.ok){throw new Error(d.error||d.message||`Request failed (${r.status})`);}
+        if(action === "sync_guilds" && d.job_id){
+            const counter=document.getElementById("adm-sq-cnt");
+            let latest=d;
+            for(let attempt=0;attempt<300;attempt++){
+                if(counter) counter.textContent=`Guild sync ${Number(latest.completed||0)}/${Number(latest.total||d.total||0)}`;
+                if(latest.status==="completed" || latest.status==="failed" || latest.status==="cancelled") break;
+                await new Promise(resolve=>setTimeout(resolve,1200));
+                const sr=await fetch("/api/admin/bulk/sync-guilds?job_id="+encodeURIComponent(d.job_id)+"&_="+Date.now(),{cache:"no-store"});
+                const sd=await sr.json();
+                if(!sr.ok || !sd.ok) throw new Error(sd.error||"Could not read guild sync progress");
+                latest=sd;
+            }
+            const done=latest.status==="completed";
+            const message=latest.message||`Synced ${latest.synced||0}/${latest.total||0} guilds · ${latest.failed||0} failed`;
+            toast(message,done && Number(latest.failed||0)===0?"success":"warning");
+            if(counter) counter.textContent=`${latest.total||0} squad${Number(latest.total||0)===1?"":"s"}`;
+        }else{
+            const okMsg = action === "restart_all" ? `Restarted ${d.restarted||0} bots` : `Action ${action} done`;
+            toast(d.message || okMsg,"success");
+        }
+        await Promise.allSettled([loadSquads(),loadStats(),loadLogs()]);
+    }catch(e){ toast(e.message||"Network error", "error"); }
+    finally{if(button && action === "sync_guilds"){button.disabled=false;button.innerHTML=oldButton;}}
 }
 
 let _logFilter = "all";
@@ -1316,18 +1339,41 @@ async function loadSquads(){
     }catch(e){} finally { _loadingAdminSquads = false; }
 }
 
-async function admSyncSquad(groupId, clanId, region, button){
+async function admSyncSquad(groupId,clanId,region,button){
     if(!clanId){toast("Guild ID is missing for this squad","error");return;}
-    const old = button ? button.innerHTML : "";
-    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-rotate"></i>Syncing';}
+    const old=button?button.innerHTML:"";
+    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-rotate fa-spin"></i> Queuing sync';}
     try{
-        const url="/api/clan/info?clan_id="+encodeURIComponent(clanId)+"&region="+encodeURIComponent(region||"BD")+"&refresh=1";
-        const r=await fetch(url,{cache:"no-store"});
+        const r=await fetch("/api/admin/squads/sync",{
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({group_id:String(groupId||""),clan_id:String(clanId),region:String(region||"BD")}),
+            cache:"no-store"
+        });
         const d=await r.json();
-        if(d.ok && d.sync_ok){toast("Guild and bot glory synced","success");}
-        else{toast(d.error||"Live guild data is not available yet; retry after a bot reconnects","info");}
+        if(!r.ok||!d.ok)throw new Error(d.error||d.message||"Guild sync could not be queued");
+        if(!d.job_id)throw new Error(d.message||"The sync job was not created");
+        let latest=d;
+        for(let attempt=0;attempt<100;attempt++){
+            if(button)button.innerHTML=`<i class="fa-solid fa-rotate fa-spin"></i> Syncing ${Number(latest.completed||0)}/${Number(latest.total||1)}`;
+            if(["completed","failed","cancelled"].includes(String(latest.status||"")))break;
+            await new Promise(resolve=>setTimeout(resolve,900));
+            const sr=await fetch("/api/admin/bulk/sync-guilds?job_id="+encodeURIComponent(d.job_id)+"&_="+Date.now(),{cache:"no-store"});
+            const sd=await sr.json();
+            if(!sr.ok||!sd.ok)throw new Error(sd.error||"Could not read guild sync progress");
+            latest=sd;
+        }
+        const result=(latest.results||[]).find(item=>String(item.clan_id||"")===String(clanId)&&String(item.region||"").toUpperCase()===String(region||"BD").toUpperCase())||{};
+        const matched=Number(result.matched_members||0);
+        const expected=Number(result.expected_members||0);
+        const coverage=expected>0?` · bot glory ${matched}/${expected}`:"";
+        if(latest.status==="completed"&&Number(latest.failed||0)===0){
+            toast((latest.message||"Guild synced successfully")+coverage,"success");
+        }else{
+            toast((result.error||latest.message||"Guild synced partially; some bot glory is still pending")+coverage,"warning");
+        }
         await Promise.allSettled([loadSquads(),loadStats()]);
-    }catch(e){toast("Could not sync this guild","error");}
+    }catch(e){toast(e.message||"Could not sync this guild","error");}
     finally{if(button){button.disabled=false;button.classList.remove("refreshing");button.innerHTML=old;}}
 }
 
@@ -1500,8 +1546,11 @@ async function loadAdminPushCenter(){
         document.getElementById("push-subscribed-users").innerText = Number(d.subscribed_users||0).toLocaleString();
         document.getElementById("push-device-count").innerText = Number(d.devices||0).toLocaleString();
         const server = document.getElementById("push-server-status");
-        server.innerText = d.available ? "READY" : "NOT INSTALLED";
-        server.style.color = d.available ? "#b7d6a2" : "#e6a08f";
+        const invalidCount=Number(d.invalid_devices||0);
+        const storedCount=Number(d.stored_devices||0);
+        server.innerText = !d.available ? "NOT INSTALLED" : (!d.vapid_ready ? "VAPID KEY ERROR" : (invalidCount ? `READY · ${invalidCount} INVALID` : (storedCount>0 && Number(d.devices||0)===0 ? "CHECK SUBSCRIPTIONS" : "READY")));
+        server.style.color = !d.available || !d.vapid_ready || invalidCount || (storedCount>0 && Number(d.devices||0)===0) ? "#e6a08f" : "#b7d6a2";
+        server.title = `Valid devices: ${Number(d.devices||0)} · Stored: ${storedCount} · Invalid: ${invalidCount} · Orphaned: ${Number(d.orphaned_devices||0)} · VAPID: ${d.vapid_ready?"ready":(d.vapid_error||"not ready")}`;
         const deviceMap=new Map((d.users||[]).map(u=>[String(u.username||"").toLowerCase(),Number(u.devices||0)]));
         _pushAllUsers=(ud.ok?(ud.users||[]):[]).filter(u=>!u.is_admin).map(u=>({username:String(u.username||""),devices:deviceMap.get(String(u.username||"").toLowerCase())||0}));
         filterPushUsers();
@@ -1542,9 +1591,9 @@ async function sendAdminPushNotification(){
         const d=await r.json();
         if(!d.ok){result.className="msg err";result.innerText=d.error||"Could not send push notification";toast(result.innerText,"error");return;}
         result.className="msg ok";
-        result.innerText=`Saved to ${d.inbox_saved} inbox(es). Push delivered: ${d.sent}/${d.devices} device(s). Failed: ${d.failed}.`;
+        result.innerText=`Saved to ${d.inbox_saved} inbox(es). Browser push delivered: ${d.sent}/${d.devices} device(s). Failed: ${d.failed}.${d.push_error?" Push setup: "+d.push_error:""}`;
         document.getElementById("push-message").value="";
-        toast("Notification sent", "success");
+        toast(d.devices>0 && d.sent===0 ? "Inbox saved, but browser push delivery failed" : "Notification sent", d.devices>0 && d.sent===0 ? "warning" : "success");
         loadAdminPushCenter();
     }catch(e){result.className="msg err";result.innerText="Network error. Please try again.";}
     finally{button.disabled=false;button.innerHTML='<i class="fa-solid fa-paper-plane"></i> Send Push Notification';}
