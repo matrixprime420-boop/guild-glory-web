@@ -67,6 +67,7 @@ import aiohttp
 import aiohttp.web
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
+from cryptography.fernet import Fernet, InvalidToken
 import httpx
 from protobuf_decoder.protobuf_decoder import Parser
 
@@ -98,6 +99,10 @@ WEB_HOST = "0.0.0.0"
 WEB_PORT = int(os.environ.get("PORT", 20000))
 
 ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
+SAVED_GUEST_ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.txt")
+MAX_SAVED_GUEST_ACCOUNTS = 20
+SAVED_GUEST_ACCOUNTS_HEADER = "MATRIX-ENCRYPTED-ACCOUNTS-V1\n"
+_SAVED_GUEST_ACCOUNTS_LOCK = __import__("threading").RLock()
 TOKEN_CACHE_FILE = os.path.join(DATA_DIR, "token_cache.json")
 DEVICES_FILE = os.path.join(DATA_DIR, "devices.json")
 GLORY_FILE = os.path.join(DATA_DIR, "glory.json")
@@ -1265,7 +1270,123 @@ def load_site_settings() -> dict:
         "whatsapp_url": str(data.get("whatsapp_url", "") or "").strip()[:300],
         "telegram_url": str(data.get("telegram_url", "") or "").strip()[:300],
         "guest_prefix": _normalize_guest_prefix(data.get("guest_prefix", "MTX")),
+        "use_saved_accounts": bool(data.get("use_saved_accounts", False)),
     }
+
+
+
+def _saved_guest_accounts_fernet():
+    """Return the Fernet cipher backed by an environment-only encryption key."""
+    raw_key = str(os.environ.get("SAVED_ACCOUNTS_ENCRYPTION_KEY") or "").strip()
+    if not raw_key:
+        raise RuntimeError("SAVED_ACCOUNTS_ENCRYPTION_KEY is not configured in the hosting environment")
+    try:
+        return Fernet(raw_key.encode("ascii"))
+    except Exception as exc:
+        raise RuntimeError("SAVED_ACCOUNTS_ENCRYPTION_KEY is invalid; generate a Fernet key and save it as a Railway variable") from exc
+
+
+def _saved_guest_accounts_encryption_ready() -> bool:
+    """Return True only when the configured Fernet key is syntactically valid."""
+    try:
+        _saved_guest_accounts_fernet()
+        return True
+    except Exception:
+        return False
+
+
+def _load_saved_guest_accounts() -> list:
+    """Read the encrypted accounts.txt pool. Passwords are never stored in plaintext."""
+    with _SAVED_GUEST_ACCOUNTS_LOCK:
+        _saved_guest_accounts_fernet()  # Validate the key even when the pool file does not exist yet.
+        if not os.path.isfile(SAVED_GUEST_ACCOUNTS_FILE):
+            return []
+        try:
+            raw = Path(SAVED_GUEST_ACCOUNTS_FILE).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise RuntimeError("Could not read the saved account file") from exc
+        if not raw.startswith(SAVED_GUEST_ACCOUNTS_HEADER):
+            raise RuntimeError("accounts.txt is not in the encrypted MATRIX format; replace it using Engine Settings")
+        try:
+            encrypted = raw[len(SAVED_GUEST_ACCOUNTS_HEADER):].strip().encode("ascii")
+            payload = _saved_guest_accounts_fernet().decrypt(encrypted)
+            records = json.loads(payload.decode("utf-8"))
+        except InvalidToken as exc:
+            raise RuntimeError("Saved account file could not be decrypted; check that SAVED_ACCOUNTS_ENCRYPTION_KEY has not changed") from exc
+        except (ValueError, UnicodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Saved account file is invalid or the encryption key is incorrect") from exc
+        if not isinstance(records, list):
+            raise RuntimeError("Saved account file has an invalid format")
+        cleaned = []
+        seen = set()
+        for item in records[:MAX_SAVED_GUEST_ACCOUNTS]:
+            if not isinstance(item, dict):
+                continue
+            uid = str(item.get("uid") or "").strip()
+            password = str(item.get("password") or "")
+            key = uid.casefold()
+            if uid and password and key not in seen:
+                cleaned.append({"uid": uid, "password": password})
+                seen.add(key)
+        return cleaned
+
+
+def _save_saved_guest_accounts(records: list) -> None:
+    """Encrypt and atomically write up to 20 guest credentials to DATA_DIR/accounts.txt."""
+    if not isinstance(records, list) or len(records) > MAX_SAVED_GUEST_ACCOUNTS:
+        raise ValueError(f"You can save a maximum of {MAX_SAVED_GUEST_ACCOUNTS} accounts")
+    cipher = _saved_guest_accounts_fernet()
+    payload = json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encrypted = cipher.encrypt(payload).decode("ascii")
+    os.makedirs(DATA_DIR, exist_ok=True)
+    temp_path = SAVED_GUEST_ACCOUNTS_FILE + ".tmp"
+    with _SAVED_GUEST_ACCOUNTS_LOCK:
+        try:
+            fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(SAVED_GUEST_ACCOUNTS_HEADER + encrypted + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            try:
+                os.chmod(temp_path, 0o600)
+            except OSError:
+                pass
+            os.replace(temp_path, SAVED_GUEST_ACCOUNTS_FILE)
+            try:
+                os.chmod(SAVED_GUEST_ACCOUNTS_FILE, 0o600)
+            except OSError:
+                pass
+        finally:
+            try:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+            except OSError:
+                pass
+
+
+def _active_saved_guest_account_uids() -> set:
+    active = set()
+    try:
+        for key, task in list(bot_state.account_workers.items()):
+            if task is not None and not task.done():
+                active.add(str(key).strip().casefold())
+    except Exception:
+        pass
+    return active
+
+
+def _saved_guest_account_pool_count_safe() -> int:
+    try:
+        return len(_load_saved_guest_accounts())
+    except Exception:
+        return 0
+
+
+def _saved_guest_account_pool_stats() -> dict:
+    records = _load_saved_guest_accounts()
+    active = _active_saved_guest_account_uids()
+    free = [row for row in records if str(row.get("uid") or "").strip().casefold() not in active]
+    return {"count": len(records), "in_use": len(records) - len(free), "available": len(free)}
 
 
 def _normalize_contact_url(value: Any, allowed_hosts: tuple) -> str:
@@ -1287,6 +1408,7 @@ def save_site_settings(data: dict) -> None:
         "whatsapp_url": _normalize_contact_url(data.get("whatsapp_url"), ("wa.me", "whatsapp.com", "api.whatsapp.com")),
         "telegram_url": _normalize_contact_url(data.get("telegram_url"), ("t.me", "telegram.me")),
         "guest_prefix": _normalize_guest_prefix(data.get("guest_prefix", "MTX")),
+        "use_saved_accounts": bool(data.get("use_saved_accounts", False)),
         "updated_at": time.time(),
     }
     _save_json_file(SITE_SETTINGS_FILE, normalized)
@@ -3805,6 +3927,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         "stage_text": f"Connecting to {region} guest service...",
         "connect_status": "running", "accounts_status": "pending", "group_status": "pending",
         "final_status": "running", "refund_status": "pending", "verification_checks": [],
+        "accounts_source": "pending",
     }
     generated_slots = set()
     generated_uids = set()
@@ -3846,19 +3969,82 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
     verification_checks = []
     try:
         guest_prefix = _normalize_guest_prefix(load_site_settings().get("guest_prefix", "MTX"))
+        site_engine_settings = load_site_settings()
+        use_saved_accounts = bool(site_engine_settings.get("use_saved_accounts", False))
         bot_state.create_meta["name_prefix"] = guest_prefix
+        bot_state.create_meta["accounts_source"] = "saved" if use_saved_accounts else "generated"
         bot_state.create_meta["step"] = 2
         bot_state.create_meta["accounts_status"] = "running"
-        bot_state.create_meta["stage_text"] = f"Generating accounts · 0 of {count}"
-        _prog(f"[CONNECT] Guest generator session requested for {region}.")
-        loop = asyncio.get_running_loop()
-        accounts = await loop.run_in_executor(
-            None,
-            lambda: AccountGenerator.generate_batch(count=count, region=region, prefix=guest_prefix,
-                                                     active_mode=True, callback=_prog)
-        )
-        accounts = [item for item in (accounts or []) if isinstance(item, dict)]
-        # Check 1: verify the generator returned four unique, usable account records.
+        if use_saved_accounts:
+            bot_state.create_meta["stage_text"] = f"Signing in to saved accounts · 0 of {count}"
+            _prog(f"[CONNECT] Saved guest-account pool selected for {region}.")
+            saved_pool = _load_saved_guest_accounts()
+            active_uids = _active_saved_guest_account_uids()
+            selected = [row for row in saved_pool if str(row.get("uid") or "").strip().casefold() not in active_uids][:count]
+            if len(selected) < count:
+                raise RuntimeError(f"Only {len(selected)} unused saved accounts are available; {count} are required.")
+            login_semaphore = asyncio.Semaphore(2)
+            saved_login_successes = set()
+
+            async def _login_saved_account(slot, saved_row):
+                uid = str(saved_row["uid"]).strip()
+                password = str(saved_row["password"])
+                async with login_semaphore:
+                    _prog(f"[LOGIN] Checking saved account {slot}/{count} · {uid[-4:]}…")
+                    login_result = await br_engine.process_account_uid_pass(uid, password, region_hint=region)
+                if not isinstance(login_result, dict) or not (login_result.get("token") or login_result.get("jwt_token")):
+                    reason = "account banned" if login_result == "BANNED" else "login failed"
+                    return {"error": f"Saved account {uid[-4:]} {reason}"}
+                saved_login_successes.add(uid.casefold())
+                bot_state.create_meta["done"] = len(saved_login_successes)
+                bot_state.create_meta["generated_account_count"] = len(saved_login_successes)
+                bot_state.create_meta["account_ids"] = [str(row.get("uid") or "") for row in selected if str(row.get("uid") or "").casefold() in saved_login_successes]
+                _prog(f"[OK] Saved account {slot}/{count} login verified · UID ending {uid[-4:]}")
+                return {
+                    "uid": uid, "password": password,
+                    "account_id": str(login_result.get("account_id") or uid),
+                    "name": str(login_result.get("nickname") or login_result.get("name") or f"MTX_{uid[-4:]}"),
+                    "nickname": str(login_result.get("nickname") or login_result.get("name") or f"MTX_{uid[-4:]}"),
+                    "jwt_token": login_result.get("token") or login_result.get("jwt_token"),
+                    "token": login_result.get("token") or login_result.get("jwt_token"),
+                    "server_url": login_result.get("server_url") or "",
+                    "functional_addrs": login_result.get("functional_addrs") or "",
+                    "informational_addrs": login_result.get("informational_addrs") or "",
+                    "server_time": int(login_result.get("server_time") or time.time()),
+                    "aes_ak": login_result.get("aes_ak") or "",
+                    "iv_i": login_result.get("iv_i") or "",
+                    "access_token": login_result.get("access_token") or "",
+                    "level": int(login_result.get("level") or 1),
+                    "exp": int(login_result.get("exp") or 0),
+                    "region": str(login_result.get("region") or region),
+                }
+
+            login_results = await asyncio.gather(
+                *[_login_saved_account(index + 1, row) for index, row in enumerate(selected)],
+                return_exceptions=True,
+            )
+            accounts = []
+            login_errors = []
+            for result in login_results:
+                if isinstance(result, dict) and result.get("uid") and result.get("password") and result.get("token"):
+                    accounts.append(result)
+                elif isinstance(result, dict):
+                    login_errors.append(str(result.get("error") or "Saved account login failed"))
+                elif isinstance(result, Exception):
+                    login_errors.append(str(result)[:180])
+            if login_errors:
+                _prog("[WARN] " + "; ".join(login_errors[:4]))
+        else:
+            bot_state.create_meta["stage_text"] = f"Generating accounts · 0 of {count}"
+            _prog(f"[CONNECT] Guest generator session requested for {region}.")
+            loop = asyncio.get_running_loop()
+            accounts = await loop.run_in_executor(
+                None,
+                lambda: AccountGenerator.generate_batch(count=count, region=region, prefix=guest_prefix,
+                                                         active_mode=True, callback=_prog)
+            )
+            accounts = [item for item in (accounts or []) if isinstance(item, dict)]
+        # Check 1: verify four unique, usable account records from the selected source.
         valid_accounts = []
         seen_uids = set()
         for item in accounts:
@@ -3874,15 +4060,19 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         bot_state.create_meta["connect_status"] = "success" if generated_count else "failed"
         bot_state.create_meta["accounts_status"] = "success" if generated_count == count else "failed"
         bot_state.create_meta["generated_account_count"] = generated_count
-        verification_checks.append({"name": "guest generator result", "passed": generated_count == count,
+        bot_state.create_meta["account_ids"] = [str(a.get("account_id") or a.get("uid") or "") for a in accounts]
+        source_label = "saved account login" if use_saved_accounts else "guest generator result"
+        verification_checks.append({"name": source_label, "passed": generated_count == count,
                                     "observed": f"{generated_count}/{count}"})
         _update_launch_history(owner_username, launch_id, "started", account_count=generated_count,
                                actual_account_count=generated_count, bots_created=generated_count,
                                expected_count=count, requested_count=count,
+                               account_source="saved" if use_saved_accounts else "generated",
                                account_ids=[str(a.get("account_id") or a.get("uid") or "") for a in accounts],
                                verification_checks=verification_checks)
         if generated_count != count:
-            failure = f"Only {generated_count} of {count} valid guest accounts were generated."
+            failure = (f"Only {generated_count} of {count} saved guest accounts could sign in."
+                       if use_saved_accounts else f"Only {generated_count} of {count} valid guest accounts were generated.")
             bot_state.create_meta.update({"group_status": "failed", "stage_text": failure,
                                           "step": 2, "final_status": "failed"})
             refund = _fail_launch_and_refund(owner_username, launch_id, failure, accounts, verification_checks)
@@ -5521,6 +5711,13 @@ async def api_start_guild(request):
     if count != 4:
         return aiohttp.web.json_response({"ok": False, "error": "A launch always contains exactly 4 bots"}, status=400)
     settings = load_site_settings()
+    if settings.get("use_saved_accounts"):
+        try:
+            pool_stats = _saved_guest_account_pool_stats()
+        except Exception as exc:
+            return aiohttp.web.json_response({"ok": False, "error": f"Saved account mode is unavailable: {exc}"}, status=503)
+        if pool_stats["available"] < 4:
+            return aiohttp.web.json_response({"ok": False, "error": f"Only {pool_stats['available']} saved accounts are available. Four unused accounts are required; no credit was deducted."}, status=409)
     if region not in settings["enabled_regions"]:
         return aiohttp.web.json_response({"ok": False, "error": "This region is currently unavailable"}, status=400)
     if not guild_id or len(guild_id) > 32 or not re.fullmatch(r"[A-Za-z0-9_-]+", guild_id):
@@ -5545,7 +5742,14 @@ async def api_start_guild(request):
         return aiohttp.web.json_response({"ok": False, "error": result.get("error", "Launch could not be started")}, status=400)
     _audit_event("Guild launch requested", request, actor=username, category="launch",
                  details={"launch_id": launch_id, "guild_id": guild_id, "region": region, "bot_count": 4, "credit_cost": 1})
-    asyncio.create_task(create_four_accounts(region, guild_id, count, "MTX", owner_username=username, launch_id=launch_id))
+    bot_state.creating = True
+    try:
+        asyncio.create_task(create_four_accounts(region, guild_id, count, "MTX", owner_username=username, launch_id=launch_id))
+    except Exception:
+        bot_state.creating = False
+        refund_result = _fail_launch_and_refund(username, launch_id, "Could not schedule the squad launch task.", [],
+                                                [{"name": "launch task scheduling", "passed": False}])
+        return aiohttp.web.json_response({"ok": False, "error": "Launch could not be scheduled; credit refund " + ("verified" if refund_result.get("refunded") else "requires review")}, status=500)
     return aiohttp.web.json_response({"ok": True, "launch_id": launch_id, "credits_left": result["credits_left"]},
                                      headers={"Cache-Control": "no-store"})
 
@@ -7752,6 +7956,74 @@ async def api_admin_squads(request):
     return res
 
 
+
+async def api_admin_saved_accounts(request):
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401,
+                                         headers={"Cache-Control": "no-store"})
+    if request.method == "GET":
+        try:
+            records = _load_saved_guest_accounts()
+            stats = _saved_guest_account_pool_stats()
+            return aiohttp.web.json_response({
+                "ok": True,
+                "accounts": [{"uid": row["uid"], "password_set": True} for row in records],
+                "count": stats["count"], "in_use": stats["in_use"], "available": stats["available"],
+                "max_accounts": MAX_SAVED_GUEST_ACCOUNTS,
+                "encryption_ready": _saved_guest_accounts_encryption_ready(),
+            }, headers={"Cache-Control": "no-store"})
+        except Exception as exc:
+            return aiohttp.web.json_response({"ok": False, "error": str(exc),
+                                             "encryption_ready": _saved_guest_accounts_encryption_ready()},
+                                            status=503, headers={"Cache-Control": "no-store"})
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+    submitted = body.get("accounts") if isinstance(body, dict) else None
+    if not isinstance(submitted, list):
+        return aiohttp.web.json_response({"ok": False, "error": "Accounts must be a list"}, status=400)
+    if len(submitted) > MAX_SAVED_GUEST_ACCOUNTS:
+        return aiohttp.web.json_response({"ok": False, "error": f"Maximum {MAX_SAVED_GUEST_ACCOUNTS} accounts are allowed"}, status=400)
+    try:
+        existing = _load_saved_guest_accounts()
+        old_by_uid = {str(row["uid"]).casefold(): row for row in existing}
+        cleaned, seen = [], set()
+        for index, item in enumerate(submitted, 1):
+            if not isinstance(item, dict):
+                return aiohttp.web.json_response({"ok": False, "error": f"Account row {index} is invalid"}, status=400)
+            uid = str(item.get("uid") or "").strip()
+            password = str(item.get("password") or "")
+            if not uid and not password:
+                continue
+            if not re.fullmatch(r"[A-Za-z0-9_-]{4,128}", uid):
+                return aiohttp.web.json_response({"ok": False, "error": f"Account {index}: ID must contain 4–128 letters, numbers, _ or -"}, status=400)
+            key = uid.casefold()
+            if key in seen:
+                return aiohttp.web.json_response({"ok": False, "error": f"Duplicate account ID: {uid}"}, status=400)
+            if not password:
+                old = old_by_uid.get(key)
+                if not old:
+                    return aiohttp.web.json_response({"ok": False, "error": f"Enter a password for new account {uid}"}, status=400)
+                password = str(old.get("password") or "")
+            if len(password) > 256 or any(ch in password for ch in "\r\n\x00"):
+                return aiohttp.web.json_response({"ok": False, "error": f"Account {index}: password is invalid or too long"}, status=400)
+            if not password:
+                return aiohttp.web.json_response({"ok": False, "error": f"Account {index}: password is required"}, status=400)
+            cleaned.append({"uid": uid, "password": password})
+            seen.add(key)
+        _save_saved_guest_accounts(cleaned)
+        stats = _saved_guest_account_pool_stats()
+        _audit_event("Saved guest account pool updated", request, actor=str(session.get("username") or "admin"),
+                     category="engine", details={"count": stats["count"]})
+        return aiohttp.web.json_response({"ok": True, "count": stats["count"], "in_use": stats["in_use"],
+                                          "available": stats["available"], "max_accounts": MAX_SAVED_GUEST_ACCOUNTS},
+                                         headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=503,
+                                         headers={"Cache-Control": "no-store"})
+
 async def api_admin_settings(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
@@ -7782,6 +8054,18 @@ async def api_admin_settings(request):
             v = max(300, int(body["token_cache_ttl"]))
             br_engine.TOKEN_CACHE_TTL = v
             globals()["TOKEN_CACHE_TTL"] = v
+        if "use_saved_accounts" in body:
+            use_saved = bool(body.get("use_saved_accounts"))
+            if use_saved:
+                try:
+                    saved_pool = _load_saved_guest_accounts()
+                except Exception as exc:
+                    return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=503)
+                if len(saved_pool) < 4:
+                    return aiohttp.web.json_response({"ok": False, "error": "Save at least 4 valid guest accounts before enabling saved-account mode."}, status=400)
+            site = load_site_settings()
+            site["use_saved_accounts"] = use_saved
+            save_site_settings(site)
         bot_state.log(
             f"[ADMIN] Engine updated: MaxConc={br_engine.MAX_CONCURRENT_MATCHES}, Idle={br_engine.MATCH_IDLE_TIMEOUT}s, Search={br_engine.MATCH_SEARCH_TIMEOUT}s",
             "info",
@@ -7797,6 +8081,9 @@ async def api_admin_settings(request):
         "whatsapp_url": site_settings.get("whatsapp_url", ""),
         "telegram_url": site_settings.get("telegram_url", ""),
         "guest_prefix": site_settings.get("guest_prefix", "MTX"),
+        "use_saved_accounts": bool(site_settings.get("use_saved_accounts", False)),
+        "saved_accounts_count": (_saved_guest_account_pool_count_safe() if _saved_guest_accounts_encryption_ready() else 0),
+        "saved_accounts_encryption_ready": _saved_guest_accounts_encryption_ready(),
         "regions": [
             {"code": code, "label": label, "enabled": code in site_settings["enabled_regions"]}
             for code, label in REGION_OPTIONS.items()
@@ -8668,6 +8955,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/admin/bulk/sync-guilds", api_admin_bulk_sync_status)
     app.router.add_get("/api/admin/settings", api_admin_settings)
     app.router.add_post("/api/admin/settings", api_admin_settings)
+    app.router.add_get("/api/admin/saved-accounts", api_admin_saved_accounts)
+    app.router.add_post("/api/admin/saved-accounts", api_admin_saved_accounts)
     app.router.add_post("/api/admin/bulk", api_admin_bulk_action)
     app.router.add_get("/api/admin/logs", api_admin_logs)
     app.router.add_get("/api/admin/push/status", api_admin_push_status)
