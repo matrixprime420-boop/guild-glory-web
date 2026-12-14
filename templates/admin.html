@@ -665,6 +665,40 @@ button, a, [role="button"], input, select, textarea {
                     <div class="saved-account-engine-actions"><button class="btn" type="button" onclick="openSavedAccountsModal()"><i class="fa-solid fa-users-gear"></i> Add / Manage Accounts</button><span id="saved-account-availability" class="saved-account-availability">Checking account pool…</span></div>
                     <div id="saved-account-config-note" class="saved-account-config-note">Account passwords are encrypted in /data/accounts.txt and are never returned to the browser.</div>
                 </div>
+                <div class="region-inventory" id="region-account-inventory">
+                    <div class="region-inventory-head"><div><b><i class="fa-solid fa-earth-asia" style="color:#d8cfbc;margin-right:6px"></i> Region Account Inventory</b><small>Encrypted administrative records · up to 100 entries per region · separate BD, IND and other region files</small></div><span class="region-inventory-badge" id="region-inventory-total">0 / 900</span></div>
+                    <div class="region-inventory-note"><i class="fa-solid fa-shield-halved"></i><span>Inventory and JSON tools only. Import validation checks the file structure offline; it does not sign in to game accounts or connect this inventory to launch workers. Passwords and access tokens are encrypted at rest.</span></div>
+                    <div class="region-inventory-toolbar">
+                        <div class="field"><label>Target Region</label><select id="ri-region" onchange="loadRegionInventory()"><option value="BD">BD · Bangladesh</option><option value="IND">IND · India</option><option value="ID">ID · Indonesia</option><option value="ME">ME · Middle East</option><option value="PK">PK · Pakistan</option><option value="VN">VN · Vietnam</option><option value="TH">TH · Thailand</option><option value="BR">BR · Brazil</option><option value="NA">NA · North America</option></select></div>
+                        <div class="field"><label>Import JSON File</label><input id="ri-file" type="file" accept=".json,application/json"></div>
+                    </div>
+                    <div class="field"><label>Import Behavior</label><select id="ri-import-mode"><option value="merge">Merge · keep existing records</option><option value="replace">Replace · overwrite this region</option></select></div>
+                    <div class="region-inventory-actions">
+                        <button class="btn" type="button" onclick="validateRegionInventoryFile()"><i class="fa-solid fa-list-check"></i> Validate JSON</button>
+                        <button class="btn btn-gold" type="button" onclick="importRegionInventoryFile()"><i class="fa-solid fa-file-import"></i> Import JSON</button>
+                        <button class="btn" type="button" onclick="exportRegionInventoryFile()"><i class="fa-solid fa-file-export"></i> Export JSON</button>
+                        <button class="btn" type="button" onclick="loadRegionInventory()"><i class="fa-solid fa-rotate"></i> Refresh</button>
+                    </div>
+                    <div class="region-inventory-summary" id="ri-region-summary"><div class="region-inventory-summary-item"><b>—</b><small>Saved</small></div><div class="region-inventory-summary-item"><b>100</b><small>Limit</small></div><div class="region-inventory-summary-item"><b>—</b><small>Encryption</small></div></div>
+                    <div class="region-inventory-state" id="ri-state" role="status">Select a region and import a JSON inventory file.</div>
+                    <div class="region-inventory-list" id="ri-list"><div class="empty">Loading region inventory…</div></div>
+                    <div class="region-inventory-manual">
+                        <div class="region-inventory-manual-title"><i class="fa-solid fa-user-plus"></i> Add One Record Manually</div>
+                        <div class="region-inventory-form-grid">
+                            <div class="field"><label>UID *</label><input id="ri-uid" type="text" maxlength="128" autocomplete="off" placeholder="Account UID"></div>
+                            <div class="field"><label>Password *</label><input id="ri-password" type="password" maxlength="512" autocomplete="new-password" placeholder="Account password"></div>
+                            <div class="field"><label>Account ID</label><input id="ri-account-id" type="text" maxlength="128" placeholder="Account ID (optional)"></div>
+                            <div class="field"><label>Name</label><input id="ri-name" type="text" maxlength="100" placeholder="Display name"></div>
+                            <div class="field"><label>Open ID</label><input id="ri-open-id" type="text" maxlength="256" placeholder="Open ID"></div>
+                            <div class="field"><label>Access Token</label><input id="ri-access-token" type="password" maxlength="8192" autocomplete="new-password" placeholder="Optional token"></div>
+                            <div class="field"><label>Online Status</label><input id="ri-online-status" type="text" maxlength="120" placeholder="Unknown"></div>
+                            <div class="field"><label>Bio Status</label><input id="ri-bio-status" type="text" maxlength="80" placeholder="Unknown"></div>
+                            <div class="field"><label>Created At</label><input id="ri-created-at" type="text" maxlength="64" placeholder="YYYY-MM-DD HH:MM:SS"></div>
+                            <div class="field"><label>Credit Note</label><input id="ri-credit" type="text" maxlength="120" placeholder="Optional note"></div>
+                        </div>
+                        <div class="region-inventory-actions"><button class="btn btn-gold" type="button" onclick="addRegionInventoryRecord()"><i class="fa-solid fa-lock"></i> Save Encrypted Record</button></div>
+                    </div>
+                </div>
                 <button class="btn btn-gold" style="width:100%;justify-content:center" onclick="saveEngineSettings()"><i class="fa-solid fa-check"></i> Apply Settings Live</button>
                 <div id="eng-msg" class="msg"></div>
             </div>
@@ -1693,7 +1727,8 @@ async function loadEngineSettings(){
         setIfIdle("eng-ttl", d.token_cache_ttl);
         const savedMode=document.getElementById("eng-use-saved");if(savedMode)savedMode.checked=Boolean(d.use_saved_accounts);
         const count=document.getElementById("saved-account-count");if(count)count.textContent=`${Number(d.saved_accounts_count||0)}/20`;
-        await loadSavedAccountSummary();
+        try{await loadSavedAccountSummary();}catch(_e){}
+        try{await loadRegionInventory();}catch(_e){}
     }catch(e){}
 }
 
@@ -1713,6 +1748,100 @@ async function saveEngineSettings(){
         else { msg.className="msg err"; msg.innerText=d.error||"Failed"; try{await loadEngineSettings();}catch(_e){} }
     }catch(e){ toast("Network error", "error"); try{await loadEngineSettings();}catch(_e){} }
 }
+
+
+// Region account inventory: encrypted record management only (no game login / launch integration).
+let _regionInventoryDocument = null;
+let _regionInventoryFileName = "";
+
+function setRegionInventoryState(message, type=""){
+    const el=document.getElementById("ri-state");if(!el)return;
+    el.className="region-inventory-state"+(type?" "+type:"");el.textContent=String(message||"");
+}
+function selectedInventoryRegion(){return String(document.getElementById("ri-region")?.value||"BD").toUpperCase();}
+async function regionInventoryRequest(action, payload={}){
+    const r=await fetch("/api/admin/region-account-inventory",{method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({action,region:selectedInventoryRegion(),...payload})});
+    const d=await r.json().catch(()=>({ok:false,error:"Invalid server response"}));
+    if(!r.ok||!d.ok)throw new Error(d.error||`Request failed (${r.status})`);
+    return d;
+}
+function renderRegionInventoryRows(rows){
+    const host=document.getElementById("ri-list");if(!host)return;host.replaceChildren();
+    if(!Array.isArray(rows)||!rows.length){const empty=document.createElement("div");empty.className="empty";empty.textContent="No records saved for this region.";host.appendChild(empty);return;}
+    rows.forEach(row=>{
+        const wrap=document.createElement("div");wrap.className="region-inventory-row";
+        const copy=document.createElement("div");copy.className="region-inventory-row-copy";
+        const title=document.createElement("b");title.textContent=`${row.name||"Unnamed account"} · ${row.uid}`;
+        const meta=document.createElement("small");meta.textContent=`Account ID: ${row.account_id||"—"} · ${row.region} · Password ${row.password_set?"encrypted":"missing"} · Token ${row.access_token_set?"stored":"not set"} · ${row.online_status||"Status unknown"}`;
+        copy.append(title,meta);
+        const del=document.createElement("button");del.type="button";del.className="btn btn-danger";del.innerHTML='<i class="fa-solid fa-trash"></i> Delete';
+        del.addEventListener("click",async()=>{
+            if(!await adminConfirm("Delete Inventory Record",`Delete UID ${row.uid} from ${row.region} inventory?`))return;
+            del.disabled=true;try{await regionInventoryRequest("delete",{uid:row.uid});setRegionInventoryState(`Deleted ${row.uid} from ${selectedInventoryRegion()} inventory.`,"success");await loadRegionInventory();}
+            catch(e){setRegionInventoryState(e.message||"Delete failed","error");del.disabled=false;}
+        });
+        wrap.append(copy,del);host.appendChild(wrap);
+    });
+}
+async function loadRegionInventory(){
+    const region=selectedInventoryRegion();
+    const host=document.getElementById("ri-list");if(host){host.replaceChildren();const loading=document.createElement("div");loading.className="empty";loading.textContent="Loading encrypted region inventory…";host.appendChild(loading);}
+    try{
+        const r=await fetch(`/api/admin/region-account-inventory?region=${encodeURIComponent(region)}`,{cache:"no-store"});
+        const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Could not load region inventory");
+        renderRegionInventoryRows(d.accounts||[]);
+        const sum=document.getElementById("ri-region-summary");if(sum){sum.replaceChildren();[[d.count,"Saved"],[d.max_accounts,"Per-region limit"],["Encrypted","Storage"]].forEach(([v,l])=>{const item=document.createElement("div");item.className="region-inventory-summary-item";const b=document.createElement("b");b.textContent=String(v);const small=document.createElement("small");small.textContent=l;item.append(b,small);sum.append(item);});}
+        setRegionInventoryState(`${d.file}: ${d.count}/${d.max_accounts} encrypted records stored.`,"success");
+        const summary=await fetch("/api/admin/region-account-inventory",{cache:"no-store"}).then(x=>x.json());
+        if(summary.ok){const total=(summary.regions||[]).reduce((n,x)=>n+Number(x.count||0),0);const el=document.getElementById("region-inventory-total");if(el)el.textContent=`${total} / ${(summary.regions||[]).length*100}`;}
+    }catch(e){renderRegionInventoryRows([]);setRegionInventoryState(e.message||"Could not load inventory","error");}
+}
+async function readRegionInventoryFile(){
+    const file=document.getElementById("ri-file")?.files?.[0];if(!file)throw new Error("Choose a JSON file first.");
+    if(file.size>1500000)throw new Error("JSON file is too large. Maximum size is 1.5 MB.");
+    if(!/\.json$/i.test(file.name)&&file.type!=="application/json")throw new Error("Please choose a .json file.");
+    let parsed;try{parsed=JSON.parse(await file.text());}catch(_e){throw new Error("The selected file is not valid JSON.");}
+    _regionInventoryDocument=parsed;_regionInventoryFileName=file.name;return parsed;
+}
+async function validateRegionInventoryFile(){
+    try{
+        const doc=await readRegionInventoryFile();setRegionInventoryState("Checking JSON structure and fields offline…");
+        const d=await regionInventoryRequest("validate",{document:doc});
+        const extra=(d.errors||[]).slice(0,5).map(x=>`Row ${x.row}: ${x.error}`).join(" · ");
+        setRegionInventoryState(`Offline validation: ${d.valid}/${d.total} valid, ${d.invalid} invalid. No real account login was attempted.${extra?" Issues: "+extra:""}`,d.invalid?"error":"success");
+        return d;
+    }catch(e){setRegionInventoryState(e.message||"Validation failed","error");return null;}
+}
+async function importRegionInventoryFile(){
+    try{
+        const doc=_regionInventoryDocument??await readRegionInventoryFile();
+        const mode=document.getElementById("ri-import-mode")?.value||"merge";
+        if(mode==="replace"&&!await adminConfirm("Replace Region Inventory",`Replace all existing ${selectedInventoryRegion()} inventory records with ${_regionInventoryFileName||"the selected file"}?`))return;
+        setRegionInventoryState("Encrypting and importing records…");
+        const d=await regionInventoryRequest("import",{document:doc,mode});
+        setRegionInventoryState(`Imported ${d.imported} record(s). ${d.total}/100 saved in ${d.region}.`,"success");
+        await loadRegionInventory();
+    }catch(e){setRegionInventoryState(e.message||"Import failed","error");}
+}
+async function exportRegionInventoryFile(){
+    try{
+        setRegionInventoryState("Preparing an administrator-only JSON export…");
+        const d=await regionInventoryRequest("export");
+        const blob=new Blob([JSON.stringify({region:d.region,accounts:d.accounts},null,2)],{type:"application/json"});
+        const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`account_${d.region.toLowerCase()}.json`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+        setRegionInventoryState(`Exported ${d.accounts.length} record(s). This file contains sensitive credential fields; keep it private.`,"success");
+    }catch(e){setRegionInventoryState(e.message||"Export failed","error");}
+}
+async function addRegionInventoryRecord(){
+    const get=id=>document.getElementById(id)?.value||"";
+    const account={uid:get("ri-uid").trim(),password:get("ri-password"),account_id:get("ri-account-id").trim(),name:get("ri-name").trim(),open_id:get("ri-open-id").trim(),access_token:get("ri-access-token"),region:selectedInventoryRegion(),online_status:get("ri-online-status").trim(),bio_status:get("ri-bio-status").trim(),created_at:get("ri-created-at").trim(),credit:get("ri-credit").trim()};
+    try{
+        const d=await regionInventoryRequest("add",{account});
+        ["ri-uid","ri-password","ri-account-id","ri-name","ri-open-id","ri-access-token","ri-online-status","ri-bio-status","ri-created-at","ri-credit"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
+        setRegionInventoryState(`Saved ${d.uid} to encrypted ${d.region} inventory (${d.total}/100).`,"success");await loadRegionInventory();
+    }catch(e){setRegionInventoryState(e.message||"Could not save record","error");}
+}
+document.getElementById("ri-file")?.addEventListener("change",()=>{_regionInventoryDocument=null;_regionInventoryFileName=document.getElementById("ri-file")?.files?.[0]?.name||"";setRegionInventoryState(_regionInventoryFileName?`Selected ${_regionInventoryFileName}. Choose Validate JSON before importing.`:"Select a JSON file.");});
 
 
 let _savedAccountRows = [];
@@ -2451,6 +2580,16 @@ window.matrixAdminTurnstileReady=()=>{try{if(!window.turnstile||_adminTurnstileW
 @media(max-width:600px){.audit-main-head{align-items:flex-start}.audit-main-head .audit-refresh{width:100%}.audit-stats{gap:7px;padding:0 12px 13px}.audit-stat{padding:11px 10px}.audit-stat span{font-size:8px;letter-spacing:.3px}.audit-stat b{font-size:19px}.audit-toolbar{grid-template-columns:minmax(0,1fr);gap:10px;margin:0 12px 14px;padding:12px}.audit-apply{grid-column:auto}.audit-section{padding:0 12px 14px}.audit-section-head{align-items:flex-start}.audit-section-head p{font-size:9px}.audit-presence-grid{max-height:480px;grid-template-columns:minmax(0,1fr)}.audit-event-list{max-height:760px}.audit-event-top{display:block}.audit-event-top time{display:block;margin-top:6px;text-align:left}.audit-event-details{gap:8px 10px}.audit-footnote{margin:0 12px 14px}.database-actions{display:grid;grid-template-columns:1fr}.database-actions .btn{width:100%}.database-backup-toolbar{align-items:stretch}.database-backup-toolbar>*{flex:1}.database-backup-row{align-items:flex-start}.database-backup-row-actions{flex-wrap:wrap;justify-content:flex-end}.database-backup-row .adm-sm{flex:0 0 auto}}
 @media(min-width:761px){#audit-logs-card{max-width:100%}.audit-presence-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:380px){.audit-stats{grid-template-columns:1fr 1fr}.audit-stat:last-child{grid-column:1/-1}.audit-meta-grid{grid-template-columns:1fr}.audit-meta-grid .audit-path{grid-column:auto}.audit-event-details span{flex-basis:100%}.database-backup-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px}.database-backup-row-actions{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}.database-backup-row .adm-sm{width:100%}}
+
+/* Region-separated encrypted account inventory (administrative records only) */
+.region-inventory{margin-top:14px;padding:14px;border:1px solid rgba(216,207,188,.2);border-radius:14px;background:linear-gradient(145deg,rgba(86,84,73,.18),rgba(13,14,11,.78));box-shadow:inset 0 1px rgba(255,255,255,.04)}
+.region-inventory-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.region-inventory-head b{display:block;color:#f4eddb;font-size:12px;font-weight:950}.region-inventory-head small{display:block;margin-top:5px;color:#aaa695;font-size:9px;line-height:1.55}.region-inventory-badge{flex:0 0 auto;padding:6px 9px;border:1px solid rgba(216,207,188,.22);border-radius:99px;background:rgba(216,207,188,.07);color:#e9dba9;font:800 9px 'JetBrains Mono',monospace}
+.region-inventory-note{display:flex;align-items:flex-start;gap:8px;margin:12px 0;padding:10px 11px;border:1px solid rgba(160,165,138,.2);border-radius:10px;background:rgba(160,165,138,.06);color:#c9c7b8;font-size:9px;line-height:1.6}.region-inventory-note i{margin-top:1px;color:#d8cfbc}
+.region-inventory-toolbar{display:grid;grid-template-columns:minmax(140px,.7fr) minmax(0,1.3fr);gap:9px;margin:12px 0}.region-inventory .field{margin-bottom:9px}.region-inventory .field label{color:#aaa695}.region-inventory select,.region-inventory input{width:100%;min-width:0;min-height:40px;padding:9px 11px;border:1px solid rgba(216,207,188,.2);border-radius:9px;background:#10110c;color:#f4eddb;font-size:11px;outline:none}.region-inventory input[type=file]{padding:8px;color:#c2beaf}.region-inventory select:focus,.region-inventory input:focus{border-color:#c8b98a;box-shadow:0 0 0 3px rgba(216,207,188,.09)}
+.region-inventory-actions{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}.region-inventory-actions .btn{min-height:37px;padding:8px 11px;font-size:9px}.region-inventory-state{margin-top:9px;padding:9px 11px;border:1px solid rgba(216,207,188,.14);border-radius:9px;background:rgba(0,0,0,.18);color:#b7b3a5;font-size:9px;line-height:1.55;overflow-wrap:anywhere}.region-inventory-state.success{border-color:rgba(160,165,138,.32);color:#dddcc6}.region-inventory-state.error{border-color:rgba(209,139,125,.35);color:#eab6aa}
+.region-inventory-list{display:grid;gap:7px;max-height:340px;overflow:auto;margin-top:10px}.region-inventory-row{display:flex;align-items:center;gap:9px;padding:10px;border:1px solid rgba(216,207,188,.13);border-radius:10px;background:rgba(0,0,0,.2)}.region-inventory-row-copy{flex:1;min-width:0}.region-inventory-row-copy b,.region-inventory-row-copy small{display:block;overflow-wrap:anywhere}.region-inventory-row-copy b{color:#f1eadb;font-size:10px}.region-inventory-row-copy small{margin-top:4px;color:#aaa695;font-size:8px;line-height:1.5}.region-inventory-row .btn{padding:7px 9px;font-size:9px;flex:0 0 auto}
+.region-inventory-manual{margin-top:13px;padding-top:12px;border-top:1px solid rgba(216,207,188,.13)}.region-inventory-manual-title{margin-bottom:9px;color:#e2dac8;font-size:10px;font-weight:950;letter-spacing:.5px}.region-inventory-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.region-inventory-form-grid .field{min-width:0}.region-inventory-form-grid .field.full{grid-column:1/-1}.region-inventory-form-grid .field input{min-height:38px}.region-inventory-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}.region-inventory-summary-item{padding:8px;border:1px solid rgba(216,207,188,.12);border-radius:9px;background:rgba(0,0,0,.18)}.region-inventory-summary-item b,.region-inventory-summary-item small{display:block}.region-inventory-summary-item b{color:#e2dac8;font:800 12px 'JetBrains Mono',monospace}.region-inventory-summary-item small{margin-top:4px;color:#aaa695;font-size:8px}
+@media(max-width:600px){.region-inventory{padding:11px}.region-inventory-toolbar{grid-template-columns:1fr}.region-inventory-actions{display:grid;grid-template-columns:1fr 1fr}.region-inventory-actions .btn{justify-content:center;width:100%}.region-inventory-form-grid{grid-template-columns:1fr}.region-inventory-form-grid .field.full{grid-column:auto}.region-inventory-row{align-items:flex-start}.region-inventory-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 
 <style id="matrix-glory-deployment-center">

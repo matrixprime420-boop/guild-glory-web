@@ -86,6 +86,7 @@ DATA_DIR_EXPLICIT = bool(os.environ.get("DATA_DIR"))
 _PRE_IMPORT_DATA_DIR = os.path.abspath(os.environ.get("DATA_DIR") or ("/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else os.path.join(_PRE_IMPORT_CURRENT_DIR, "data")))
 os.environ.setdefault("DATA_DIR", _PRE_IMPORT_DATA_DIR)
 from guest_generator import AccountGenerator, build_login_and_data_payloads
+from region_account_inventory import RegionAccountInventory, InventoryError, MAX_PER_REGION as REGION_INVENTORY_MAX
 
 # ==================== CONFIGURATION ====================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -137,6 +138,7 @@ REGION_OPTIONS = {
     "BR": "BR - Brazil",
     "NA": "NA - North America",
 }
+REGION_ACCOUNT_INVENTORY = RegionAccountInventory(DATA_DIR, allowed_regions=REGION_OPTIONS)
 TEAMS_DIR = os.path.join(DATA_DIR, "teams")
 TEMPLATES_DIR = os.path.join(CURRENT_DIR, "templates")
 ASSETS_DIR = os.path.join(CURRENT_DIR, "assets")
@@ -7957,6 +7959,75 @@ async def api_admin_squads(request):
 
 
 
+async def api_admin_region_account_inventory(request):
+    """Admin-only encrypted inventory CRUD. This endpoint is offline-only and never logs accounts in."""
+    session = _current_user(request)
+    if not session or not session.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"}, status=401,
+                                         headers={"Cache-Control": "no-store"})
+    no_store = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+    if request.method == "GET":
+        region = str(request.query.get("region") or "").strip().upper()
+        try:
+            if region:
+                rows = REGION_ACCOUNT_INVENTORY.safe_rows(region)
+                return aiohttp.web.json_response({"ok": True, "region": region, "accounts": rows,
+                                                  "count": len(rows), "max_accounts": REGION_INVENTORY_MAX,
+                                                  "file": f"account_{region.lower()}.json.enc"}, headers=no_store)
+            return aiohttp.web.json_response({"ok": True, "regions": REGION_ACCOUNT_INVENTORY.summary(),
+                                              "max_accounts_per_region": REGION_INVENTORY_MAX,
+                                              "encryption_ready": _saved_guest_accounts_encryption_ready()}, headers=no_store)
+        except InventoryError as exc:
+            return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400, headers=no_store)
+        except Exception:
+            return aiohttp.web.json_response({"ok": False, "error": "Could not read region inventory"}, status=503, headers=no_store)
+
+    if request.content_length and request.content_length > 1_500_000:
+        return aiohttp.web.json_response({"ok": False, "error": "Request is too large (maximum 1.5 MB)"}, status=413, headers=no_store)
+    try:
+        body = await request.json()
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400, headers=no_store)
+    if not isinstance(body, dict):
+        return aiohttp.web.json_response({"ok": False, "error": "JSON body must be an object"}, status=400, headers=no_store)
+    action = str(body.get("action") or "").strip().lower()
+    region = str(body.get("region") or "").strip().upper()
+    try:
+        if action == "validate":
+            result = REGION_ACCOUNT_INVENTORY.validate_document(region, body.get("document"))
+            # This only checks JSON structure and field formats. It never performs a real account login.
+            return aiohttp.web.json_response({"ok": True, **result}, headers=no_store)
+        if action == "import":
+            result = REGION_ACCOUNT_INVENTORY.import_rows(region, body.get("document"), body.get("mode", "merge"))
+            _audit_event("Region account inventory imported", request, actor=str(session.get("username") or "admin"),
+                         category="engine", details={"region": result["region"], "imported": result["imported"], "total": result["total"]})
+            return aiohttp.web.json_response({"ok": True, **result}, headers=no_store)
+        if action == "add":
+            result = REGION_ACCOUNT_INVENTORY.add(region, body.get("account"))
+            _audit_event("Region account inventory entry added", request, actor=str(session.get("username") or "admin"),
+                         category="engine", details={"region": result["region"], "total": result["total"]})
+            return aiohttp.web.json_response({"ok": True, **result}, headers=no_store)
+        if action == "delete":
+            result = REGION_ACCOUNT_INVENTORY.delete(region, body.get("uid"))
+            _audit_event("Region account inventory entry deleted", request, actor=str(session.get("username") or "admin"),
+                         category="engine", details={"region": result["region"], "total": result["total"]})
+            return aiohttp.web.json_response({"ok": True, **result}, headers=no_store)
+        if action == "clear":
+            result = REGION_ACCOUNT_INVENTORY.clear(region)
+            _audit_event("Region account inventory cleared", request, actor=str(session.get("username") or "admin"),
+                         category="engine", details={"region": result["region"]})
+            return aiohttp.web.json_response({"ok": True, **result}, headers=no_store)
+        if action == "export":
+            # Secrets are returned only after an explicit export request by an authenticated admin.
+            result = REGION_ACCOUNT_INVENTORY.export_document(region)
+            return aiohttp.web.json_response({"ok": True, **result}, headers=no_store)
+        return aiohttp.web.json_response({"ok": False, "error": "Unsupported inventory action"}, status=400, headers=no_store)
+    except InventoryError as exc:
+        return aiohttp.web.json_response({"ok": False, "error": str(exc)}, status=400, headers=no_store)
+    except Exception:
+        return aiohttp.web.json_response({"ok": False, "error": "Region inventory operation failed"}, status=503, headers=no_store)
+
+
 async def api_admin_saved_accounts(request):
     session = _current_user(request)
     if not session or not session.get("is_admin"):
@@ -8957,6 +9028,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/settings", api_admin_settings)
     app.router.add_get("/api/admin/saved-accounts", api_admin_saved_accounts)
     app.router.add_post("/api/admin/saved-accounts", api_admin_saved_accounts)
+    app.router.add_get("/api/admin/region-account-inventory", api_admin_region_account_inventory)
+    app.router.add_post("/api/admin/region-account-inventory", api_admin_region_account_inventory)
     app.router.add_post("/api/admin/bulk", api_admin_bulk_action)
     app.router.add_get("/api/admin/logs", api_admin_logs)
     app.router.add_get("/api/admin/push/status", api_admin_push_status)

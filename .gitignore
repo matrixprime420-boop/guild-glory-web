@@ -17,3 +17,6 @@ vapid_private_env.pem
 .env
 .env.*
 !.env.example
+
+# Encrypted region account inventory (never commit these files)
+account_*.json.enc
