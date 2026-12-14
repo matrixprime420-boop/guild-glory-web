@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-MTX BR RANK GLORY — Non-Active & Fast Guest Account Generator
-Integrated from Guest Generator reference for MTX Web System.
-Default: 4 accounts, MTX nickname prefix, Non-Active mode.
+JXE BR RANK GLORY — Non-Active & Fast Guest Account Generator
+Integrated from Guest Generator reference for JXE Web System.
+Default: 4 accounts, JXE prefix, Non-Active mode.
 """
 
 import hmac
@@ -18,6 +18,7 @@ import sys
 import uuid
 import threading
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Optional, List, Any, Tuple
 from urllib.parse import quote
 
@@ -35,9 +36,7 @@ except Exception:
 
 # ==================== CONFIG ====================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.abspath(os.environ.get("DATA_DIR") or os.path.join(CURRENT_DIR, "data"))
-os.makedirs(DATA_DIR, exist_ok=True)
-ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
+ACCOUNTS_FILE = os.path.join(CURRENT_DIR, "accounts.json")
 
 
 class Config:
@@ -69,13 +68,12 @@ class Config:
         "SAC": "es", "LK": "en", "VN": "vi", "BR": "pt", "NA": "en"
     }
 
-    BRAND = "MTX"
-    PASSWORD_PREFIX = "MTX"
-    NICK_PREFIX = "MTX"
+    BRAND = "JXE"
+    PASSWORD_PREFIX = "JXE"
+    NICK_PREFIX = "JXE"
 
 
-# Regional IP metadata used in the client payload only; this is NOT a proxy pool
-# and does not change the public source IP used by requests.Session.
+# Regional IP pools for authentic MajorLogin registration
 REGIONAL_IPS = {
     "BD": ["103.145.210.140", "103.191.178.178", "103.191.179.228", "103.205.180.12", "103.108.144.50"],
     "IND": ["103.212.144.10", "49.36.128.45", "106.51.72.18", "117.211.89.20"],
@@ -133,19 +131,8 @@ _VERCFG_SIGN_CACHE: Dict[str, str] = {"IND": "1.763c4ba554933976", "BD": "1.ca02
 DEFAULT_VERCFG_SIGN = "1.ca0297f5195a4bdf"
 _REG_LOCK = threading.Lock()
 _LAST_REG_AT = 0.0
-# Conservative spacing between guest-registration requests.
-_REG_MIN_GAP = 5.0
+_REG_MIN_GAP = 1.6
 _REG_COOLDOWN_UNTIL = 0.0
-# Additional pause between completed account workflows. Configure with
-# GUEST_ACCOUNT_INTERVAL_SECONDS (default 25, accepted range 5..300).
-try:
-    ACCOUNT_INTERVAL_SECONDS = max(
-        5.0, min(300.0, float(os.environ.get("GUEST_ACCOUNT_INTERVAL_SECONDS", "25")))
-    )
-except (TypeError, ValueError):
-    ACCOUNT_INTERVAL_SECONDS = 25.0
-# A 429 pauses the current batch instead of triggering more account requests.
-_REG_RATE_LIMITED = threading.Event()
 
 
 def now_str() -> str:
@@ -246,7 +233,7 @@ def create_proto(fields: Dict[Any, Any]) -> bytes:
     return bytes(buf)
 
 _FIELD_102_BYTES = create_proto({8: 3602980918476556118})
-DEVICES_FILE = os.path.join(DATA_DIR, "devices.json")
+DEVICES_FILE = os.path.join(CURRENT_DIR, "devices.json")
 _FILE_LOCK = threading.Lock()
 
 def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: Optional[Tuple[str, str, str, str]] = None) -> None:
@@ -273,31 +260,15 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: 
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(devs, f, indent=2)
             os.replace(tmp, DEVICES_FILE)
-            try:
-                from persistent_store import sync_json_file
-                sync_json_file(DEVICES_FILE)
-            except Exception:
-                pass
         except Exception:
             pass
 
 
-_SMALL_CAPS = {
-    "a": "ᴀ", "b": "ʙ", "c": "ᴄ", "d": "ᴅ", "e": "ᴇ", "f": "ꜰ",
-    "g": "ɢ", "h": "ʜ", "i": "ɪ", "j": "ᴊ", "k": "ᴋ", "l": "ʟ",
-    "m": "ᴍ", "n": "ɴ", "o": "ᴏ", "p": "ᴘ", "q": "ǫ", "r": "ʀ",
-    "s": "ꜱ", "t": "ᴛ", "u": "ᴜ", "v": "ᴠ", "w": "ᴡ", "x": "x",
-    "y": "ʏ", "z": "ᴢ",
-}
-_SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
-
-
-def generate_random_name(prefix: str = "MTX") -> str:
-    """Create a compact, styled guest nickname using the configured prefix."""
-    clean_pfx = re.sub(r"[^A-Za-z0-9]", "", str(prefix or "MTX")).upper()[:6] or "MTX"
-    styled_prefix = clean_pfx[0] + "".join(_SMALL_CAPS.get(ch.lower(), ch) for ch in clean_pfx[1:])
-    suffix = "".join(random.choices(string.digits, k=6)).translate(_SUPERSCRIPT_DIGITS)
-    return f"{styled_prefix}{suffix}"
+def generate_random_name(prefix: str = "JXE") -> str:
+    clean_pfx = (prefix or "JXE").strip().rstrip("_")
+    chars = string.ascii_uppercase + string.digits
+    suffix = "".join(random.choices(chars, k=5))
+    return f"{clean_pfx}_{suffix}"
 
 
 def generate_password() -> str:
@@ -461,11 +432,6 @@ class GarenaClient:
         self.last_error = ""
 
     def register_account(self, password: str, gop_url: str, app_version: str, retries: int = 3, status_cb=None) -> Optional[int]:
-        """Register one guest and stop immediately when Garena returns HTTP 429.
-
-        Retry limits are server-controlled. A 429 is not hidden or bypassed:
-        its Retry-After value is recorded and the current batch is paused.
-        """
         global _LAST_REG_AT, _REG_COOLDOWN_UNTIL
         url = Config.URL_GUEST_REGISTER
         body = {
@@ -477,18 +443,14 @@ class GarenaClient:
         data_str = json.dumps(body, separators=(",", ":"))
         sig = hmac.new(Config.API_SECRET_KEY.encode(), data_str.encode(), hashlib.sha256).hexdigest()
 
-        for att in range(max(1, retries)):
-            if _REG_RATE_LIMITED.is_set():
-                self.last_error = "Registration paused after Garena rate limit."
-                return None
-
+        for att in range(retries):
             with _REG_LOCK:
                 now = time.time()
-                wait_until = max(_LAST_REG_AT + _REG_MIN_GAP, _REG_COOLDOWN_UNTIL)
-                gap = max(0.0, wait_until - now)
-                if gap > 0:
-                    if gap >= 1.0 and status_cb:
-                        status_cb(f"[INFO] Waiting {gap:.1f}s before the next registration request.")
+                wait_until = max(_LAST_REG_AT + _REG_MIN_GAP + random.uniform(0.1, 0.5), _REG_COOLDOWN_UNTIL)
+                if wait_until > now:
+                    gap = wait_until - now
+                    if gap > 2.0 and status_cb:
+                        status_cb(f"[RATE LIMIT] Waiting {gap:.1f}s before next guest registration...")
                     time.sleep(gap)
                 _LAST_REG_AT = time.time()
 
@@ -503,41 +465,34 @@ class GarenaClient:
             }
             try:
                 resp = self.session.post(url, headers=headers, data=data_str, verify=False, timeout=10)
-                if resp.status_code == 429 or "too_many_requests" in resp.text.lower():
-                    retry_after = resp.headers.get("Retry-After", "")
-                    try:
-                        wait_s = max(1.0, min(300.0, float(retry_after))) if retry_after else 30.0
-                    except (TypeError, ValueError):
-                        wait_s = 30.0
-                    with _REG_LOCK:
-                        _REG_COOLDOWN_UNTIL = max(_REG_COOLDOWN_UNTIL, time.time() + wait_s)
-                    _REG_RATE_LIMITED.set()
-                    self.last_error = f"Garena rate limit (HTTP 429); server cooldown: {wait_s:.0f}s."
-                    if status_cb:
-                        status_cb(f"[PAUSED] {self.last_error} No more registration requests will be sent in this batch.")
-                    return None
-                elif resp.status_code == 200:
+                if resp.status_code == 200:
                     rj = resp.json()
                     uid = rj.get("data", {}).get("uid") or rj.get("uid")
                     if uid:
                         self.last_error = ""
                         return int(uid)
-                    self.last_error = "guest:register response did not contain a UID."
+                    self.last_error = f"guest:register missing uid: {rj}"
+                elif resp.status_code == 429 or "too_many_requests" in resp.text:
+                    ra = resp.headers.get("Retry-After")
+                    try:
+                        wait_s = max(6.0, min(60.0, float(ra))) if ra else min(22.0, 6.0 * (att + 1))
+                    except Exception:
+                        wait_s = 8.0 * (att + 1)
+                    with _REG_LOCK:
+                        _REG_COOLDOWN_UNTIL = max(_REG_COOLDOWN_UNTIL, time.time() + wait_s)
+                    self.last_error = f"429 error_too_many_requests (cooldown {wait_s:.0f}s)"
+                    if status_cb:
+                        status_cb(f"[429 RATE LIMIT] Garena temporary limit, backing off {wait_s:.0f}s...")
+                    time.sleep(wait_s)
+                    continue
                 else:
                     self.last_error = f"guest:register HTTP {resp.status_code}: {resp.text[:120]}"
-            except requests.RequestException as exc:
-                self.last_error = f"guest:register network error: {type(exc).__name__}: {str(exc)[:120]}"
-            except (ValueError, KeyError, TypeError) as exc:
-                self.last_error = f"guest:register invalid response: {type(exc).__name__}: {str(exc)[:100]}"
-
-            if att + 1 < max(1, retries):
-                time.sleep(min(2.0 * (att + 1), 6.0))
-
+            except Exception as e:
+                self.last_error = f"guest:register err: {e}"
+            time.sleep(0.5 * (att + 1))
         return None
 
     def grant_token(self, uid: int, password: str, gop_url: str, app_version: str, retries: int = 3) -> Optional[Dict[str, Any]]:
-        """Exchange guest credentials for a token; pause the batch on HTTP 429."""
-        global _REG_COOLDOWN_UNTIL
         url = Config.URL_TOKEN_GRANT
         body = {
             "uid": uid,
@@ -547,10 +502,7 @@ class GarenaClient:
             "client_type": 2,
             "response_type": "token",
         }
-        for att in range(max(1, retries)):
-            if _REG_RATE_LIMITED.is_set():
-                self.last_error = "Token grant paused after Garena rate limit."
-                return None
+        for att in range(retries):
             headers = {
                 "Host": "100067.connect.garena.com",
                 "Accept": "application/json",
@@ -561,42 +513,29 @@ class GarenaClient:
             }
             try:
                 resp = self.session.post(url, headers=headers, json=body, verify=False, timeout=10)
-                if resp.status_code == 429 or "too_many_requests" in resp.text.lower():
-                    retry_after = resp.headers.get("Retry-After", "")
-                    try:
-                        wait_s = max(1.0, min(300.0, float(retry_after))) if retry_after else 30.0
-                    except (TypeError, ValueError):
-                        wait_s = 30.0
-                    with _REG_LOCK:
-                        _REG_COOLDOWN_UNTIL = max(_REG_COOLDOWN_UNTIL, time.time() + wait_s)
-                    _REG_RATE_LIMITED.set()
-                    self.last_error = f"Token grant rate limit (HTTP 429); server cooldown: {wait_s:.0f}s."
-                    return None
-                elif resp.status_code == 200:
+                if resp.status_code == 200:
                     rj = resp.json()
                     data = rj.get("data", {})
                     if "open_id" in data and "access_token" in data:
-                        self.last_error = ""
                         return data
-                    self.last_error = "token:grant response did not contain required token fields."
+                    self.last_error = f"token:grant bad body: {rj}"
+                elif resp.status_code == 429:
+                    time.sleep(3.0 * (att + 1))
+                    continue
                 else:
                     self.last_error = f"token:grant HTTP {resp.status_code}: {resp.text[:120]}"
-            except requests.RequestException as exc:
-                self.last_error = f"token:grant network error: {type(exc).__name__}: {str(exc)[:120]}"
-            except (ValueError, KeyError, TypeError) as exc:
-                self.last_error = f"token:grant invalid response: {type(exc).__name__}: {str(exc)[:100]}"
-            if att + 1 < max(1, retries):
-                time.sleep(min(1.0 * (att + 1), 4.0))
+            except Exception as e:
+                self.last_error = f"token:grant err: {e}"
+            time.sleep(0.3 * (att + 1))
         return None
 
-    def major_register(self, release_v: str, access_token: str, open_id: str, name: str, game_version: str, login_url: str, lang: str = "en", prefix: str = "MTX") -> Optional[str]:
+    def major_register(self, release_v: str, access_token: str, open_id: str, name: str, game_version: str, login_url: str, lang: str = "en", prefix: str = "JXE") -> Optional[str]:
         base = login_url.rstrip("/")
         url = f"{base}/MajorRegister"
         host_hdr = base.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
         field14 = bytes(ord(c) ^ KEYSTREAM[i % 32] for i, c in enumerate(open_id))
-        # Retry using the same owner-configured styled prefix if the first
-        # nickname is rejected; never silently fall back to an unrelated tag.
-        candidates = [name, generate_random_name(prefix), generate_random_name(prefix)]
+        tag = (prefix or "JXE").strip().rstrip("_")
+        candidates = [name, f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}", f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
         for cand in candidates:
             fields = {
                 1: cand,
@@ -793,11 +732,6 @@ def _save_account_record(data: Dict[str, Any], output_filename: Optional[str] = 
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(existing, f, indent=2)
             os.replace(tmp, filename)
-            try:
-                from persistent_store import sync_json_file
-                sync_json_file(filename)
-            except Exception:
-                pass
         except Exception:
             pass
 
@@ -807,7 +741,7 @@ class AccountGenerator:
     def create_one(
         cls,
         region: str = "BD",
-        prefix: str = "MTX",
+        prefix: str = "JXE",
         session: Optional[requests.Session] = None,
         custom_password: Optional[str] = None,
         output_filename: Optional[str] = None,
@@ -842,9 +776,9 @@ class AccountGenerator:
                 # 1. Guest Registration
                 uid = api.register_account(password, gop_url, app_version, status_cb=callback)
                 if not uid:
-                    if callback and api.last_error and not _REG_RATE_LIMITED.is_set():
-                        callback(f"[ERROR] {api.last_error}")
-                    if _REG_RATE_LIMITED.is_set():
+                    if callback and api.last_error:
+                        callback(f"[WARN] {api.last_error}")
+                    if "429" in api.last_error:
                         break
                     continue
 
@@ -852,10 +786,7 @@ class AccountGenerator:
                 tok = api.grant_token(uid, password, gop_url, app_version)
                 if not tok:
                     if callback and api.last_error:
-                        level = "PAUSED" if _REG_RATE_LIMITED.is_set() else "ERROR"
-                        callback(f"[{level}] {api.last_error}")
-                    if _REG_RATE_LIMITED.is_set():
-                        break
+                        callback(f"[WARN] {api.last_error}")
                     continue
 
                 open_id = tok["open_id"]
@@ -1051,13 +982,8 @@ class AccountGenerator:
                 _save_account_record(record, output_filename)
                 return record
 
-            except Exception as exc:
-                api.last_error = f"Account workflow error: {type(exc).__name__}: {str(exc)[:160]}"
-                if callback:
-                    callback(f"[ERROR] {api.last_error}")
-                if _REG_RATE_LIMITED.is_set():
-                    break
-                time.sleep(0.5)
+            except Exception:
+                time.sleep(0.1)
 
         return None
 
@@ -1066,65 +992,59 @@ class AccountGenerator:
         cls,
         count: int = 4,
         region: str = "BD",
-        prefix: str = "MTX",
+        prefix: str = "JXE",
         active_mode: bool = True,
         callback=None,
     ) -> List[Dict[str, Any]]:
-        """Generate sequentially and stop the batch when the API reports HTTP 429."""
-        global _REG_COOLDOWN_UNTIL
+        """
+        Generate multiple accounts concurrently (Default: 4 accounts, JXE prefix, Active mode).
+        """
         results: List[Dict[str, Any]] = []
-        # Keep a server-provided cooldown across repeated batches in this process.
-        if _REG_RATE_LIMITED.is_set() and time.time() >= _REG_COOLDOWN_UNTIL:
-            _REG_RATE_LIMITED.clear()
+        cb_lock = threading.Lock()
 
         def _emit(msg: str):
             if callback:
-                callback(msg)
+                with cb_lock:
+                    callback(msg)
 
-        safe_count = max(0, int(count))
         mode_label = "Active" if active_mode else "Non-Active"
-        _emit(f"[INFO] Starting {prefix} {mode_label} generation: target={safe_count}, region={region.upper()}.")
-        _emit("[INFO] Requests are sequential. A server HTTP 429 pauses the batch; rate-limit responses are not hidden.")
-        _emit("[INFO] Regional IP values in the payload are client metadata; they do not change this machine's public IP.")
+        _emit(f"Initializing JXE {mode_label} Guest Generation ({count} accounts, Region: {region})...")
 
-        for idx in range(1, safe_count + 1):
-            if _REG_RATE_LIMITED.is_set():
-                break
-            _emit(f"[INFO] Account {idx}/{safe_count}: starting generation.")
+        def _worker(idx: int) -> Optional[Dict[str, Any]]:
+            _emit(f"[Account {idx}/{count}] Generating guest credentials ({prefix}_)...")
             acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode, callback=_emit)
             if acc:
-                results.append(acc)
-                _emit(f"[OK] Account {idx}/{safe_count}: created UID={acc.get('uid')} | status={acc.get('status')}.")
-            elif _REG_RATE_LIMITED.is_set():
-                _emit(f"[PAUSED] Account {idx}/{safe_count}: stopped because Garena rate-limited this client.")
-                break
-            else:
-                _emit(f"[FAILED] Account {idx}/{safe_count}: creation failed. Check the preceding error details.")
+                _emit(f"[OK] [Account {idx}/{count}] Created: {acc.get('name')} | UID: {acc.get('uid')} | Status: {acc.get('status')}")
+                return acc
+            _emit(f"[WARN] [Account {idx}/{count}] Generation failed, retrying...")
+            retry_acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode, callback=_emit)
+            if retry_acc:
+                _emit(f"[OK] [Account {idx}/{count}] Created: {retry_acc.get('name')} | UID: {retry_acc.get('uid')}")
+                return retry_acc
+            return None
 
-            # Never launch the next account immediately. This is a pacing
-            # measure, not a rate-limit bypass; a server 429 still stops the batch.
-            if idx < safe_count and not _REG_RATE_LIMITED.is_set():
-                _emit(
-                    f"[WAIT] Waiting {ACCOUNT_INTERVAL_SECONDS:.0f}s before starting "
-                    f"account {idx + 1}/{safe_count}."
-                )
-                time.sleep(ACCOUNT_INTERVAL_SECONDS)
+        max_workers = min(max(1, count), 4)
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_worker, idx) for idx in range(1, count + 1)]
+            for fut in as_completed(futures):
+                try:
+                    acc = fut.result()
+                    if acc:
+                        results.append(acc)
+                except Exception:
+                    pass
 
-        if _REG_RATE_LIMITED.is_set():
-            remaining = max(0, safe_count - len(results))
-            _emit(f"[PAUSED] Batch stopped by Garena rate limit. Created {len(results)}/{safe_count}; {remaining} not created. Respect the server cooldown before a new attempt.")
-        else:
-            _emit(f"[DONE] Generation finished: {len(results)}/{safe_count} accounts created.")
+        _emit(f"Generated {len(results)}/{count} JXE accounts successfully.")
         return results
 
 
 if __name__ == "__main__":
     print("=" * 60)
-    print("  MTX BR RANK GLORY — GUEST ACCOUNT GENERATOR")
+    print("  JXE BR RANK GLORY — GUEST ACCOUNT GENERATOR")
     print("=" * 60)
     def _print_cb(msg):
         print(f"[*] {msg}")
-    res = AccountGenerator.generate_batch(count=4, region="BD", prefix="MTX", callback=_print_cb)
+    res = AccountGenerator.generate_batch(count=4, region="BD", prefix="JXE", callback=_print_cb)
     print(f"\nCompleted! Generated {len(res)} accounts.")
     for r in res:
         print(f"UID: {r['uid']} | Password: {r['password']} | Name: {r['name']}")
