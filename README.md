@@ -164,3 +164,7 @@ All service tokens are server-side environment variables only. The UI never acce
 **Setup guides:** see [`RAILWAY-GITHUB-CLOUDFLARE-SETUP.md`](RAILWAY-GITHUB-CLOUDFLARE-SETUP.md) for the verified `Guild Glory Web` project/service IDs, existing `/data` volume, GitHub and Namefi API key setup, Cloudflare variables, and the required initial source publish. See [`cloudflare/README.md`](cloudflare/README.md) for Cloudflare nameservers/DNS + WAF + Turnstile, Namefi parking-page remediation, and Google Search Console/SEO/favicon steps.
 
 The integration requires a one-time Railway Source connection to the same GitHub repository/branch and Railway Auto Deploy enabled for that branch. The Admin Panel commits files to GitHub; Railway automatically builds the new commit. The panel also offers a read-only Namefi domain/parking check and Cloudflare WAF/Turnstile controls. It does not change Namefi nameservers or DNS records.
+
+## December 2026 source update
+
+This source package includes verified 4-account squad launch accounting/refunds, launch-ID-specific live progress, accurate partial account counts in launch history, the standalone admin-toggleable Matrix 404 page, a gold customer avatar initial, and coupon total-redemption caps with per-account/IP/browser-device anti-reuse checks. Review [`SECURITY-DEPLOYMENT.md`](SECURITY-DEPLOYMENT.md) for the refund verification rules, 404 hosting boundary, coupon limitations, SQL parameterization review and deployment notes.
