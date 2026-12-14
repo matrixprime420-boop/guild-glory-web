@@ -8629,7 +8629,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/admin/deployment/cloudflare/apply", api_admin_cloudflare_apply)
 
     # Unknown routes receive the same standalone, admin-toggleable 404 page.
-    app.router.add_route("*", "/{tail:.*}", serve_not_found, name="matrix-not-found")
+    app.router.add_route("*", "/{tail:.*}", serve_not_found, name="matrix_not_found")
     return app
 
 
