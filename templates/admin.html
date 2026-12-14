@@ -626,7 +626,9 @@ button, a, [role="button"], input, select, textarea {
                 <div class="eng-grid">
                     <div class="field"><label>Credits Each</label><input id="cp-credits" type="number" min="1" max="1000000000" value="1"></div>
                     <div class="field"><label>Quantity (1-20)</label><input id="cp-count" type="number" min="1" max="20" value="1"></div>
+                    <div class="field"><label>Maximum Redemptions</label><input id="cp-max-uses" type="number" min="0" max="1000000" value="1"><small style="display:block;color:#a9a697;margin-top:5px">0 = Unlimited. Each coupon is limited to one redemption per account, IP address and saved browser/device identity.</small></div>
                 </div>
+                <div class="info"><i class="fa-solid fa-shield-halved"></i><div>One public IP can redeem each coupon only once. People sharing the same Wi-Fi/mobile carrier IP may also share that limit. VPNs or changing networks can still change a public IP.</div></div>
                 <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="createCoupon()"><i class="fa-solid fa-plus"></i> Generate Coupon(s)</button>
                 <div id="cp-msg" class="msg"></div>
             </div>
@@ -799,6 +801,7 @@ button, a, [role="button"], input, select, textarea {
           <section class="control-panel">
             <h3><i class="fa-solid fa-screwdriver-wrench"></i> Maintenance Control</h3>
             <label class="toggle-row"><span><b>Enable Website Maintenance</b><small>Blocks public login and dashboard pages. Admin panel remains accessible.</small></span><input type="checkbox" id="maintenance-enabled"></label>
+            <label class="toggle-row"><span><b>Enable Premium 404 Page</b><small>Show the Matrix-themed 404 page for missing routes and missing website files. Turn off to use the plain server 404 response.</small></span><input type="checkbox" id="custom-404-enabled" checked></label>
             <div class="field"><label>Maintenance Message</label><textarea id="maintenance-message" placeholder="We are upgrading MATRIX GLORY. Please check back shortly." maxlength="500"></textarea></div>
             <div class="field"><label>Scheduled Start (optional)</label><input id="maintenance-start-at" type="datetime-local"></div>
             <div class="field"><label>Scheduled End (optional)</label><input id="maintenance-end-at" type="datetime-local"></div>
@@ -1417,6 +1420,7 @@ async function loadSiteSettings(){
 async function loadSiteControls(){
     try{const r=await fetch("/api/admin/site-controls",{cache:"no-store"});const d=await r.json();if(!d.ok||_siteControlsDirty)return;
         document.getElementById("maintenance-enabled").checked=Boolean(d.maintenance_enabled);
+        document.getElementById("custom-404-enabled").checked=d.custom_404_enabled!==false;
         document.getElementById("maintenance-message").value=d.maintenance_message||"";
         const toLocal=(stamp)=>stamp?new Date(Number(stamp)*1000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):"";
         document.getElementById("maintenance-start-at").value=toLocal(d.maintenance_start_at);
@@ -1429,11 +1433,11 @@ async function loadSiteControls(){
 }
 async function saveSiteControls(){
     const startValue=document.getElementById("maintenance-start-at").value,endValue=document.getElementById("maintenance-end-at").value;
-    const body={maintenance_enabled:document.getElementById("maintenance-enabled").checked,maintenance_message:document.getElementById("maintenance-message").value.trim(),maintenance_start_at:startValue?new Date(startValue).toISOString():null,maintenance_end_at:endValue?new Date(endValue).toISOString():null,update_type:document.getElementById("update-type").value,update_version:document.getElementById("update-version").value.trim(),update_title:document.getElementById("update-title").value.trim(),update_message:document.getElementById("update-message").value.trim()};
+    const body={maintenance_enabled:document.getElementById("maintenance-enabled").checked,custom_404_enabled:document.getElementById("custom-404-enabled").checked,maintenance_message:document.getElementById("maintenance-message").value.trim(),maintenance_start_at:startValue?new Date(startValue).toISOString():null,maintenance_end_at:endValue?new Date(endValue).toISOString():null,update_type:document.getElementById("update-type").value,update_version:document.getElementById("update-version").value.trim(),update_title:document.getElementById("update-title").value.trim(),update_message:document.getElementById("update-message").value.trim()};
     const msg=document.getElementById("site-controls-msg");msg.className="msg";
     try{const r=await fetch("/api/admin/site-controls",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const d=await r.json();if(!d.ok){msg.className="msg err";msg.innerText=d.error||"Could not save controls";return;}
         _siteControlsDirty=false;
-        msg.className="msg ok";msg.innerText=body.maintenance_enabled?"Manual maintenance is ON. Scheduled start/end are also saved.":(body.maintenance_start_at?"Maintenance schedule and website announcement settings saved.":(body.update_message?"Site controls saved and premium announcement published.":"Site controls saved."));toast("Website controls saved","success");
+        msg.className="msg ok";msg.innerText=`Site controls saved. Premium 404 page is ${body.custom_404_enabled?"ON":"OFF"}. `+(body.maintenance_enabled?"Manual maintenance is ON.":(body.maintenance_start_at?"Maintenance schedule saved.":"Website settings updated."));toast("Website controls saved","success");
     }catch(e){msg.className="msg err";msg.innerText="Network error";}
 }
 async function clearUpdateAnnouncement(){
@@ -1757,11 +1761,12 @@ async function createCoupon(){
     const credits = parseInt(document.getElementById("cp-credits").value,10);
     const customCode = (document.getElementById("cp-custom-code")?.value || "").trim().toUpperCase();
     const count = customCode ? 1 : Math.max(1, Math.min(20, parseInt((document.getElementById("cp-count")?.value) || "1", 10)));
+    const maxUses = Math.max(0, Math.min(1000000, parseInt((document.getElementById("cp-max-uses")?.value) || "1", 10)));
     const msg = document.getElementById("cp-msg");
     msg.className = "msg";
     if(!credits || credits < 1){ toast("Credits ≥ 1", "error"); return; }
     try{
-        const r = await fetch("/api/admin/coupon/create", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({credits, count, code:customCode})});
+        const r = await fetch("/api/admin/coupon/create", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({credits, count, max_uses:maxUses, code:customCode})});
         const d = await r.json();
         if(d.ok){
             const list = d.codes || [d.code];
@@ -1770,7 +1775,7 @@ async function createCoupon(){
                 ? `✅ Generated <b>${list.length}</b> codes (${d.credits} cr) <button class="adm-sm gold" type="button" onclick="copyCode('${esc(list.join("\\n"))}')" style="margin-left:8px">Copy All</button>`
                 : "✅ <b>" + esc(d.code) + "</b> (" + d.credits + " credits)";
             if(document.getElementById("cp-custom-code"))document.getElementById("cp-custom-code").value="";
-            toast(customCode ? `Created custom redeem code ${customCode}` : `Created ${list.length} coupon(s)`, "success");
+            toast(`${customCode ? "Created custom redeem code" : `Created ${list.length} coupon(s)`} · ${maxUses===0?"Unlimited":maxUses+" total redemptions"}`, "success");
             loadCoupons(); loadStats();
         } else { msg.className = "msg err"; msg.innerText = "❌ " + (d.error||"Failed"); }
     }catch(e){ toast("Network error", "error"); }
@@ -1828,15 +1833,16 @@ async function loadCoupons(){
         const d = await r.json();
         const box = document.getElementById("coupons-box");
         let list = d.ok ? (d.coupons || []) : [];
-        if(_couponFilter === "unused") list = list.filter(c=>!c.used_by);
-        if(_couponFilter === "used") list = list.filter(c=>Boolean(c.used_by));
+        if(_couponFilter === "unused") list = list.filter(c=>Number(c.used_count || (c.used_by?1:0))===0);
+        if(_couponFilter === "used") list = list.filter(c=>Number(c.used_count || (c.used_by?1:0))>0);
         if(!list.length){ box.innerHTML = '<div class="empty"><i class="fa-solid fa-ticket"></i>No matching coupons</div>'; return; }
         box.innerHTML = list.map(c => `
             <div class="row" style="flex-wrap:wrap">
                 <div style="flex:1;min-width:160px">
                     <div class="row-code">${esc(c.code)}</div>
                     <div class="row-meta"><span><b>${c.credits}</b> credits</span>
-                        ${c.used_by ? `<span class="used">Used by <b>${esc(c.used_by)}</b></span>` : '<span style="color:#4ade80">Unused</span>'}
+                        <span>${Number(c.used_count||0)} / ${Number(c.max_uses||0)===0?"∞":Number(c.max_uses||1)} redeemed</span>
+                        ${Number(c.max_uses||0)===0 || Number(c.used_count||0)<Number(c.max_uses||1) ? '<span style="color:#4ade80">Available</span>' : '<span class="used">Limit reached</span>'}
                     </div>
                 </div>
                 <div class="adm-acts">
@@ -2004,7 +2010,7 @@ async function loadHistory(loadOlder=false){
             const ts = h.at ? new Date(h.at*1000).toLocaleString() : "—";
             return `<div class="row" style="align-items:flex-start;flex-wrap:wrap;gap:10px">
                 <div style="flex:1;min-width:240px"><div class="user-name">@${esc(h.username)} → ${esc(h.guild_name || h.guild_id || "Unknown guild")}</div>
-                    <div class="user-meta">Launch ID: ${esc(h.launch_id||"—")} · Guild ID: ${esc(h.guild_id||"—")} · Group ID: ${esc(h.group_id||"Pending")}<br>${esc(h.region||"BD")} · ${Number(h.account_count||h.count||0)} bots · ${Number(h.credits_spent||0)} credit(s) spent · ${esc(h.status||"recorded")}<br>Credit balance: ${h.credits_before==null?"—":Number(h.credits_before).toLocaleString()} → ${h.credits_after==null?"—":Number(h.credits_after).toLocaleString()}<br>Source IP: ${esc(h.ip||"Not recorded")} · ${esc(h.location||h.country||"Location pending")} · ${esc(h.device||"Unknown device")}<br>${esc(h.user_agent||"No user-agent captured")}<br>${h.finished_at?"Finished: "+esc(new Date(Number(h.finished_at)*1000).toLocaleString()):"Processing…"}${h.failure_reason?"<br>Failure: "+esc(h.failure_reason):""}<br>${ts}</div></div>
+                    <div class="user-meta">Launch ID: ${esc(h.launch_id||"—")} · Guild ID: ${esc(h.guild_id||"—")} · Group ID: ${esc(h.group_id||"Pending")}<br>${esc(h.region||"BD")} · ${Number(h.bots_created ?? h.actual_account_count ?? h.account_count ?? 0)}/${Number(h.expected_count ?? h.requested_count ?? h.count ?? 4)} bots created · ${Number(h.credits_spent||0)} credit(s) spent · ${esc(h.status||"recorded")}${h.refunded?" · CREDIT REFUNDED":""}<br>Credit balance: ${h.credits_before==null?"—":Number(h.credits_before).toLocaleString()} → ${h.credits_after==null?"—":Number(h.credits_after).toLocaleString()}<br>Source IP: ${esc(h.ip||"Not recorded")} · ${esc(h.location||h.country||"Location pending")} · ${esc(h.device||"Unknown device")}<br>${esc(h.user_agent||"No user-agent captured")}<br>${h.finished_at?"Finished: "+esc(new Date(Number(h.finished_at)*1000).toLocaleString()):"Processing…"}${h.failure_reason?"<br>Failure: "+esc(h.failure_reason):""}<br>${ts}</div></div>
             </div>`;
         }).join("");
         if(loadOlder&&rowHtml)box.insertAdjacentHTML("beforeend",rowHtml);else box.innerHTML=rowHtml||'<div class="empty"><i class="fa-solid fa-clock-rotate-left"></i>No history yet</div>';
@@ -2237,7 +2243,7 @@ document.getElementById("site-whatsapp-url")?.addEventListener("input",()=>{_sit
 document.getElementById("site-telegram-url")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.getElementById("site-guest-prefix")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.querySelectorAll("#site-region-list input[type=checkbox]").forEach(box=>box.addEventListener("change",()=>{_siteSettingsDirty=true;}));
-["maintenance-enabled","maintenance-message","maintenance-start-at","maintenance-end-at","update-type","update-version","update-title","update-message"].forEach(id=>{const el=document.getElementById(id);el?.addEventListener(el.type==="checkbox"?"change":"input",()=>{_siteControlsDirty=true;});});
+["maintenance-enabled","custom-404-enabled","maintenance-message","maintenance-start-at","maintenance-end-at","update-type","update-version","update-title","update-message"].forEach(id=>{const el=document.getElementById(id);el?.addEventListener(el.type==="checkbox"?"change":"input",()=>{_siteControlsDirty=true;});});
 buildAdminPages();
 checkSession();
 document.getElementById("pw-toggle").addEventListener("click",()=>{

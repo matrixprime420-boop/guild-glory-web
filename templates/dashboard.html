@@ -453,12 +453,15 @@ html,body{background:radial-gradient(ellipse at 12% 0%,rgba(226,192,109,.07),tra
 .lm-st{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:68px}
 .lm-st-ic{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font-size:14px;border:1px solid rgba(255,255,255,.1);background:#181914;color:#6d7367;position:relative;transition:.25s}
 .lm-st.done .lm-st-ic{background:rgba(52,211,153,.14);border-color:rgba(52,211,153,.4);color:#34d399}
+.lm-st.failed .lm-st-ic{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.52);color:#f87171;box-shadow:0 0 16px rgba(248,113,113,.12)}
+.lm-st.failed b{color:#fca5a5}
 .lm-st.active .lm-st-ic{background:rgba(226,192,109,.12);border-color:#e2c06d;color:#e2c06d;box-shadow:0 0 18px rgba(226,192,109,.2)}
 .lm-st.active .lm-st-ic:after{content:"";position:absolute;inset:-4px;border-radius:13px;border:2px solid transparent;border-top-color:#e2c06d;animation:premiumSpin 1s linear infinite}
 .lm-st b{font-size:10px;color:#878c80;font-weight:700}
 .lm-st.done b,.lm-st.active b{color:#fffbf4}
 .lm-line{height:1px;flex:1;background:rgba(255,255,255,.1)}
 .lm-line.done{background:rgba(52,211,153,.5)}
+.lm-line.failed{background:rgba(248,113,113,.5)}
 .lm-gen-title{font-size:11.5px;font-weight:800;color:#fffbf4;margin-bottom:10px}
 .lm-gen-grid{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:10px}
 .lm-gen-grid .lbl{font-size:9.5px;color:#878c80}
@@ -842,6 +845,9 @@ div[hidden]{display:none!important}
 .avatar-menu-kicker{font-size:8px;letter-spacing:1.6px;color:#a0a58a;font-weight:950}.avatar-menu-head>b{font-size:14px;color:#fffbf4;letter-spacing:.2px;overflow-wrap:anywhere}.avatar-menu-status{font-size:9px;color:#bdb8a9;display:flex;align-items:center;gap:6px}.avatar-menu-status i{width:6px;height:6px;border-radius:50%;background:#72d59c;box-shadow:0 0 9px #72d59c}
 .avatar-menu button{min-height:54px;padding:8px 9px!important;gap:10px;border:1px solid transparent!important;border-radius:12px!important;background:transparent!important;color:#f4f0e5!important}.avatar-menu button:hover{background:rgba(216,207,188,.1)!important;border-color:rgba(216,207,188,.13)!important;color:#fff!important}.avatar-menu button>span:nth-child(2){display:flex;flex-direction:column;gap:3px;flex:1}.avatar-menu button b{font-size:11px}.avatar-menu button small{font-size:9px;color:#999587;font-weight:500}.avatar-menu-ic{width:34px;height:34px;border-radius:10px;background:rgba(216,207,188,.1);display:grid;place-items:center;color:#d8cfbc}.avatar-menu-arrow{font-size:9px;color:#77796c}.avatar-menu button.danger{color:#f0b1a8!important}.avatar-menu button.danger .avatar-menu-ic{color:#ed9b8f;background:rgba(188,93,76,.12)}
 .tb-avatar{width:38px;height:38px;border:1px solid rgba(255,251,244,.45)!important;box-shadow:0 0 0 3px rgba(216,207,188,.08),0 8px 24px rgba(0,0,0,.28)!important}
+</style>
+<style id="matrix-avatar-gold-initial">
+.tb-avatar{color:#e2c06d!important;font-weight:950!important;text-shadow:0 0 12px rgba(226,192,109,.35)!important}
 </style>
 
 <style id="matrix-stable-user-header">
@@ -2403,23 +2409,37 @@ function closeLaunchModal(){
     updateLaunchButton();
 }
 
+function _setLaunchStep(stepId, status, iconName){
+    const element=document.getElementById(stepId);
+    if(!element)return;
+    const state=String(status||"pending").toLowerCase();
+    element.className="lm-st "+(state==="success"?"done":state==="failed"?"failed":state==="running"?"active":"");
+    const icon=element.querySelector(".lm-st-ic i");
+    if(icon)icon.className="fa-solid "+(state==="success"?"fa-check":state==="failed"?"fa-xmark":state==="running"?"fa-spinner fa-spin":iconName);
+}
 function _renderLaunchProgress(meta, fallbackTotal){
-    const step = Number((meta && meta.step) || 1);
-    const total = Number((meta && meta.total) || fallbackTotal || 4);
-    const done = Number((meta && meta.done) || 0);
-    const stageText = String((meta && meta.stage_text) || "Live · receiving account updates");
-    const s1 = document.getElementById("lm-s1"), s2 = document.getElementById("lm-s2"), s3 = document.getElementById("lm-s3");
-    const l1 = document.getElementById("lm-l1"), l2 = document.getElementById("lm-l2");
-    s1.className = "lm-st " + (step > 1 ? "done" : "active");
-    l1.className = "lm-line " + (step > 1 ? "done" : "");
-    s2.className = "lm-st " + (step >= 3 ? "done" : (step === 2 ? "active" : ""));
-    l2.className = "lm-line " + (step >= 3 ? "done" : "");
-    s3.className = "lm-st " + (step >= 3 ? "active" : "");
-    document.getElementById("lm-gen-title").innerText = step >= 3 ? `Group ready · ${done} of ${total} active` : `Generating accounts · ${done} of ${total}`;
-    document.getElementById("lm-gen-count").innerText = `${done} / ${total}`;
-    const pct = step >= 3 ? 96 : Math.max(10, Math.round((done / Math.max(1, total)) * 85));
-    document.getElementById("lm-bar-fill").style.width = pct + "%";
-    document.getElementById("lm-live-msg").innerText = stageText;
+    meta=meta||{};
+    const total=Math.max(1,Number(meta.total||fallbackTotal||4));
+    const done=Math.max(0,Math.min(total,Number(meta.done||0)));
+    const stageText=String(meta.stage_text||"Live · receiving account updates");
+    const connect=meta.connect_status||"running";
+    const accounts=meta.accounts_status||(done>=total?"success":"running");
+    const group=meta.group_status||"pending";
+    _setLaunchStep("lm-s1",connect,"fa-plug");
+    _setLaunchStep("lm-s2",accounts,"fa-user-group");
+    _setLaunchStep("lm-s3",group,"fa-shield-halved");
+    const l1=document.getElementById("lm-l1"),l2=document.getElementById("lm-l2");
+    if(l1)l1.className="lm-line "+(connect==="success"?"done":connect==="failed"?"failed":"");
+    if(l2)l2.className="lm-line "+(accounts==="success"?"done":accounts==="failed"||group==="failed"?"failed":"");
+    const final=String(meta.final_status||"");
+    document.getElementById("lm-gen-title").innerText=final==="completed"?`Group ready · ${done} of ${total}`:final==="failed"?`Launch failed · ${done} of ${total} accounts`:(group==="running"?`Preparing group · ${done} of ${total}`:`Generating accounts · ${done} of ${total}`);
+    document.getElementById("lm-gen-count").innerText=`${done} / ${total}`;
+    const pct=final==="completed"?100:group==="running"?94:Math.round((done/total)*86);
+    document.getElementById("lm-bar-fill").style.width=Math.max(0,Math.min(100,pct))+"%";
+    document.getElementById("lm-live-msg").innerText=stageText;
+    const spinner=document.getElementById("lm-spin");
+    const terminal=(final==="completed"||final==="failed");
+    if(spinner)spinner.style.display=terminal?"none":"inline-block";
 }
 
 async function launchGroup(){
@@ -2440,6 +2460,8 @@ async function launchGroup(){
     document.getElementById("lm-clan").innerText = clan;
     document.getElementById("lm-cost").innerText = "1 credit · 4 bots";
     document.getElementById("lm-foot-btn").innerText = "Launching...";
+    document.getElementById("lm-foot-btn").disabled = true;
+    document.getElementById("lm-foot-btn").onclick = null;
     _renderLaunchProgress({step: 1, done: 0, total: count, stage_text: `Connecting to ${region} guest server...`}, count);
 
     const premiumLoad = document.getElementById("premium-load");
@@ -2466,6 +2488,8 @@ async function launchGroup(){
             closeLaunchModal();
             return;
         }
+        const launchId = String(d.launch_id || "");
+        if(!/^[a-f0-9]{16,64}$/i.test(launchId)){ toast("Server did not return a verified launch reference", "error"); closeLaunchModal(); return; }
         toast("Guild launching...", "success");
         me.credits = d.credits_left;
         document.getElementById("credits-value").innerText = d.credits_left;
@@ -2475,19 +2499,41 @@ async function launchGroup(){
         const pollOnce = async () => {
             if(finished) return;
             try{
-                const pr = await fetch("/api/progress");
+                const pr = await fetch("/api/user/launch-status/"+encodeURIComponent(launchId), {cache:"no-store"});
                 const pd = await pr.json();
-                _renderLaunchProgress(pd.create_meta || {}, count);
-                if(!pd.creating && (Date.now() - _launchStartedAt) > 1200){
+                if(!pr.ok || !pd.ok) throw new Error(pd.error||"Launch status unavailable");
+                const meta=pd.create_meta||{};
+                meta.done=Number(pd.actual_account_count ?? meta.done ?? 0);
+                meta.total=Number(pd.expected_count||count);
+                meta.final_status=(pd.status==="completed"||pd.status==="failed")?pd.status:"";
+                meta.refund_status=pd.refund_status||meta.refund_status;
+                if(pd.status==="failed"){
+                    meta.accounts_status=meta.done===count?"success":"failed";
+                    meta.group_status="failed";
+                    if(!meta.connect_status)meta.connect_status=meta.done>0?"success":"failed";
+                }
+                if(pd.status==="completed" && pd.group_ready){
+                    meta.connect_status="success";meta.accounts_status="success";meta.group_status="success";
+                }
+                _renderLaunchProgress(meta,count);
+                const finalStatus=String(pd.status||"");
+                if((finalStatus==="completed" && pd.group_ready || finalStatus==="failed") && (Date.now() - _launchStartedAt) > 1200){
                     finished = true;
-                    document.getElementById("lm-s1").className = "lm-st done";
-                    document.getElementById("lm-s2").className = "lm-st done";
-                    document.getElementById("lm-s3").className = "lm-st done";
-                    document.getElementById("lm-l2").className = "lm-line done";
-                    document.getElementById("lm-bar-fill").style.width = "100%";
-                    document.getElementById("lm-foot-btn").innerText = "Group Ready ✓";
-                    loadBots();
-                    setTimeout(closeLaunchModal, 1100);
+                    if(_launchPollInt){clearInterval(_launchPollInt);_launchPollInt=null;}
+                    const foot=document.getElementById("lm-foot-btn");
+                    foot.disabled=false;foot.onclick=closeLaunchModal;
+                    if(finalStatus==="completed" && pd.group_ready){
+                        foot.innerText="Group Ready ✓";
+                        toast("All 4 accounts and the group were verified successfully","success");
+                        await loadMe();loadBots();
+                    }else{
+                        const refunded=String(pd.refund_status||"")==="refunded" || pd.refunded===true;
+                        foot.innerText=refunded?"1 Credit Refunded ✓":"Launch failed · Review required";
+                        if(refunded){toast("Squad launch failed. Server verification passed and 1 credit was refunded.","success");await loadMe();}
+                        else toast("Squad launch failed. Server verification did not pass the refund checks; contact admin.","error");
+                    }
+                    await loadHistory();
+                    setTimeout(closeLaunchModal, finalStatus==="completed"?1500:3000);
                 }
             }catch(_){}
         };
@@ -2634,7 +2680,9 @@ async function loadUserCouponHistory(){
         if(!rows.length){ box.innerHTML = '<div class="purchase-muted">No coupons created yet.</div>'; return; }
         box.innerHTML = rows.slice(0,10).map(c=>{
             const created = c.created ? new Date(c.created*1000).toLocaleString() : "—";
-            const state = c.used_by ? `Used by ${esc(c.used_by)}` : "Unused";
+            const used=Number(c.used_count || (c.used_by?1:0));
+            const limit=Number(c.max_uses ?? 1);
+            const state=`${used} / ${limit===0?"Unlimited":limit} redeemed${c.last_used_by?` · last by ${esc(c.last_used_by)}`:""}`;
             return `<div class="uch-row"><div class="uch-main"><b>${esc(c.code)}</b><small>${Number(c.credits||0)} credits · ${esc(created)} · ${esc(state)}</small></div><button class="small-action" type="button" onclick="copyText('${escAttr(c.code)}','Coupon copied')"><i class="fa-regular fa-copy"></i> Copy</button></div>`;
         }).join("");
     }catch(e){ box.innerHTML = '<div class="purchase-muted">Could not load coupon history.</div>'; }
@@ -2867,15 +2915,18 @@ async function loadHistory(){
             const ts = h.at ? new Date(Number(h.at)*1000).toLocaleString() : "—";
             const finished = h.finished_at ? new Date(Number(h.finished_at)*1000).toLocaleString() : "—";
             const status = _historyStatus(h.status);
-            const botCount = Number(h.account_count || h.count || h.account_ids?.length || 0);
+            const requestedBots = Number(h.requested_count || h.count || 4);
+            const botCount = Number(h.bots_created ?? h.account_count ?? (Array.isArray(h.account_ids)?h.account_ids.length:0));
             const currentBots = Number(h.current_bots || 0);
             const creditsBefore = Number(h.credits_before ?? 0);
             const creditsAfter = Number(h.credits_after ?? 0);
+            const refunded = Boolean(h.refunded) || String(h.refund_status||"") === "refunded";
             const spent = Number(h.credit_cost ?? (creditsBefore - creditsAfter) ?? 0);
+            const creditCostLabel = refunded ? `${Number(h.refund_amount||1)} credit${Number(h.refund_amount||1)===1?"":"s"} · Refunded` : `${spent.toLocaleString()} credit${spent === 1 ? "" : "s"}`;
             const launchId = String(h.launch_id || "");
             const gloryTotal = h.bot_glory_total === null || h.bot_glory_total === undefined ? null : Number(h.bot_glory_total || 0);
             const glorySynced = Number(h.bot_glory_synced_count || 0);
-            const gloryExpected = Number(h.bot_glory_expected_count || botCount || 4);
+            const gloryExpected = Number(h.bot_glory_expected_count || requestedBots || 4);
             const gloryText = gloryExpected > 0 && glorySynced >= gloryExpected && gloryTotal !== null ? `${gloryTotal.toLocaleString()} G` : "Sync pending";
             const glorySub = `${glorySynced}/${gloryExpected} bots synced`;
             const accountIds = Array.isArray(h.account_ids) ? h.account_ids : [];
@@ -2883,6 +2934,7 @@ async function loadHistory(){
                 ? `<div class="lh-ids"><span>BOT ACCOUNT IDS</span><div>${accountIds.map(id => `<code>${esc(id)}</code>`).join("")}</div></div>`
                 : "";
             const failure = h.failure_reason ? `<div class="lh-error"><i class="fa-solid fa-triangle-exclamation"></i>${esc(h.failure_reason)}</div>` : "";
+            const refund = h.refunded ? `<div class="lh-error" style="border-color:rgba(52,211,153,.35);color:#6ee7b7"><i class="fa-solid fa-rotate-left"></i>1 credit refunded · balance after refund: ${Number(h.credits_after_refund ?? h.refund_balance ?? 0).toLocaleString()}</div>` : "";
             return `<article class="launch-history-card">
                 <div class="lh-top">
                     <div class="lh-title-wrap"><span class="lh-icon"><i class="fa-solid fa-users-rectangle"></i></span><div class="lh-title-copy"><b>${esc(h.guild_name || ("Guild " + (h.guild_id || h.clan_id || "—")))}</b><small>${esc(String(h.region || "BD").toUpperCase())} · ${ts}</small></div></div>
@@ -2891,14 +2943,14 @@ async function loadHistory(){
                 <div class="lh-stats">
                     <div><small>GUILD ID</small><b>${esc(h.guild_id || h.clan_id || "—")}</b></div>
                     <div><small>TOTAL GLORY</small><b>${esc(gloryText)}</b><em>${esc(glorySub)}</em></div>
-                    <div><small>BOTS CREATED</small><b>${currentBots || botCount}/${botCount || 4}</b></div>
-                    <div><small>CREDIT COST</small><b>${spent.toLocaleString()} credit${spent === 1 ? "" : "s"}</b></div>
+                    <div><small>BOTS CREATED</small><b>${botCount}/${requestedBots}</b></div>
+                    <div><small>CREDIT COST</small><b>${creditCostLabel}</b></div>
                     <div><small>BALANCE BEFORE</small><b>${creditsBefore.toLocaleString()}</b></div>
                     <div><small>BALANCE AFTER</small><b>${creditsAfter.toLocaleString()}</b></div>
                     <div><small>DURATION</small><b>${_formatDuration(h.duration_seconds)}</b></div>
                     <div><small>FINISHED AT</small><b>${finished}</b></div>
                 </div>
-                ${idsHtml}${failure}
+                ${idsHtml}${failure}${refund}
                 ${launchId ? `<div class="lh-foot"><span>LAUNCH ID · <code>${esc(launchId)}</code></span><button type="button" data-copy-id="${escAttr(launchId)}" onclick="copyHistoryLaunchId(this)"><i class="fa-regular fa-copy"></i> Copy ID</button></div>` : ""}
             </article>`;
         }).join("");
