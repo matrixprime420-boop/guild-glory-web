@@ -30,3 +30,13 @@ TURNSTILE_REQUIRED=1
 # Railway automatically deploys commits pushed to the connected main branch.
 # This project intentionally does not require RAILWAY_API_TOKEN for the Admin Panel.
 # Railway injects the project/environment/service IDs automatically; no token is needed.
+
+# Optional authorized guest-account provider. Disabled by default.
+# Set GUEST_PROVIDER_MODE=authorized_api only after your provider confirms
+# the documented HTTPS JSON contract in AUTHORIZED-GUEST-PROVIDER.md.
+GUEST_PROVIDER_MODE=existing
+# GUEST_PROVIDER_BASE_URL=https://api.your-authorized-provider.example
+# GUEST_PROVIDER_ALLOWED_HOST=api.your-authorized-provider.example
+# GUEST_PROVIDER_API_KEY=STORE_THIS_ONLY_IN_RAILWAY_VARIABLES
+# GUEST_PROVIDER_CREATE_PATH=/v1/guest-accounts
+GUEST_PROVIDER_TIMEOUT_SECONDS=25

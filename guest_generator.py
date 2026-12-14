@@ -1133,7 +1133,30 @@ class AccountGenerator:
         active_mode: bool = True,
         callback=None,
     ) -> List[Dict[str, Any]]:
-        """Generate a batch while stopping immediately on upstream HTTP 429."""
+        """Generate a complete batch using the configured provider mode.
+
+        `existing` preserves the site's currently installed generator.
+        `authorized_api` delegates to an operator-configured documented HTTPS API.
+        The latter never falls back to another provider after an error.
+        """
+        provider_mode = os.environ.get("GUEST_PROVIDER_MODE", "existing").strip().lower()
+        if provider_mode == "authorized_api":
+            try:
+                from authorized_guest_provider import generate_accounts, ProviderRateLimited
+                return generate_accounts(count=count, region=region, prefix=prefix, active_mode=active_mode, callback=callback)
+            except ProviderRateLimited:
+                # The adapter already reported the upstream cooldown through callback.
+                # Return an empty batch so the launch coordinator can run its normal
+                # failed-launch/refund path without treating this as an app crash.
+                return []
+            except Exception as exc:
+                if callback:
+                    callback(f"[ERR] Authorized guest provider is unavailable: {type(exc).__name__}: {str(exc)[:220]}")
+                return []
+        if provider_mode not in ("existing", ""):
+            if callback:
+                callback(f"[ERR] Unsupported GUEST_PROVIDER_MODE: {provider_mode}")
+            return []
         results: List[Dict[str, Any]] = []
         cb_lock = threading.Lock()
         abort_event = threading.Event()
