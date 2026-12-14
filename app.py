@@ -7959,6 +7959,43 @@ async def api_admin_squads(request):
 
 
 
+def _saved_guest_accounts_storage_diagnostics() -> dict:
+    """Inspect saved guest-account storage without exposing credentials or attempting sign-in."""
+    settings = load_site_settings()
+    result = {
+        "file": os.path.basename(SAVED_GUEST_ACCOUNTS_FILE),
+        "exists": os.path.isfile(SAVED_GUEST_ACCOUNTS_FILE),
+        "encryption_key_configured": bool(str(os.environ.get("SAVED_ACCOUNTS_ENCRYPTION_KEY") or "").strip()),
+        "encryption_key_valid": False,
+        "use_saved_accounts_enabled": bool(settings.get("use_saved_accounts", False)),
+        "count": 0,
+        "max_accounts": MAX_SAVED_GUEST_ACCOUNTS,
+        "status": "missing",
+        "login_test": "not_performed_offline_diagnostics_only",
+    }
+    try:
+        _saved_guest_accounts_fernet()
+        result["encryption_key_valid"] = True
+        if result["exists"]:
+            stat = os.stat(SAVED_GUEST_ACCOUNTS_FILE)
+            result["size_bytes"] = int(stat.st_size)
+            result["modified_at"] = int(stat.st_mtime)
+            result["mode"] = oct(stat.st_mode & 0o777)
+            rows = _load_saved_guest_accounts()
+            result["count"] = len(rows)
+            result["status"] = "ready" if rows else "empty"
+        else:
+            result["status"] = "missing"
+    except Exception as exc:
+        result["status"] = "error"
+        # These messages describe configuration/storage, never credential values.
+        result["error"] = str(exc)[:240]
+    if result["use_saved_accounts_enabled"] and result["status"] in ("missing", "empty"):
+        result["status"] = "error"
+        result["error"] = "Saved-account mode is ON, but accounts.txt is missing or contains no usable records"
+    return result
+
+
 async def api_admin_region_account_inventory(request):
     """Admin-only encrypted inventory CRUD. This endpoint is offline-only and never logs accounts in."""
     session = _current_user(request)
@@ -7993,6 +8030,26 @@ async def api_admin_region_account_inventory(request):
     action = str(body.get("action") or "").strip().lower()
     region = str(body.get("region") or "").strip().upper()
     try:
+        if action == "diagnostics":
+            guest_storage = _saved_guest_accounts_storage_diagnostics()
+            region_storage = REGION_ACCOUNT_INVENTORY.diagnostics()
+            enabled_regions = load_site_settings().get("enabled_regions", list(REGION_OPTIONS.keys()))
+            launch_source = "saved_accounts_txt" if guest_storage.get("use_saved_accounts_enabled") else "automatic_guest_generator"
+            note = (
+                "The current launch setting selects accounts.txt. Region Inventory is a separate encrypted storage area and is not connected to the game sign-in/launch pipeline."
+                if launch_source == "saved_accounts_txt" else
+                "The current launch setting selects the automatic guest generator. Saved accounts.txt and Region Inventory are not selected by this setting."
+            )
+            return aiohttp.web.json_response({
+                "ok": True,
+                "checked_at": int(time.time()),
+                "launch_source": launch_source,
+                "enabled_regions": enabled_regions,
+                "saved_guest_accounts": guest_storage,
+                "region_inventory": region_storage,
+                "scope": "storage_and_configuration_only",
+                "note": note,
+            }, headers=no_store)
         if action == "validate":
             result = REGION_ACCOUNT_INVENTORY.validate_document(region, body.get("document"))
             # This only checks JSON structure and field formats. It never performs a real account login.
