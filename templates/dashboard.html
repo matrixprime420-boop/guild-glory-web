@@ -2440,8 +2440,6 @@ async function launchGroup(){
     document.getElementById("lm-clan").innerText = clan;
     document.getElementById("lm-cost").innerText = "1 credit · 4 bots";
     document.getElementById("lm-foot-btn").innerText = "Launching...";
-    document.getElementById("lm-foot-btn").disabled = true;
-    document.getElementById("lm-foot-btn").onclick = null;
     _renderLaunchProgress({step: 1, done: 0, total: count, stage_text: `Connecting to ${region} guest server...`}, count);
 
     const premiumLoad = document.getElementById("premium-load");
@@ -2482,40 +2480,14 @@ async function launchGroup(){
                 _renderLaunchProgress(pd.create_meta || {}, count);
                 if(!pd.creating && (Date.now() - _launchStartedAt) > 1200){
                     finished = true;
-                    if(_launchPollInt){ clearInterval(_launchPollInt); _launchPollInt = null; }
-                    const finalMeta = pd.create_meta || {};
-                    const launchSucceeded = finalMeta.status === "completed" && finalMeta.ok === true;
-                    const foot = document.getElementById("lm-foot-btn");
-                    if(launchSucceeded){
-                        document.getElementById("lm-s1").className = "lm-st done";
-                        document.getElementById("lm-s2").className = "lm-st done";
-                        document.getElementById("lm-s3").className = "lm-st done";
-                        document.getElementById("lm-l2").className = "lm-line done";
-                        document.getElementById("lm-bar-fill").style.width = "100%";
-                        document.getElementById("lm-gen-title").innerText = "Group ready · 4 of 4";
-                        foot.innerText = "Group Ready ✓";
-                        foot.disabled = true;
-                        loadBots();
-                        loadHistory();
-                        setTimeout(closeLaunchModal, 1100);
-                    }else{
-                        const isRateLimited = finalMeta.status === "rate_limited" || finalMeta.rate_limited === true;
-                        document.getElementById("lm-s1").className = "lm-st done";
-                        document.getElementById("lm-s2").className = "lm-st active";
-                        document.getElementById("lm-s3").className = "lm-st";
-                        document.getElementById("lm-l2").className = "lm-line";
-                        document.getElementById("lm-gen-title").innerText = isRateLimited ? "Provider temporarily rate limited" : "Squad launch failed";
-                        document.getElementById("lm-live-msg").innerText = String(finalMeta.error_message || finalMeta.stage_text || "The launch did not complete. Check Launch History for details.");
-                        const actualDone = Number(finalMeta.done || 0);
-                        const actualTotal = Number(finalMeta.total || count);
-                        document.getElementById("lm-gen-count").innerText = `${actualDone} / ${actualTotal}`;
-                        document.getElementById("lm-bar-fill").style.width = `${Math.max(0, Math.min(85, Math.round(actualDone / Math.max(1, actualTotal) * 85)))}%`;
-                        foot.innerText = finalMeta.credit_refunded ? "1 Credit Refunded · Close" : "Close";
-                        foot.disabled = false;
-                        foot.onclick = closeLaunchModal;
-                        await Promise.allSettled([loadMe(), loadHistory()]);
-                        toast(isRateLimited ? "Provider rate limited the launch. No retry was forced; check again after the provider allows it." : "Squad launch failed. Review the reason in Launch History.", "error");
-                    }
+                    document.getElementById("lm-s1").className = "lm-st done";
+                    document.getElementById("lm-s2").className = "lm-st done";
+                    document.getElementById("lm-s3").className = "lm-st done";
+                    document.getElementById("lm-l2").className = "lm-line done";
+                    document.getElementById("lm-bar-fill").style.width = "100%";
+                    document.getElementById("lm-foot-btn").innerText = "Group Ready ✓";
+                    loadBots();
+                    setTimeout(closeLaunchModal, 1100);
                 }
             }catch(_){}
         };

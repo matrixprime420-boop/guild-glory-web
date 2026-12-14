@@ -26,7 +26,6 @@ import string
 import struct
 import sys
 import time
-import threading
 import traceback
 import uuid
 import warnings
@@ -3285,8 +3284,7 @@ def _update_launch_history(owner_username: Optional[str], launch_id: Optional[st
         return
     try:
         users = load_users()
-        user_key = next((k for k in users if str(k).strip().lower() == str(owner_username).strip().lower()), None)
-        user = users.get(user_key) if user_key else None
+        user = users.get(str(owner_username))
         updated_launch = None
         if isinstance(user, dict):
             for launch in reversed(user.get("guilds", [])):
@@ -3307,7 +3305,7 @@ def _update_launch_history(owner_username: Optional[str], launch_id: Optional[st
                 updated_launch["status"] = str(status)
                 updated_launch["finished_at"] = time.time()
         if updated_launch is not None:
-            _persist_launch_history(str(user_key or owner_username), updated_launch)
+            _persist_launch_history(str(owner_username), updated_launch)
             _audit_event(
                 "Guild launch " + str(status),
                 actor=str(owner_username),
@@ -3318,104 +3316,11 @@ def _update_launch_history(owner_username: Optional[str], launch_id: Optional[st
         pass
 
 
-_launch_credit_refund_lock = threading.Lock()
-
-def _refund_launch_credit_once(owner_username: Optional[str], launch_id: Optional[str], reason: str) -> bool:
-    """Atomically refund a failed launch once and update its launch-history row."""
-    if not owner_username or not launch_id:
-        return False
-    try:
-        with _launch_credit_refund_lock:
-            snapshot = load_users()
-            storage_key = _storage_key(USERS_FILE)
-            now = time.time()
-            updated_user_key = None
-            updated_launch = None
-            new_balance = None
-            with _db_connect() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute("SELECT value_json FROM kv_store WHERE key=?", (storage_key,)).fetchone()
-                users = json.loads(row["value_json"]) if row else snapshot
-                user_key = next((k for k in users if str(k).strip().lower() == str(owner_username).strip().lower()), None)
-                if not user_key:
-                    conn.rollback()
-                    return False
-                user = users.get(user_key)
-                if not isinstance(user, dict):
-                    conn.rollback()
-                    return False
-                launch = next((item for item in reversed(user.get("guilds", []))
-                               if str(item.get("launch_id") or "") == str(launch_id)), None)
-                if not isinstance(launch, dict) or launch.get("credit_refunded"):
-                    conn.rollback()
-                    return False
-                amount = max(0, int(launch.get("credit_cost", 1) or 1))
-                if amount <= 0:
-                    conn.rollback()
-                    return False
-                current = max(0, int(user.get("credits", 0) or 0))
-                new_balance = current + amount
-                user["credits"] = new_balance
-                launch.update({
-                    "credit_refunded": True,
-                    "credit_refund_amount": amount,
-                    "credit_refunded_at": now,
-                    "credit_refund_reason": str(reason)[:300],
-                    "balance_after_refund": new_balance,
-                })
-                users_payload = json.dumps(users, ensure_ascii=False, separators=(",", ":"), default=_json_storage_default)
-                conn.execute(
-                    "INSERT INTO kv_store(key,value_json,updated_at) VALUES(?,?,?) "
-                    "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at",
-                    (storage_key, users_payload, now),
-                )
-                record = dict(launch)
-                record.setdefault("username", str(user_key))
-                record_key = str(record.get("launch_id") or launch_id)
-                record_json = json.dumps(record, ensure_ascii=False, default=_json_storage_default)
-                conn.execute(
-                    "INSERT INTO launch_history(record_key,username,launch_at,updated_at,record_json) VALUES(?,?,?,?,?) "
-                    "ON CONFLICT(record_key) DO UPDATE SET username=excluded.username,launch_at=excluded.launch_at,updated_at=excluded.updated_at,record_json=excluded.record_json",
-                    (record_key, str(user_key)[:80], float(record.get("at") or now), now, record_json),
-                )
-                conn.commit()
-                updated_user_key = user_key
-                updated_launch = dict(record)
-
-            # Refresh the optional compatibility mirror after the SQLite commit.
-            try:
-                os.makedirs(os.path.dirname(USERS_FILE), exist_ok=True)
-                temp_path = USERS_FILE + ".tmp"
-                with open(temp_path, "w", encoding="utf-8") as f:
-                    json.dump(users, f, indent=2, ensure_ascii=False, default=_json_storage_default)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(temp_path, USERS_FILE)
-            except OSError:
-                pass
-            _audit_event(
-                "Guild launch credit refunded", actor=updated_user_key, category="credits",
-                details={"launch_id": str(launch_id), "amount": updated_launch.get("credit_refund_amount", 0), "reason": str(reason)[:200]},
-            )
-            return True
-    except Exception as exc:
-        try:
-            bot_state.log(f"[REFUND ERROR] Launch {launch_id}: {exc}", "error")
-        except Exception:
-            pass
-        return False
-
-
 async def create_four_accounts(region: str, clan_id: str, count: int = 4, password_prefix: str = "MTX", owner_username: Optional[str] = None, launch_id: Optional[str] = None):
     bot_state.creating = True
     bot_state.create_progress = []
     bot_state.create_meta = {
         "active": True,
-        "status": "running",
-        "ok": False,
-        "rate_limited": False,
-        "credit_refunded": False,
-        "error_message": "",
         "step": 1,
         "done": 0,
         "total": count,
@@ -3426,43 +3331,32 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         "started_at": time.time(),
         "stage_text": f"Connecting to {region} guest service...",
     }
-    progress_lock = threading.Lock()
-    successful_account_indexes = set()
-    group_saved = False
 
-    def _prog(message: str):
-        text = str(message)
-        with progress_lock:
-            bot_state.create_progress.append(text)
-            bot_state.create_meta["stage_text"] = text
-            low = text.lower()
-            if any(k in low for k in ("generated", "active guest", "saving", "token")):
-                bot_state.create_meta["step"] = max(2, bot_state.create_meta.get("step", 2))
-            # Count only confirmed successful account-creation messages. Do not
-            # infer progress from a queued/started [Account N/4] line.
-            match = re.search(r"\[OK\]\s*\[Account\s+(\d+)/(\d+)\]\s+Created", text, re.IGNORECASE)
-            if match:
-                successful_account_indexes.add(int(match.group(1)))
-                bot_state.create_meta["done"] = min(count, len(successful_account_indexes))
+    def _prog(s: str):
+        bot_state.create_progress.append(s)
+        bot_state.create_meta["stage_text"] = str(s)
+        low = str(s).lower()
+        if any(k in low for k in ("generated", "active guest", "account ", "saving", "token")):
+            bot_state.create_meta["step"] = max(2, bot_state.create_meta.get("step", 2))
+        import re as _re
+        m = _re.search(r"(\d+)\s*/\s*(\d+)", str(s))
+        if m:
+            try:
+                bot_state.create_meta["done"] = min(count, int(m.group(1)))
                 bot_state.create_meta["step"] = 2
-            if "UPSTREAM_RATE_LIMITED" in text or "[UPSTREAM_RATE_LIMITED]" in text:
-                bot_state.create_meta["rate_limited"] = True
-                bot_state.create_meta["status"] = "rate_limited"
-                bot_state.create_meta["ok"] = False
-                retry_match = re.search(r"retry_after=(\d+)s", text, re.IGNORECASE)
-                if retry_match:
-                    bot_state.create_meta["retry_after_seconds"] = int(retry_match.group(1))
-                bot_state.create_meta["error_message"] = "The account provider returned HTTP 429. New account registration was stopped and the provider Retry-After window will be respected."
-        bot_state.log(text, "error" if ("ERR" in text or "RATE_LIMITED" in text) else "info")
+            except Exception:
+                pass
+        bot_state.log(s, "info")
 
     try:
         guest_prefix = _normalize_guest_prefix(load_site_settings().get("guest_prefix", "MTX"))
         bot_state.create_meta["name_prefix"] = guest_prefix
-        _prog(f"[JXE GENERATOR] Initializing Guest Generation ({count} bots, Region: {region}, Prefix: {guest_prefix})...")
+        _prog(f"[JXE GENERATOR] Initializing Active Guest Generation ({count} bots, Region: {region}, Prefix: {guest_prefix})...")
         bot_state.create_meta["step"] = 2
         bot_state.create_meta["stage_text"] = f"Generating accounts · 0 of {count}"
         loop = asyncio.get_running_loop()
 
+        # Generate accounts via AccountGenerator in executor (Active mode: Level 2, 48 EXP)
         accounts = await loop.run_in_executor(
             None,
             lambda: AccountGenerator.generate_batch(
@@ -3470,43 +3364,21 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 region=region,
                 prefix=guest_prefix,
                 active_mode=True,
-                callback=_prog,
+                callback=_prog
             )
         )
 
-        # A squad is all-or-nothing: a partial account batch must never be
-        # presented as a completed four-bot squad or start partial workers.
-        if len(accounts) != count:
-            rate_limited = bool(bot_state.create_meta.get("rate_limited"))
-            if rate_limited:
-                retry_after = int(bot_state.create_meta.get("retry_after_seconds") or 0)
-                reason = "Guest account provider returned HTTP 429; the batch was stopped and the provider Retry-After window was respected."
-                status = "rate_limited"
-                wait_note = f" Try again after approximately {retry_after} seconds." if retry_after > 0 else " Try again later when the provider allows registration."
-                stage = "Provider temporarily rate-limited account registration. No partial squad was launched." + wait_note
-            else:
-                reason = f"Account generation incomplete: {len(accounts)}/{count} accounts created."
-                status = "failed"
-                stage = f"Account generation incomplete ({len(accounts)}/{count}). No partial squad was launched."
-            _update_launch_history(owner_username, launch_id, "failed", failure_reason=reason, account_count=len(accounts), expected_account_count=count)
-            refunded = _refund_launch_credit_once(owner_username, launch_id, reason)
-            bot_state.create_meta.update({
-                "active": False, "status": status, "ok": False,
-                "done": len(accounts), "total": count,
-                "error_message": stage, "credit_refunded": bool(refunded),
-                "stage_text": stage, "step": 2,
-            })
-            _prog(f"[ERR] {stage} {'One credit has been refunded.' if refunded else ''}".strip())
-            bot_state.create_meta["status"] = status
-            bot_state.create_meta["ok"] = False
-            bot_state.create_meta["credit_refunded"] = bool(refunded)
-            bot_state.create_meta["error_message"] = stage + (" One credit has been refunded." if refunded else "")
+        if not accounts:
+            _prog("[ERR] Account generation failed. Please try again.")
+            bot_state.create_meta["active"] = False
+            _update_launch_history(owner_username, launch_id, "failed", failure_reason="Account generation failed")
             return []
 
-        bot_state.create_meta["done"] = count
+        bot_state.create_meta["done"] = len(accounts)
         bot_state.create_meta["step"] = 3
         bot_state.create_meta["stage_text"] = f"Preparing group for clan {clan_id}..."
 
+        # Save to team file
         team_accounts = [
             {
                 "uid": str(a["uid"]),
@@ -3524,7 +3396,6 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
             for a in accounts
         ]
         gid = save_team_file(clan_id, region, team_accounts, owner_username=owner_username)
-        group_saved = True
         _update_launch_history(
             owner_username, launch_id, "completed",
             group_id=str(gid), account_count=len(accounts),
@@ -3532,6 +3403,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         )
         _prog(f"[TEAM SAVED] Created Group {gid} ({len(accounts)} bots)")
 
+        # Pre-seed session cache with active tokens and real session keys (only when JWT exists)
         for a in accounts:
             uid_s = str(a["uid"])
             tok_val = a.get("jwt_token") or a.get("token")
@@ -3543,72 +3415,79 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 except Exception: ak_val = AES_KEY
             elif not isinstance(ak_val, (bytes, bytearray)):
                 ak_val = AES_KEY
+
             iv_val = a.get("iv_i")
             if isinstance(iv_val, str) and iv_val:
                 try: iv_val = bytes.fromhex(iv_val)
                 except Exception: iv_val = AES_IV
             elif not isinstance(iv_val, (bytes, bytearray)):
                 iv_val = AES_IV
+
             st_val = int(a.get("server_time") or time.time())
+
             entry = {
-                "uid": uid_s, "password": str(a["password"]),
+                "uid": uid_s,
+                "password": str(a["password"]),
                 "account_id": str(a.get("account_id") or uid_s),
                 "nickname": str(a.get("name") or a.get("nickname") or f"MTX_{uid_s[-4:]}"),
-                "region": region, "level": int(a.get("level", 2) or 2),
-                "exp": int(a.get("exp", 48) or 48), "likes": 0, "token": tok_val,
+                "region": region,
+                "level": int(a.get("level", 2) or 2),
+                "exp": int(a.get("exp", 48) or 48),
+                "likes": 0,
+                "token": tok_val,
                 "server_url": _normalize_server_url(a.get("server_url"), region),
                 "functional_addrs": a.get("functional_addrs") or ("" if str(region).upper() == "IND" else "202.81.106.94:39699"),
                 "informational_addrs": a.get("informational_addrs") or ("" if str(region).upper() == "IND" else "202.81.106.13:39801"),
-                "access_token": a.get("access_token"), "auth_type": "guest",
-                "auth_uid": uid_s, "auth_password": str(a["password"]),
-                "release_version": "OB55", "client_version": "1.132.21",
-                "aes_ak": ak_val, "iv_i": iv_val, "server_time": st_val,
+                "access_token": a.get("access_token"),
+                "auth_type": "guest",
+                "auth_uid": uid_s,
+                "auth_password": str(a["password"]),
+                "release_version": "OB55",
+                "client_version": "1.132.21",
+                "aes_ak": ak_val,
+                "iv_i": iv_val,
+                "server_time": st_val,
             }
-            existing = br_engine.cache_get(uid_s) or cache_get(uid_s)
-            if not entry.get("access_token") and isinstance(existing, dict) and existing.get("access_token"):
-                entry["access_token"] = existing["access_token"]
+            _existing_c = br_engine.cache_get(uid_s) or cache_get(uid_s)
+            if not entry.get("access_token") and isinstance(_existing_c, dict) and _existing_c.get("access_token"):
+                entry["access_token"] = _existing_c["access_token"]
             if entry.get("access_token"):
                 cache_set(uid_s, entry)
                 br_engine.cache_set(uid_s, entry)
 
-        _prog(f"[LAUNCH] Activating {len(accounts)} bot workers for the saved group...")
+        # Launch workers for each bot
+        _prog(f"[LAUNCH] Launching {len(accounts)} BR Glory bot workers into lobby...")
         for i, a in enumerate(accounts):
             uid_s = str(a["uid"])
             acc_id_s = str(a.get("account_id") or uid_s)
             bot_state.register_account(
-                uid=acc_id_s, nickname=str(a.get("name") or a.get("nickname") or f"MTX_{uid_s[-4:]}"),
-                region=region, level=int(a.get("level", 2) or 2), exp=int(a.get("exp", 48) or 48),
-                likes=0, token=a.get("jwt_token") or a.get("token"), auth_uid=uid_s,
-                group_id=gid, clan_id=str(clan_id),
+                uid=acc_id_s,
+                nickname=str(a.get("name") or a.get("nickname") or f"MTX_{uid_s[-4:]}"),
+                region=region,
+                level=int(a.get("level", 2) or 2),
+                exp=int(a.get("exp", 48) or 48),
+                likes=0,
+                token=a.get("jwt_token") or a.get("token"),
+                auth_uid=uid_s,
+                group_id=gid,
+                clan_id=str(clan_id),
             )
             bot_state.update_status(acc_id_s, "CONNECTING", 0)
             task = asyncio.create_task(br_engine.account_loop_guest(
-                uid_s, a["password"], region_override=region, clan_override=clan_id, group_id=gid
+                uid_s, a["password"],
+                region_override=region, clan_override=clan_id,
+                group_id=gid
             ))
             bot_state.account_workers[uid_s] = task
             _prog(f"   [OK] Bot worker {i+1}/{len(accounts)} active (UID: {a['uid']})")
 
-        bot_state.create_meta.update({
-            "active": False, "status": "completed", "ok": True,
-            "error_message": "", "credit_refunded": False,
-            "done": len(accounts), "total": count, "step": 3,
-            "stage_text": f"Group ready · {len(accounts)}/{count} bots registered in the launch service!",
-        })
-        _prog(f"[READY] All {len(accounts)} bots have been submitted to the launch service.")
-        bot_state.create_meta["status"] = "completed"
-        bot_state.create_meta["ok"] = True
+        bot_state.create_meta["stage_text"] = f"Group ready · {len(accounts)}/{count} bots live!"
+        _prog(f"[READY] All {len(accounts)} JXE BR Rank Glory bots active & matchmaking!")
         return accounts
 
-    except Exception as exc:
-        reason = str(exc)[:500] or "Unknown squad creation error"
-        _update_launch_history(owner_username, launch_id, "failed", failure_reason=reason)
-        refunded = False if group_saved else _refund_launch_credit_once(owner_username, launch_id, reason)
-        bot_state.create_meta.update({
-            "active": False, "status": "failed", "ok": False,
-            "error_message": reason + (" One credit has been refunded." if refunded else ""),
-            "credit_refunded": bool(refunded), "stage_text": "Squad launch failed: " + reason,
-        })
-        _prog(f"[ERR] Error during squad creation: {reason}")
+    except Exception as e:
+        _prog(f"[ERR] Error during squad creation: {e}")
+        _update_launch_history(owner_username, launch_id, "failed", failure_reason=str(e)[:500])
         return []
     finally:
         bot_state.creating = False
