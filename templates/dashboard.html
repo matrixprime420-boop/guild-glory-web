@@ -2958,7 +2958,6 @@ async function loadHistory(strict=false){
                 ? `<div class="lh-ids"><span>BOT ACCOUNT IDS</span><div>${accountIds.map(id => `<code>${esc(id)}</code>`).join("")}</div></div>`
                 : "";
             const failure = h.failure_reason ? `<div class="lh-error"><i class="fa-solid fa-triangle-exclamation"></i>${esc(h.failure_reason)}</div>` : "";
-            const refund = h.refunded ? `<div class="lh-error" style="border-color:rgba(52,211,153,.35);color:#6ee7b7"><i class="fa-solid fa-rotate-left"></i>1 credit refunded · balance after refund: ${Number(h.credits_after_refund ?? h.refund_balance ?? 0).toLocaleString()}</div>` : "";
             return `<article class="launch-history-card">
                 <div class="lh-top">
                     <div class="lh-title-wrap"><span class="lh-icon"><i class="fa-solid fa-users-rectangle"></i></span><div class="lh-title-copy"><b>${esc(h.guild_name || ("Guild " + (h.guild_id || h.clan_id || "—")))}</b><small>${esc(String(h.region || "BD").toUpperCase())} · ${ts}</small></div></div>
@@ -2974,7 +2973,7 @@ async function loadHistory(strict=false){
                     <div><small>DURATION</small><b>${_formatDuration(h.duration_seconds)}</b></div>
                     <div><small>FINISHED AT</small><b>${finished}</b></div>
                 </div>
-                ${idsHtml}${failure}${refund}
+                ${idsHtml}${failure}
                 ${launchId ? `<div class="lh-foot"><span>LAUNCH ID · <code>${esc(launchId)}</code></span><button type="button" data-copy-id="${escAttr(launchId)}" onclick="copyHistoryLaunchId(this)"><i class="fa-regular fa-copy"></i> Copy ID</button></div>` : ""}
             </article>`;
         }).join("");
