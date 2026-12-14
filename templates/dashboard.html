@@ -1131,7 +1131,7 @@ body {
     <div class="tab-page" id="page-transactions">
         <div class="card">
             <div class="groups-head"><div class="gh-l"><div class="card-ic"><i class="fa-solid fa-receipt"></i></div><div class="card-title">Transaction History</div><span class="gh-badge" id="transaction-count">0</span></div>
-                <button type="button" class="ref" onclick="refreshDashboardAction(this,loadTransactions)"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
+                <button type="button" class="ref" onclick="refreshDashboardAction(this,()=>loadTransactions(true))"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
             <div id="transactions-list"><div class="empty-groups"><div class="box"><i class="fa-solid fa-receipt"></i></div><div class="t1">No transactions yet</div><div class="t2">Your credit purchases will appear here.</div></div></div>
         </div>
     </div>
@@ -1161,7 +1161,7 @@ body {
     <div class="tab-page" id="page-history">
         <div class="card">
             <div class="card-head history-card-head"><div class="card-ic"><i class="fa-solid fa-clock-rotate-left"></i></div>
-                <div class="card-title">Launch History</div><button type="button" class="ref" onclick="refreshDashboardAction(this,loadHistory)"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
+                <div class="card-title">Launch History</div><button type="button" class="ref" onclick="refreshDashboardAction(this,()=>loadHistory(true))"><i class="fa-solid fa-rotate"></i><span>Refresh</span></button></div>
             <div id="history-list"><div class="empty-groups"><div class="box"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="t1">No history yet</div></div></div>
         </div>
     </div>
@@ -1356,11 +1356,16 @@ function switchTab(name, btn){
     if(name === "account") loadMe();
 }
 
-async function loadMe(){
+async function loadMe(strict=false){
     try{
-        const r = await fetch("/api/auth/me");
+        const r = await fetch("/api/auth/me", {cache:"no-store", credentials:"same-origin"});
+        if(!r.ok) throw new Error(`Account refresh failed (${r.status})`);
         const d = await r.json();
-        if(!d.ok){ location.href = "/"; return; }
+        if(!d.ok){
+            if(strict) throw new Error(d.error || "Your session is no longer active");
+            location.href = "/";
+            return false;
+        }
         me = d;
         document.getElementById("credits-value").innerText = d.credits;
         const initial = (d.username || "U")[0].toUpperCase();
@@ -1370,7 +1375,12 @@ async function loadMe(){
         document.getElementById("avatar-uname").innerText = "@" + d.username;
         updateLaunchButton();
         updateUserCouponAmount();
-    }catch(e){ location.href = "/"; }
+        return true;
+    }catch(e){
+        if(strict) throw e;
+        location.href = "/";
+        return false;
+    }
 }
 
 function updateLaunchButton(){
@@ -1455,13 +1465,14 @@ function _restoreGuildScrollAnchor(snapshot){
     });
 }
 
-async function loadBots(){
-    if(_loadingBots) return;
+async function loadBots(strict=false){
+    if(_loadingBots){ return true; /* The in-flight poll is already refreshing the dashboard. */ }
     _loadingBots = true;
     try{
         const [sr, tr] = await Promise.all([fetch("/api/stats", {cache:"no-store"}), fetch("/api/teams", {cache:"no-store"})]);
-        const d = await sr.json();
-        const td = await tr.json();
+        if(!sr.ok || !tr.ok) throw new Error(`Dashboard data request failed (${!sr.ok?sr.status:tr.status})`);
+        const [d, td] = await Promise.all([sr.json(), tr.json()]);
+        if(!Array.isArray(d.accounts) || !td.ok || !Array.isArray(td.teams)) throw new Error("Dashboard returned incomplete squad data");
         const accs = d.accounts || [];
         const logs = d.logs || [];
         _lastStatsData = d;
@@ -1523,7 +1534,12 @@ async function loadBots(){
                 _restoreGuildScrollAnchor(refreshedAnchor);
             }
         }).catch(() => {});
-    }catch(e){} finally {
+        return true;
+    }catch(e){
+        if(strict) throw e;
+        console.warn("Could not refresh squad data:", e);
+        return false;
+    } finally {
         _loadingBots = false;
     }
 }
@@ -2728,10 +2744,12 @@ async function generateUserCoupon(){
     }catch(e){ toast("Network error", "error"); }
 }
 
-async function loadTransactions(){
+async function loadTransactions(strict=false){
     try{
-        const r = await fetch("/api/user/transactions", {cache:"no-store"});
+        const r = await fetch("/api/user/transactions", {cache:"no-store", credentials:"same-origin"});
+        if(!r.ok) throw new Error(`Transaction refresh failed (${r.status})`);
         const d = await r.json();
+        if(!d.ok) throw new Error(d.error || "Transaction history could not be refreshed");
         const box = document.getElementById("transactions-list");
         if(!box) return;
         _userTransactions = d.ok ? (d.transactions || []) : [];
@@ -2780,8 +2798,12 @@ async function loadTransactions(){
         }
     }catch(e){
         const box = document.getElementById("transactions-list");
-        if(box) box.innerHTML = '<div class="purchase-muted">Could not load transaction history.</div>';
+        if(box) box.innerHTML = '<div class="purchase-muted">Could not load transaction history. Please refresh.</div>';
+        if(strict) throw e;
+        console.warn("Could not load transaction history:", e);
+        return false;
     }
+    return true;
 }
 
 function updateSupportFields(){
@@ -2900,14 +2922,16 @@ function _historyStatus(status){
     if(v === "cancelled" || v === "canceled") return {cls:"cancelled", label:"Cancelled", icon:"fa-ban"};
     return {cls:"running", label:"Launching", icon:"fa-spinner fa-spin"};
 }
-async function loadHistory(){
-    if(_loadingHistory) return;
+async function loadHistory(strict=false){
+    if(_loadingHistory){ return true; /* The in-flight history request is already refreshing this view. */ }
     _loadingHistory = true;
     try{
-        const r = await fetch("/api/user/history", {cache:"no-store"});
+        const r = await fetch("/api/user/history", {cache:"no-store", credentials:"same-origin"});
+        if(!r.ok) throw new Error(`Launch history refresh failed (${r.status})`);
         const d = await r.json();
+        if(!d.ok || !Array.isArray(d.history)) throw new Error(d.error || "Launch history response is incomplete");
         const box = document.getElementById("history-list");
-        if(!d.ok || !Array.isArray(d.history) || d.history.length === 0){
+        if(d.history.length === 0){
             box.innerHTML = '<div class="empty-groups"><div class="box"><i class="fa-solid fa-clock-rotate-left"></i></div><div class="t1">No history yet</div><div class="t2">Your launched guilds and squad details will appear here.</div></div>';
             return;
         }
@@ -2957,7 +2981,11 @@ async function loadHistory(){
     }catch(e){
         const box = document.getElementById("history-list");
         if(box && !box.querySelector(".launch-history-card")) box.innerHTML = '<div class="purchase-muted">Could not load launch history. Please refresh.</div>';
+        if(strict) throw e;
+        console.warn("Could not load launch history:", e);
+        return false;
     }finally{ _loadingHistory = false; }
+    return true;
 }
 
 // Password
@@ -3253,11 +3281,14 @@ async function refreshDashboardAction(button, action){
     const oldHtml=button?button.innerHTML:"";
     if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i><span>Refreshing…</span>'; }
     try{await action();toast("Data refreshed","success");}
-    catch(e){toast("Could not refresh data","error");}
+    catch(e){toast(e?.message || "Could not refresh data","error");}
     finally{if(button){button.disabled=false;button.classList.remove("refreshing");button.innerHTML=oldHtml;}}
 }
 async function manualRefresh(button){
-    await refreshDashboardAction(button,async()=>{await loadMe();await loadBots();});
+    await refreshDashboardAction(button,async()=>{
+        await loadMe(true);
+        await loadBots(true);
+    });
 }
 
 async function logout(){

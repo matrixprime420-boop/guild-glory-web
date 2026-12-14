@@ -168,3 +168,11 @@ The integration requires a one-time Railway Source connection to the same GitHub
 ## December 2026 source update
 
 This source package includes verified 4-account squad launch accounting/refunds, launch-ID-specific live progress, accurate partial account counts in launch history, the standalone admin-toggleable Matrix 404 page, a gold customer avatar initial, and coupon total-redemption caps with per-account/IP/browser-device anti-reuse checks. Review [`SECURITY-DEPLOYMENT.md`](SECURITY-DEPLOYMENT.md) for the refund verification rules, 404 hosting boundary, coupon limitations, SQL parameterization review and deployment notes.
+
+### Owner-only admin visibility
+
+The `/admin-panel` page and every `/api/admin/*` endpoint are hidden behind the owner public-IP allow-list. The default owner address is `103.79.182.35`; override it with Railway variable `OWNER_ADMIN_IP`, and add any additional fixed owner public addresses through comma-separated `OWNER_ADMIN_IPS`. Keep `TRUST_PROXY_HEADERS=1` only behind Railway/Cloudflare's trusted proxy so the application reads the real visitor IP. Unapproved VPN/proxy exit IPs receive the themed 404 response. IP allow-listing is network access control, not a VPN reputation detector; do not add public VPN exit addresses to the owner allow-list.
+
+In Admin → Website Maintenance & Update System, **Enable Premium 404 Page** controls branded responses for missing pages/files. **Hide User Dashboard with 404** is a separate, OFF-by-default switch that returns the branded 404 for `/dashboard` and `/index` while leaving owner admin access independent.
+
+**Owner network allowlist:** set Railway `OWNER_ADMIN_IP` to the owner's current stable public IP. Optional additional owner IPs can be listed comma-separated in `OWNER_ADMIN_IPS`. Keep `TRUST_PROXY_HEADERS=1` only when deployed behind Railway/Cloudflare's trusted proxy. Any IP not on the allowlist receives a 404 for `/admin-panel` and `/api/admin/*`; VPN/proxy exits are not trusted unless explicitly allowlisted.

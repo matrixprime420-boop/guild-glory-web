@@ -438,6 +438,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 .lg-field.password-field>.password-toggle>i{position:static!important;inset:auto!important;display:block!important;transform:none!important;margin:0!important;font-size:14px!important;line-height:1!important;color:inherit!important}
 .lg-field.password-field>.password-toggle:hover{transform:translateY(-50%)!important;background:rgba(216,207,188,.18)!important;border-color:rgba(255,251,244,.36)!important}
 .lg-field.otp-field>input{text-align:center;letter-spacing:7px;font-family:'JetBrains Mono',monospace!important}
+.security-refresh-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.security-refresh-row small{color:var(--muted,#aaa18d);font-size:11px}.security-refresh-row .btn.refreshing{opacity:.75;cursor:wait}
 .admin-security-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .admin-security-panel{padding:16px;border:1px solid rgba(216,207,188,.16);border-radius:14px;background:rgba(14,15,11,.48);min-width:0}
 .admin-security-panel h3{font-size:12px;letter-spacing:.5px;margin-bottom:8px;color:#fffbf4}
@@ -801,7 +802,8 @@ button, a, [role="button"], input, select, textarea {
           <section class="control-panel">
             <h3><i class="fa-solid fa-screwdriver-wrench"></i> Maintenance Control</h3>
             <label class="toggle-row"><span><b>Enable Website Maintenance</b><small>Blocks public login and dashboard pages. Admin panel remains accessible.</small></span><input type="checkbox" id="maintenance-enabled"></label>
-            <label class="toggle-row"><span><b>Enable Premium 404 Page</b><small>Show the Matrix-themed 404 page for missing routes and missing website files. Turn off to use the plain server 404 response.</small></span><input type="checkbox" id="custom-404-enabled" checked></label>
+            <label class="toggle-row"><span><b>Enable Premium 404 for Missing Pages</b><small>Show the Matrix-themed 404 page for every missing route, missing template or missing static website file.</small></span><input type="checkbox" id="custom-404-enabled" checked></label>
+            <label class="toggle-row"><span><b>Hide User Dashboard with 404</b><small>When ON, visitors who open /dashboard or /index receive the premium 404 page. Owner admin access remains separate. Turn OFF to restore the user dashboard.</small></span><input type="checkbox" id="public-dashboard-404-enabled"></label>
             <div class="field"><label>Maintenance Message</label><textarea id="maintenance-message" placeholder="We are upgrading MATRIX GLORY. Please check back shortly." maxlength="500"></textarea></div>
             <div class="field"><label>Scheduled Start (optional)</label><input id="maintenance-start-at" type="datetime-local"></div>
             <div class="field"><label>Scheduled End (optional)</label><input id="maintenance-end-at" type="datetime-local"></div>
@@ -892,7 +894,7 @@ button, a, [role="button"], input, select, textarea {
             <h3><i class="fa-solid fa-user-shield"></i> Login Protection</h3>
             <p>Three incorrect admin password or Authenticator attempts permanently block the source IP on all website routes. Use a different trusted network to manage or release a false-positive block.</p>
             <div id="sec-security-summary" class="info"><i class="fa-solid fa-spinner fa-spin"></i><div>Loading security status…</div></div>
-            <button class="btn" type="button" onclick="loadSecurityStatus()"><i class="fa-solid fa-rotate"></i> Refresh Security Status</button>
+            <div class="security-refresh-row"><button class="btn" id="security-status-refresh" type="button" onclick="loadSecurityStatus(this)"><i class="fa-solid fa-rotate"></i> Refresh Security Status</button><small id="sec-security-last-refresh" aria-live="polite">Not refreshed yet</small></div>
           </section>
         </div>
       </div>
@@ -1064,7 +1066,7 @@ function showAdminPage(key,updateHash=true){
   if(key==="users") loadUsers();
   if(key==="overview") loadStats();
   if(key==="audit") loadAuditLogs();
-  if(key==="security") loadSecurityStatus();
+  if(key==="security") loadSecurityStatus().catch(()=>{});
   if(key==="database"){loadDatabaseStatus();loadDatabaseBackups();}
   if(key==="history") loadHistory();
   if(key==="site-control"){loadSiteSettings();loadSiteControls();}
@@ -1162,7 +1164,7 @@ function showAdminContent(){
         loadAdminPushCenter();
         if(_currentAdminPage==="audit" && _auditOffset===0) loadAuditLogs();
         if(_currentAdminPage==="users") loadUsers();
-        if(_currentAdminPage==="security") loadSecurityStatus();
+        if(_currentAdminPage==="security") loadSecurityStatus().catch(()=>{});
         
         if(_currentAdminPage==="database") { loadDatabaseStatus(); loadDatabaseBackups(); }
     }, 5000);
@@ -1421,6 +1423,7 @@ async function loadSiteControls(){
     try{const r=await fetch("/api/admin/site-controls",{cache:"no-store"});const d=await r.json();if(!d.ok||_siteControlsDirty)return;
         document.getElementById("maintenance-enabled").checked=Boolean(d.maintenance_enabled);
         document.getElementById("custom-404-enabled").checked=d.custom_404_enabled!==false;
+        document.getElementById("public-dashboard-404-enabled").checked=Boolean(d.public_dashboard_404_enabled);
         document.getElementById("maintenance-message").value=d.maintenance_message||"";
         const toLocal=(stamp)=>stamp?new Date(Number(stamp)*1000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):"";
         document.getElementById("maintenance-start-at").value=toLocal(d.maintenance_start_at);
@@ -1433,11 +1436,11 @@ async function loadSiteControls(){
 }
 async function saveSiteControls(){
     const startValue=document.getElementById("maintenance-start-at").value,endValue=document.getElementById("maintenance-end-at").value;
-    const body={maintenance_enabled:document.getElementById("maintenance-enabled").checked,custom_404_enabled:document.getElementById("custom-404-enabled").checked,maintenance_message:document.getElementById("maintenance-message").value.trim(),maintenance_start_at:startValue?new Date(startValue).toISOString():null,maintenance_end_at:endValue?new Date(endValue).toISOString():null,update_type:document.getElementById("update-type").value,update_version:document.getElementById("update-version").value.trim(),update_title:document.getElementById("update-title").value.trim(),update_message:document.getElementById("update-message").value.trim()};
+    const body={maintenance_enabled:document.getElementById("maintenance-enabled").checked,custom_404_enabled:document.getElementById("custom-404-enabled").checked,public_dashboard_404_enabled:document.getElementById("public-dashboard-404-enabled").checked,maintenance_message:document.getElementById("maintenance-message").value.trim(),maintenance_start_at:startValue?new Date(startValue).toISOString():null,maintenance_end_at:endValue?new Date(endValue).toISOString():null,update_type:document.getElementById("update-type").value,update_version:document.getElementById("update-version").value.trim(),update_title:document.getElementById("update-title").value.trim(),update_message:document.getElementById("update-message").value.trim()};
     const msg=document.getElementById("site-controls-msg");msg.className="msg";
     try{const r=await fetch("/api/admin/site-controls",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const d=await r.json();if(!d.ok){msg.className="msg err";msg.innerText=d.error||"Could not save controls";return;}
         _siteControlsDirty=false;
-        msg.className="msg ok";msg.innerText=`Site controls saved. Premium 404 page is ${body.custom_404_enabled?"ON":"OFF"}. `+(body.maintenance_enabled?"Manual maintenance is ON.":(body.maintenance_start_at?"Maintenance schedule saved.":"Website settings updated."));toast("Website controls saved","success");
+        msg.className="msg ok";msg.innerText=`Premium 404 page: ${body.custom_404_enabled?"ON":"OFF"}. User dashboard 404 lock: ${body.public_dashboard_404_enabled?"ON":"OFF"}. `+(body.maintenance_enabled?"Manual maintenance is ON.":(body.maintenance_start_at?"Maintenance schedule saved.":"Website settings updated."));toast("Website controls saved","success");
     }catch(e){msg.className="msg err";msg.innerText="Network error";}
 }
 async function clearUpdateAnnouncement(){
@@ -2051,29 +2054,49 @@ async function changeAdminPassword(event){
     }catch(e){result.className="msg err";result.innerText="Network error while changing password";}
     finally{button.disabled=false;button.innerHTML=old;}
 }
-async function loadSecurityStatus(){
+let _securityStatusPromise=null;
+async function loadSecurityStatus(button=null){
+    if(_securityStatusPromise) return _securityStatusPromise;
     const summary=document.getElementById("sec-security-summary"),list=document.getElementById("admin-ip-bans-list");
-    try{
-        const r=await fetch("/api/admin/security/status",{cache:"no-store"});const d=await r.json();
-        if(!d.ok)throw new Error(d.error||"Could not load security status");
-        const changed=d.password_changed_at?new Date(d.password_changed_at*1000).toLocaleString():"Not available";
-        if(summary)summary.innerHTML=`<i class="fa-solid fa-shield-halved"></i><div><b>Owner Authenticator:</b> ${d.two_factor?"Enabled":"Not configured"}<br><b>Password last changed:</b> ${esc(changed)}<br><b>Permanent IP blocks:</b> ${Number((d.permanent_ip_bans||[]).length)} shown</div>`;
-        const siteList=document.getElementById("site-ip-bans-list"),clientList=document.getElementById("known-admin-clients-list"),deviceBanList=document.getElementById("device-bans-list");
-        const siteBans=Array.isArray(d.site_ip_bans)?d.site_ip_bans:[];
-        const deviceBans=Array.isArray(d.device_bans)?d.device_bans:[];
-        if(deviceBanList)deviceBanList.innerHTML=deviceBans.length?deviceBans.map(item=>`<div class="admin-ip-row"><div><b>@${esc(item.username||"unknown")} <span class="user-state-tag banned">DEVICE BLOCK</span></b><small>${esc(item.ip||"IP not recorded")} · ${Number(item.device_count||1)} known device(s) · ${esc(item.reason||"Blocked")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserDeviceBan('${esc(item.username||"")}',true)"><i class="fa-solid fa-unlock"></i> Unblock</button></div>`).join(""):'<div class="empty">No device blocks are active.</div>';
-
-        if(siteList)siteList.innerHTML=siteBans.length?siteBans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.username||"Visitor")} · ${esc(item.location||item.country||"Location pending")} · ${esc(item.reason||"Blocked")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip)}','${esc(item.username||"")}',true)"><i class="fa-solid fa-unlock"></i> Unblock</button></div>`).join(""):'<div class="empty">No manually blocked website IPs.</div>';
-        const clients=Array.isArray(d.known_admin_clients)?d.known_admin_clients:[];
-        if(clientList)clientList.innerHTML=clients.length?clients.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")}</b><small>${esc(item.device||"Unknown browser")} · ${esc(item.location||item.country||"Location pending")} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div></div>`).join(""):'<div class="empty">No admin access clients recorded yet.</div>';
-        const pageVisits=Array.isArray(d.admin_login_page_visits)?d.admin_login_page_visits:[],pageVisitList=document.getElementById("admin-login-page-visits-list");
-        if(pageVisitList)pageVisitList.innerHTML=pageVisits.length?pageVisits.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")} <span class="user-state-tag banned">LOGIN PAGE VISIT</span></b><small>${esc(item.device||"Unknown browser")} · ${esc(item.location||item.country||"Location pending")} · Visits: ${Number(item.visit_count||0)} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"} · Last alert: ${item.last_alert_at?new Date(item.last_alert_at*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip||"")}','',false)"><i class="fa-solid fa-ban"></i> Block IP</button></div>`).join(""):'<div class="empty">No unauthenticated admin login-page visits recorded.</div>';
-        const bans=Array.isArray(d.permanent_ip_bans)?d.permanent_ip_bans:[];
-        if(list){
-            if(!bans.length){list.innerHTML='<div class="empty"><i class="fa-solid fa-shield-check"></i>No permanently blocked IP addresses.</div>';}
-            else list.innerHTML=bans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.location||item.country||"Location pending")} · ${esc(item.reason||"Admin login protection")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"} · ${Number(item.attempts||3)} failed attempts</small></div><button class="adm-sm gold" type="button" onclick="releaseAdminIp('${esc(item.ip)}')"><i class="fa-solid fa-unlock"></i> Release IP</button></div>`).join("");
-        }
-    }catch(e){if(summary)summary.innerHTML=`<i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.message||"Security status unavailable")}</div>`;}
+    const last=document.getElementById("sec-security-last-refresh");
+    const old=button?button.innerHTML:"";
+    if(button){button.disabled=true;button.classList.add("refreshing");button.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Refreshing Security';}
+    const task=(async()=>{
+        const controller=new AbortController();
+        const timeout=setTimeout(()=>controller.abort(),12000);
+        try{
+            const r=await fetch("/api/admin/security/status?_="+Date.now(),{cache:"no-store",credentials:"same-origin",signal:controller.signal,headers:{"Accept":"application/json"}});
+            let d;
+            try{d=await r.json();}catch(_){throw new Error(`Security endpoint returned an invalid response (${r.status})`);}
+            if(!r.ok||!d.ok)throw new Error(d.error||`Could not load security status (${r.status})`);
+            const changed=d.password_changed_at?new Date(d.password_changed_at*1000).toLocaleString():"Not available";
+            if(summary)summary.innerHTML=`<i class="fa-solid fa-shield-halved"></i><div><b>Owner Authenticator:</b> ${d.two_factor?"Enabled":"Not configured"}<br><b>Password last changed:</b> ${esc(changed)}<br><b>Permanent IP blocks:</b> ${Number((d.permanent_ip_bans||[]).length)} shown${d.security_warning?`<br><b class="security-warning-text">Warning:</b> ${esc(d.security_warning)}`:""}</div>`;
+            const siteList=document.getElementById("site-ip-bans-list"),clientList=document.getElementById("known-admin-clients-list"),deviceBanList=document.getElementById("device-bans-list");
+            const siteBans=Array.isArray(d.site_ip_bans)?d.site_ip_bans:[];
+            const deviceBans=Array.isArray(d.device_bans)?d.device_bans:[];
+            if(deviceBanList)deviceBanList.innerHTML=deviceBans.length?deviceBans.map(item=>`<div class="admin-ip-row"><div><b>@${esc(item.username||"unknown")} <span class="user-state-tag banned">DEVICE BLOCK</span></b><small>${esc(item.ip||"IP not recorded")} · ${Number(item.device_count||1)} known device(s) · ${esc(item.reason||"Blocked")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserDeviceBan('${esc(item.username||"")}',true)"><i class="fa-solid fa-unlock"></i> Unblock</button></div>`).join(""):'<div class="empty">No device blocks are active.</div>';
+            if(siteList)siteList.innerHTML=siteBans.length?siteBans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.username||"Visitor")} · ${esc(item.location||item.country||"Location pending")} · ${esc(item.reason||"Blocked")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip)}','${esc(item.username||"")}',true)"><i class="fa-solid fa-unlock"></i> Unblock</button></div>`).join(""):'<div class="empty">No manually blocked website IPs.</div>';
+            const clients=Array.isArray(d.known_admin_clients)?d.known_admin_clients:[];
+            if(clientList)clientList.innerHTML=clients.length?clients.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")}</b><small>${esc(item.device||"Unknown browser")} · ${esc(item.location||item.country||"Location pending")} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div></div>`).join(""):'<div class="empty">No admin access clients recorded yet.</div>';
+            const pageVisits=Array.isArray(d.admin_login_page_visits)?d.admin_login_page_visits:[],pageVisitList=document.getElementById("admin-login-page-visits-list");
+            if(pageVisitList)pageVisitList.innerHTML=pageVisits.length?pageVisits.map(item=>`<div class="admin-ip-row"><div><b>${esc(item.ip||"Unknown IP")} <span class="user-state-tag banned">LOGIN PAGE VISIT</span></b><small>${esc(item.device||"Unknown browser")} · ${esc(item.location||item.country||"Location pending")} · Visits: ${Number(item.visit_count||0)} · First: ${item.first_seen?new Date(item.first_seen*1000).toLocaleString():"—"} · Last: ${item.last_seen?new Date(item.last_seen*1000).toLocaleString():"—"} · Last alert: ${item.last_alert_at?new Date(item.last_alert_at*1000).toLocaleString():"—"}<br>${esc(item.user_agent||"")}</small></div><button class="adm-sm gold" type="button" onclick="toggleUserIPBan('${esc(item.ip||"")}','',false)"><i class="fa-solid fa-ban"></i> Block IP</button></div>`).join(""):'<div class="empty">No unauthenticated admin login-page visits recorded.</div>';
+            const bans=Array.isArray(d.permanent_ip_bans)?d.permanent_ip_bans:[];
+            if(list)list.innerHTML=bans.length?bans.map(item=>`<div class="admin-ip-row"><div><code>${esc(item.ip)}</code><small>${esc(item.location||item.country||"Location pending")} · ${esc(item.reason||"Admin login protection")} · ${item.banned_at?new Date(item.banned_at*1000).toLocaleString():"Unknown date"} · ${Number(item.attempts||3)} failed attempts</small></div><button class="adm-sm gold" type="button" onclick="releaseAdminIp('${esc(item.ip)}')"><i class="fa-solid fa-unlock"></i> Release IP</button></div>`).join(""):'<div class="empty"><i class="fa-solid fa-shield-check"></i>No permanently blocked IP addresses.</div>';
+            if(last)last.textContent="Last verified: "+new Date(Number(d.server_time||Date.now()/1000)*1000).toLocaleTimeString();
+            return d;
+        }finally{clearTimeout(timeout);}
+    })();
+    _securityStatusPromise=task;
+    try{return await task;}
+    catch(e){
+        const message=e.name==="AbortError"?"Security status request timed out. Please retry.":(e.message||"Security status unavailable");
+        if(summary)summary.innerHTML=`<i class="fa-solid fa-circle-exclamation"></i><div>${esc(message)}</div>`;
+        if(last)last.textContent="Refresh failed · "+new Date().toLocaleTimeString();
+        throw e;
+    }finally{
+        _securityStatusPromise=null;
+        if(button){button.disabled=false;button.classList.remove("refreshing");button.innerHTML=old;}
+    }
 }
 async function releaseAdminIp(ip){
     if(!(await adminConfirm("Release Permanent IP Block",`Allow ${ip} to access the website again?`)))return;
@@ -2243,7 +2266,7 @@ document.getElementById("site-whatsapp-url")?.addEventListener("input",()=>{_sit
 document.getElementById("site-telegram-url")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.getElementById("site-guest-prefix")?.addEventListener("input",()=>{_siteSettingsDirty=true;});
 document.querySelectorAll("#site-region-list input[type=checkbox]").forEach(box=>box.addEventListener("change",()=>{_siteSettingsDirty=true;}));
-["maintenance-enabled","custom-404-enabled","maintenance-message","maintenance-start-at","maintenance-end-at","update-type","update-version","update-title","update-message"].forEach(id=>{const el=document.getElementById(id);el?.addEventListener(el.type==="checkbox"?"change":"input",()=>{_siteControlsDirty=true;});});
+["maintenance-enabled","custom-404-enabled","public-dashboard-404-enabled","maintenance-message","maintenance-start-at","maintenance-end-at","update-type","update-version","update-title","update-message"].forEach(id=>{const el=document.getElementById(id);el?.addEventListener(el.type==="checkbox"?"change":"input",()=>{_siteControlsDirty=true;});});
 buildAdminPages();
 checkSession();
 document.getElementById("pw-toggle").addEventListener("click",()=>{

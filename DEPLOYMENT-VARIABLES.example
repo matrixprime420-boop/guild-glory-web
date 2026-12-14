@@ -6,6 +6,11 @@
 DATA_DIR=/data
 # Trust Railway/Cloudflare-provided client IP headers for visitor IP and geolocation.
 TRUST_PROXY_HEADERS=1
+# Set this to the owner's stable public IP address. Multiple owner IPs may be comma-separated in OWNER_ADMIN_IPS.
+OWNER_ADMIN_IP=YOUR_PUBLIC_IP
+OWNER_ADMIN_IPS=
+# Optional additional owner public IPs, comma-separated.
+# OWNER_ADMIN_IPS=203.0.113.10,2001:db8::10
 
 # GitHub file browser / bulk upload / commit integration
 GITHUB_TOKEN=PASTE_FINE_GRAINED_GITHUB_TOKEN_HERE

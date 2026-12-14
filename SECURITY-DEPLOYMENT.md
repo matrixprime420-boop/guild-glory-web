@@ -80,7 +80,7 @@ The application adds canonical/SEO metadata, `robots.txt`, `sitemap.xml`, favico
 
 The standalone `templates/404.html` page is returned for application-level unknown routes and missing static/template files. Admin → Website Maintenance & Update System has an **Enable Premium 404 Page** switch; save the settings to enable the branded page or disable it and return a plain HTTP 404 response. API paths continue to return JSON 404 responses. The response remains HTTP status `404` and includes `noindex` headers.
 
-This handler can only run when the application process receives the request. It cannot replace browser/provider errors when DNS does not resolve, the hosting platform is down, TLS fails before the app is reached, or the process is not running. The page disables ordinary selection/context-menu/copy interactions, but no website can prevent a visitor with browser developer tools or network access from inspecting content that has already been delivered.
+This handler can only run when the application process receives the request. It cannot replace browser/provider errors when DNS does not resolve, the hosting platform is down, TLS fails before the app is reached, or the process is not running. No website can prevent a visitor with browser developer tools or network access from inspecting content that has already been delivered.
 
 ## December 2026 — coupon redemption limits
 
@@ -95,3 +95,9 @@ Application SQL values are passed through SQLite parameter placeholders (`?`) ra
 ## Verification performed for this source update
 
 Python syntax compilation (`py_compile`) and Node.js syntax checks of all inline scripts in the dashboard, admin page and 404 page passed. A full live application smoke test could not be run in the editing environment because several project dependencies are not installed in the sandbox (`Crypto`/`pycryptodome`, `protobuf_decoder`, `google_play_scraper` and `pywebpush`). They are declared in `requirements.txt`. Run `pip install -r requirements.txt`, then verify the live Railway deployment, guest-provider credentials/limits, persistent database volume and application health before enabling customer launches.
+
+## Owner-only admin route visibility and dashboard 404 lock
+
+The application returns the themed 404 response for `/admin-panel` and JSON 404 responses for `/api/admin/*` unless the request originates from the configured owner network. Set Railway `OWNER_ADMIN_IP` to the owner's current stable public IP (default: `103.79.182.35`), and list any additional fixed owner IPs in `OWNER_ADMIN_IPS` as a comma-separated value. This gate applies before serving the admin login HTML or accepting admin-login requests; the existing admin password + TOTP check remains required after the network gate. Unapproved VPN/proxy exit IPs are denied by default. This is an owner IP allow-list, not a VPN reputation detector. `TRUST_PROXY_HEADERS=1` must be used only behind a trusted Railway/Cloudflare proxy that overwrites client forwarding headers.
+
+Admin → Website Maintenance & Update System has two independent switches. **Enable Premium 404 for Missing Pages** controls branded responses for missing application routes, templates and static files. **Hide User Dashboard with 404** returns the branded 404 for `/dashboard` and `/index`; it defaults to OFF so an upgrade does not accidentally hide the public site. Owner admin access remains a separate route and network policy.

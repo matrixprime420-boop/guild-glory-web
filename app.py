@@ -120,7 +120,7 @@ _RAILWAY_PROXY_ENV = any(os.environ.get(name) for name in ("RAILWAY_ENVIRONMENT"
 TRUST_PROXY_HEADERS = str(os.environ.get("TRUST_PROXY_HEADERS", "1" if _RAILWAY_PROXY_ENV else "0")).strip().lower() in ("1", "true", "yes", "on")
 ADMIN_PASSWORD_ITERATIONS = 420000
 ADMIN_SESSION_MAX_AGE = 6 * 60 * 60
-OWNER_ADMIN_IP = "103.79.182.35"
+OWNER_ADMIN_IP = os.environ.get("OWNER_ADMIN_IP", "103.79.182.35").strip()
 REGION_OPTIONS = {
     "BD": "BD - Bangladesh",
     "IND": "IND - India",
@@ -1304,6 +1304,7 @@ def load_site_controls() -> dict:
         "maintenance_enabled": manual_active,
         "maintenance_active": bool(manual_active or scheduled_active),
         "custom_404_enabled": bool(data.get("custom_404_enabled", True)),
+        "public_dashboard_404_enabled": bool(data.get("public_dashboard_404_enabled", False)),
         "maintenance_message": str(data.get("maintenance_message") or "We are upgrading MATRIX GLORY. Please check back shortly.")[:500],
         "maintenance_start_at": start_at,
         "maintenance_end_at": end_at,
@@ -1330,6 +1331,7 @@ def save_site_controls(data: dict) -> dict:
     current.update({
         "maintenance_enabled": bool(data.get("maintenance_enabled", current.get("maintenance_enabled", False))),
         "custom_404_enabled": bool(data.get("custom_404_enabled", current.get("custom_404_enabled", True))),
+        "public_dashboard_404_enabled": bool(data.get("public_dashboard_404_enabled", current.get("public_dashboard_404_enabled", False))),
         "maintenance_message": str(data.get("maintenance_message", current.get("maintenance_message", "We are upgrading MATRIX GLORY. Please check back shortly.")) or "")[:500],
         "maintenance_start_at": _parse_schedule_timestamp(data.get("maintenance_start_at", current.get("maintenance_start_at"))),
         "maintenance_end_at": _parse_schedule_timestamp(data.get("maintenance_end_at", current.get("maintenance_end_at"))),
@@ -1364,33 +1366,37 @@ _LIVE_MAINTENANCE_SCRIPT = r"""<script>(()=>{let busy=false,redirecting=false;as
 _MAINTENANCE_PAGE_LIVE_SCRIPT = r"""<script>(()=>{let busy=false,leaving=false;async function check(){if(busy||leaving)return;busy=true;try{const r=await fetch('/api/site/status?_='+Date.now(),{cache:'no-store',credentials:'same-origin'});const d=await r.json();if(d.ok&&!d.maintenance_enabled){leaving=true;location.replace('/login')}}catch(e){}finally{busy=false}}check();setInterval(check,800);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')check()});window.addEventListener('focus',check)})();</script>"""
 
 def _not_found_response(request) -> aiohttp.web.Response:
-    """Return the standalone Matrix-themed 404 page for missing HTML routes/files."""
+    """Return a standalone Matrix-themed 404 page for every missing HTML route/file."""
     if str(request.path or "").startswith("/api/"):
         return aiohttp.web.json_response({"ok": False, "error": "Not found"}, status=404,
                                          headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
     controls = load_site_controls()
+    headers = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache",
+               "X-Robots-Tag": "noindex, nofollow", "X-Content-Type-Options": "nosniff"}
     if not controls.get("custom_404_enabled", True):
-        return aiohttp.web.Response(text="404: Page not found", status=404, content_type="text/plain",
-                                    headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
-    path = os.path.join(TEMPLATES_DIR, "404.html")
+        return aiohttp.web.Response(text="404: Page not found", status=404, content_type="text/plain", headers=headers)
+    safe_path = (str(request.path or "/").replace("&", "&amp;").replace("<", "&lt;")
+                 .replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;"))
+    dashboard_hidden = bool(controls.get("public_dashboard_404_enabled", False))
+    primary_href = "/" if dashboard_hidden else "/dashboard"
+    primary_label = "Return Home" if dashboard_hidden else "Back to Dashboard"
+    secondary_style = ' style="display:none"' if dashboard_hidden else ""
     try:
-        html = Path(path).read_text(encoding="utf-8")
-        safe_path = (str(request.path or "/").replace("&", "&amp;").replace("<", "&lt;")
-                     .replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;"))
-        html = html.replace("{{REQUESTED_PATH}}", safe_path)
-        return aiohttp.web.Response(text=html, status=404, content_type="text/html",
-                                    headers={"Cache-Control": "no-store, no-cache, must-revalidate",
-                                             "X-Robots-Tag": "noindex, nofollow"})
+        html = Path(os.path.join(TEMPLATES_DIR, "404.html")).read_text(encoding="utf-8")
     except OSError:
-        return aiohttp.web.Response(text="404: Page not found", status=404, content_type="text/plain",
-                                    headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
+        # Even if the 404 template itself is missing, keep a self-contained premium fallback.
+        html = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>404 · MATRIX GLORY</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 20% 15%,#4a3718,#171811 48%,#090a08);color:#f8f1df;font:15px system-ui}.card{max-width:560px;padding:42px;border:1px solid #d8bc6a55;border-radius:26px;background:#171811ee;text-align:center;box-shadow:0 30px 90px #0009}.number{font-size:clamp(78px,20vw,120px);font-weight:950;color:#e7c875;line-height:1}p{color:#c4bda9;line-height:1.8}.btn{display:inline-flex;padding:13px 18px;margin:18px 4px 0;border-radius:11px;background:#d9bd6d;color:#17150e;text-decoration:none;font-weight:900}.path{display:block;margin-top:18px;color:#a79d80;overflow-wrap:anywhere}</style></head><body><main class="card"><div class="number">404</div><h1>Page not found</h1><p>This address is unavailable or may have moved.</p><a class="btn" href="{{PRIMARY_HREF}}">{{PRIMARY_LABEL}}</a><code class="path">{{REQUESTED_PATH}}</code></main></body></html>"""
+    html = html.replace("{{REQUESTED_PATH}}", safe_path)
+    html = html.replace("{{PRIMARY_HREF}}", primary_href).replace("{{PRIMARY_LABEL}}", primary_label)
+    html = html.replace("{{SECONDARY_STYLE}}", secondary_style)
+    return aiohttp.web.Response(text=html, status=404, content_type="text/html", headers=headers)
 
 
 async def serve_not_found(request):
     return _not_found_response(request)
 
 
-def _serve_user_template(path: str, include_announcement: bool = True) -> aiohttp.web.Response:
+def _serve_user_template(path: str, include_announcement: bool = True, request_path: str = "/") -> aiohttp.web.Response:
     controls = load_site_controls()
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -1425,7 +1431,7 @@ def _serve_user_template(path: str, include_announcement: bool = True) -> aiohtt
         return aiohttp.web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
     except OSError:
         class _MissingTemplateRequest:
-            path = "/missing-page-template"
+            path = request_path or "/missing-page-template"
         return _not_found_response(_MissingTemplateRequest())
 
 
@@ -4089,21 +4095,21 @@ async def serve_index(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
         raise aiohttp.web.HTTPFound("/maintenance")
-    return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"), include_announcement=False)
+    return _serve_user_template(os.path.join(TEMPLATES_DIR, "index.html"), include_announcement=False, request_path=request.path)
 
 
 async def serve_dashboard(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
         raise aiohttp.web.HTTPFound("/maintenance")
-    return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"))
+    return _serve_user_template(os.path.join(TEMPLATES_DIR, "dashboard.html"), request_path=request.path)
 
 
 async def serve_login(request):
     session = _current_user(request)
     if _maintenance_is_active() and not (session and session.get("is_admin")):
         raise aiohttp.web.HTTPFound("/maintenance")
-    return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"), include_announcement=False)
+    return _serve_user_template(os.path.join(TEMPLATES_DIR, "login.html"), include_announcement=False, request_path=request.path)
 
 
 async def serve_admin(request):
@@ -4113,7 +4119,7 @@ async def serve_admin(request):
             html = f.read()
         html = html.replace("</head>", '<link rel="icon" href="/favicon.ico" sizes="any"><meta name="robots" content="noindex,nofollow"></head>', 1)
         return aiohttp.web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
-    return aiohttp.web.Response(text="<h1>JXE GLORY ADMIN</h1><p>admin.html not found</p>", content_type="text/html")
+    return _not_found_response(request)
 
 
 async def serve_robots(request):
@@ -4136,6 +4142,25 @@ async def serve_sitemap(request):
         "</urlset>"
     )
     return aiohttp.web.Response(text=body, content_type="application/xml", headers={"Cache-Control": "public, max-age=3600"})
+
+
+async def serve_asset(request):
+    """Serve an asset only from ASSETS_DIR; missing assets use the branded 404."""
+    relative = str(request.match_info.get("asset_path") or "").strip()
+    if not relative or "\x00" in relative:
+        return _not_found_response(request)
+    asset_root = Path(ASSETS_DIR).resolve()
+    candidate = (asset_root / relative).resolve()
+    try:
+        candidate.relative_to(asset_root)
+    except ValueError:
+        return _not_found_response(request)
+    if not candidate.is_file():
+        return _not_found_response(request)
+    if request.method not in ("GET", "HEAD"):
+        return aiohttp.web.Response(status=405, headers={"Allow": "GET, HEAD", "Cache-Control": "no-store"})
+    return aiohttp.web.FileResponse(candidate, headers={"Cache-Control": "public, max-age=604800",
+                                                        "X-Content-Type-Options": "nosniff"})
 
 
 async def serve_favicon(request):
@@ -6760,6 +6785,9 @@ async def api_clan_reset_baseline(request):
 # Admin Panel APIs
 async def api_admin_login(request):
     ip = _get_client_ip(request)
+    if not _is_owner_ip(ip):
+        return aiohttp.web.json_response({"ok": False, "error": "Not found"}, status=404,
+                                         headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
     if _is_admin_ip_banned(ip):
         return aiohttp.web.json_response({"ok": False, "banned": True, "error": "This IP is permanently blocked after three failed admin login attempts."}, status=403)
     if not _admin_security_ready():
@@ -6812,7 +6840,11 @@ async def api_admin_security_status(request):
         bans.append({"ip": str(ip), "banned_at": float(item.get("banned_at") or 0),
                      "attempts": int(item.get("attempts") or 3), "reason": str(item.get("reason") or "Admin login protection")})
     bans.sort(key=lambda row: row["banned_at"], reverse=True)
-    record = _admin_password_record()
+    try:
+        record = _admin_password_record()
+    except Exception as exc:
+        print(f"[Security] Password metadata unavailable while refreshing security status: {exc}")
+        record = {}
     owner_ips = sorted(_owner_ip_addresses())
     owner_placeholders = ",".join("?" for _ in owner_ips)
     exclusion = f" WHERE ip NOT IN ({owner_placeholders})" if owner_ips else ""
@@ -6827,8 +6859,20 @@ async def api_admin_security_status(request):
         item["device"] = _browser_label(item.get("user_agent", ""))
     for item in page_alerts:
         item["device"] = _browser_label(item.get("user_agent", ""))
-    await _enrich_ip_locations(bans + site_bans + known_clients + page_alerts)
+    security_rows = bans + site_bans + known_clients + page_alerts
+    try:
+        # GeoIP enrichment is supplementary. Never let a slow third-party lookup
+        # block the Security refresh or hide the underlying IP/device records.
+        await asyncio.wait_for(_enrich_ip_locations(security_rows, max_lookups=6), timeout=4.0)
+    except Exception as exc:
+        print(f"[Security] GeoIP enrichment skipped during status refresh: {exc}")
+        for item in security_rows:
+            if item.get("ip"):
+                item.setdefault("location", "Location lookup pending")
+                item.setdefault("country", "Unknown")
     return aiohttp.web.json_response({"ok": True, "two_factor": _admin_security_ready(),
+                                      "server_time": time.time(),
+                                      "security_warning": "Password metadata needs repair" if not record else "",
                                       "password_changed_at": float(record.get("password_changed_at") or 0),
                                       "permanent_ip_bans": bans[:200],
                                       "site_ip_bans": site_bans,
@@ -7775,7 +7819,7 @@ async def api_admin_site_controls(request):
         if bool(start_at) != bool(end_at) or (start_at and end_at and end_at <= start_at):
             return aiohttp.web.json_response({"ok": False, "error": "Choose both a valid maintenance start and end time; the end must be after the start."}, status=400)
         controls = save_site_controls(body)
-        _audit_event("Updated site controls", request, category="settings", details={"maintenance_enabled": controls["maintenance_enabled"], "custom_404_enabled": controls.get("custom_404_enabled", True), "maintenance_start_at": controls["maintenance_start_at"], "maintenance_end_at": controls["maintenance_end_at"], "update_type": controls["update_type"]})
+        _audit_event("Updated site controls", request, category="settings", details={"maintenance_enabled": controls["maintenance_enabled"], "custom_404_enabled": controls.get("custom_404_enabled", True), "public_dashboard_404_enabled": controls.get("public_dashboard_404_enabled", False), "maintenance_start_at": controls["maintenance_start_at"], "maintenance_end_at": controls["maintenance_end_at"], "update_type": controls["update_type"]})
         bot_state.log("[ADMIN] Site controls updated", "info")
     else:
         controls = load_site_controls()
@@ -7810,6 +7854,7 @@ async def api_site_status(request):
         "ok": True,
         "maintenance_enabled": controls["maintenance_active"],
         "custom_404_enabled": controls.get("custom_404_enabled", True),
+        "public_dashboard_404_enabled": controls.get("public_dashboard_404_enabled", False),
         "maintenance_message": controls["maintenance_message"],
         "maintenance_start_at": controls["maintenance_start_at"],
         "maintenance_end_at": controls["maintenance_end_at"],
@@ -8247,6 +8292,8 @@ async def site_maintenance_middleware(request, handler):
         return aiohttp.web.Response(status=403, text="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta name='robots' content='noindex,nofollow'><title>Access blocked · Matrix Glory</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#10110d;color:#f7f1e4;font:15px system-ui;padding:24px}main{max-width:520px;padding:30px;border:1px solid #6d6755;border-radius:20px;background:#202117}h1{font-size:22px}p{color:#c8c2b2;line-height:1.7}</style></head><body><main><h1>Access blocked</h1><p>" + message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</p></main></body></html>", content_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
 
     session = _current_user(request)
+    is_admin_page = request.path == "/admin-panel" or request.path.startswith("/admin-panel/")
+    is_admin_api = request.path.startswith("/api/admin/")
     if session:
         _record_presence(str(session.get("username") or ""), request)
     is_html_page = (request.method == "GET" and not request.path.startswith(("/api/", "/assets/"))
@@ -8256,6 +8303,12 @@ async def site_maintenance_middleware(request, handler):
         if not session:
             _record_anonymous_presence(request)
         _audit_page_visit(request, session)
+    controls_for_request = load_site_controls()
+    if (request.method in ("GET", "HEAD") and request.path.rstrip("/") in ("/dashboard", "/index")
+            and controls_for_request.get("public_dashboard_404_enabled", False)
+            and not (session and session.get("is_admin") and _is_owner_ip(client_ip))):
+        return _not_found_response(request)
+
     if request.method == "GET" and request.path in ("/admin-panel", "/admin-panel/") and not (session and session.get("is_admin")):
         ua = str(request.headers.get("User-Agent", "") or "")[:500]
         try:
@@ -8267,6 +8320,15 @@ async def site_maintenance_middleware(request, handler):
                 _schedule_admin_push_notification(title, message, "/admin-panel#page-security", notification_id)
         except Exception as exc:
             print(f"[Security] Could not record admin login page alert: {exc}")
+
+    # Hide the admin HTML and every admin API from non-owner networks only after
+    # logging the attempted page visit, preserving the existing security audit trail.
+    if is_admin_page or is_admin_api:
+        if not _is_owner_ip(client_ip):
+            if is_admin_api:
+                return aiohttp.web.json_response({"ok": False, "error": "Not found"}, status=404,
+                                                 headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
+            return _not_found_response(request)
 
     # Keep admin endpoints and public maintenance status reachable while the site is closed.
     if request.path.startswith("/api/") and not request.path.startswith("/api/admin/") and request.path not in ("/api/site/status", "/api/presence/heartbeat"):
@@ -8522,9 +8584,9 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/sitemap.xml", serve_sitemap)
     app.router.add_get("/favicon.ico", serve_favicon)
 
-    # Static assets
-    if os.path.exists(ASSETS_DIR):
-        app.router.add_static("/assets/", ASSETS_DIR, name="assets")
+    # Static assets use a path-safe handler so missing files also render the
+    # same branded 404 page (aiohttp's built-in static route can return an empty 404).
+    app.router.add_route("*", "/assets/{asset_path:.*}", serve_asset, name="matrix_assets")
 
     # REST APIs
     app.router.add_get("/api/ping", api_ping)
