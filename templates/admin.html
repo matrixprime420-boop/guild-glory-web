@@ -674,6 +674,7 @@ button, a, [role="button"], input, select, textarea {
                     </div>
                     <div class="field"><label>Import Behavior</label><select id="ri-import-mode"><option value="merge">Merge · keep existing records</option><option value="replace">Replace · overwrite this region</option></select></div>
                     <div class="region-inventory-actions">
+                        <button class="btn" type="button" onclick="runAccountStorageDiagnostics()"><i class="fa-solid fa-stethoscope"></i> Run Storage Diagnostics</button>
                         <button class="btn" type="button" onclick="validateRegionInventoryFile()"><i class="fa-solid fa-list-check"></i> Validate JSON</button>
                         <button class="btn btn-gold" type="button" onclick="importRegionInventoryFile()"><i class="fa-solid fa-file-import"></i> Import JSON</button>
                         <button class="btn" type="button" onclick="exportRegionInventoryFile()"><i class="fa-solid fa-file-export"></i> Export JSON</button>
@@ -681,6 +682,7 @@ button, a, [role="button"], input, select, textarea {
                     </div>
                     <div class="region-inventory-summary" id="ri-region-summary"><div class="region-inventory-summary-item"><b>—</b><small>Saved</small></div><div class="region-inventory-summary-item"><b>100</b><small>Limit</small></div><div class="region-inventory-summary-item"><b>—</b><small>Encryption</small></div></div>
                     <div class="region-inventory-state" id="ri-state" role="status">Select a region and import a JSON inventory file.</div>
+                    <div class="region-inventory-diagnostics" id="ri-diagnostics" role="status" aria-live="polite">Storage diagnostics have not been run.</div>
                     <div class="region-inventory-list" id="ri-list"><div class="empty">Loading region inventory…</div></div>
                     <div class="region-inventory-manual">
                         <div class="region-inventory-manual-title"><i class="fa-solid fa-user-plus"></i> Add One Record Manually</div>
@@ -1759,6 +1761,38 @@ function setRegionInventoryState(message, type=""){
     el.className="region-inventory-state"+(type?" "+type:"");el.textContent=String(message||"");
 }
 function selectedInventoryRegion(){return String(document.getElementById("ri-region")?.value||"BD").toUpperCase();}
+function renderAccountStorageDiagnostics(data){
+    const host=document.getElementById("ri-diagnostics");if(!host)return;host.replaceChildren();
+    const title=document.createElement("b");title.textContent=`Storage diagnostics: ${String(data?.region_inventory?.status||"unknown").toUpperCase()}`;host.appendChild(title);
+    const guest=data?.saved_guest_accounts||{};
+    const guestLine=document.createElement("div");
+    guestLine.textContent=`Saved Guest Accounts (${guest.file||"accounts.txt"}): ${guest.status||"unknown"} · ${Number(guest.count||0)}/${Number(guest.max_accounts||20)} · encryption key ${guest.encryption_key_valid?"valid":"not valid"} · launch setting ${guest.use_saved_accounts_enabled?"ON":"OFF"}`;
+    host.appendChild(guestLine);
+    const inv=data?.region_inventory||{};
+    const invLine=document.createElement("div");
+    invLine.textContent=`Region inventory: ${inv.status||"unknown"} · storage directory ${inv.data_dir_writable?"writable":"not writable"} · encryption key ${inv.encryption_key_valid?"valid":"not valid"}`;
+    host.appendChild(invLine);
+    (inv.regions||[]).forEach(region=>{
+        const line=document.createElement("div");
+        line.textContent=`${region.region}: ${region.status} · ${Number(region.count||0)}/${Number(region.max_accounts||100)} · ${region.file}${region.error?` · ${region.error}`:""}`;
+        host.appendChild(line);
+    });
+    const note=document.createElement("small");note.textContent=`${data?.note||""} No game account sign-in was attempted.`;host.appendChild(note);
+    host.className="region-inventory-diagnostics"+(guest.status==="error"||inv.status==="error"?" error":" success");
+}
+async function runAccountStorageDiagnostics(){
+    setRegionInventoryState("Checking encryption key, saved-account file and region inventory…");
+    const button=[...document.querySelectorAll("#region-account-inventory button")].find(b=>b.textContent.includes("Run Storage Diagnostics"));
+    if(button)button.disabled=true;
+    try{
+        const data=await regionInventoryRequest("diagnostics");
+        renderAccountStorageDiagnostics(data);
+        const bad=(data.saved_guest_accounts?.status==="error"||data.region_inventory?.status==="error");
+        setRegionInventoryState(bad?"Storage diagnostics found a configuration or encrypted-file error. Review the detailed results below.":"Storage diagnostics completed. No credential values were displayed or tested.",bad?"error":"success");
+    }catch(e){setRegionInventoryState(e.message||"Storage diagnostics failed","error");}
+    finally{if(button)button.disabled=false;}
+}
+
 async function regionInventoryRequest(action, payload={}){
     const r=await fetch("/api/admin/region-account-inventory",{method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({action,region:selectedInventoryRegion(),...payload})});
     const d=await r.json().catch(()=>({ok:false,error:"Invalid server response"}));
@@ -2581,6 +2615,12 @@ window.matrixAdminTurnstileReady=()=>{try{if(!window.turnstile||_adminTurnstileW
 @media(min-width:761px){#audit-logs-card{max-width:100%}.audit-presence-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:380px){.audit-stats{grid-template-columns:1fr 1fr}.audit-stat:last-child{grid-column:1/-1}.audit-meta-grid{grid-template-columns:1fr}.audit-meta-grid .audit-path{grid-column:auto}.audit-event-details span{flex-basis:100%}.database-backup-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px}.database-backup-row-actions{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}.database-backup-row .adm-sm{width:100%}}
 
+/* Safe storage diagnostics: configuration and encrypted-file checks only. */
+.region-inventory-diagnostics{display:grid;gap:6px;margin-top:9px;padding:10px 11px;border:1px solid rgba(216,207,188,.15);border-radius:10px;background:rgba(0,0,0,.22);color:#c9c4b4;font-size:9px;line-height:1.6;overflow-wrap:anywhere}
+.region-inventory-diagnostics b{color:#e8ddb9;font-size:10px;letter-spacing:.3px}
+.region-inventory-diagnostics small{color:#aaa695;font-size:8px}
+.region-inventory-diagnostics.error{border-color:rgba(209,139,125,.38);color:#eab6aa}
+.region-inventory-diagnostics.success{border-color:rgba(160,165,138,.28)}
 /* Region-separated encrypted account inventory (administrative records only) */
 .region-inventory{margin-top:14px;padding:14px;border:1px solid rgba(216,207,188,.2);border-radius:14px;background:linear-gradient(145deg,rgba(86,84,73,.18),rgba(13,14,11,.78));box-shadow:inset 0 1px rgba(255,255,255,.04)}
 .region-inventory-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.region-inventory-head b{display:block;color:#f4eddb;font-size:12px;font-weight:950}.region-inventory-head small{display:block;margin-top:5px;color:#aaa695;font-size:9px;line-height:1.55}.region-inventory-badge{flex:0 0 auto;padding:6px 9px;border:1px solid rgba(216,207,188,.22);border-radius:99px;background:rgba(216,207,188,.07);color:#e9dba9;font:800 9px 'JetBrains Mono',monospace}
