@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-JXE BR RANK GLORY — Non-Active & Fast Guest Account Generator
-Integrated from Guest Generator reference for JXE Web System.
-Default: 4 accounts, JXE prefix, Non-Active mode.
+MTX BR RANK GLORY — Non-Active & Fast Guest Account Generator
+Integrated from Guest Generator reference for MTX Web System.
+Default: 4 accounts, MTX nickname prefix, Non-Active mode.
 """
 
 import hmac
@@ -36,7 +36,9 @@ except Exception:
 
 # ==================== CONFIG ====================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-ACCOUNTS_FILE = os.path.join(CURRENT_DIR, "accounts.json")
+DATA_DIR = os.path.abspath(os.environ.get("DATA_DIR") or os.path.join(CURRENT_DIR, "data"))
+os.makedirs(DATA_DIR, exist_ok=True)
+ACCOUNTS_FILE = os.path.join(DATA_DIR, "accounts.json")
 
 
 class Config:
@@ -68,9 +70,9 @@ class Config:
         "SAC": "es", "LK": "en", "VN": "vi", "BR": "pt", "NA": "en"
     }
 
-    BRAND = "JXE"
-    PASSWORD_PREFIX = "JXE"
-    NICK_PREFIX = "JXE"
+    BRAND = "MTX"
+    PASSWORD_PREFIX = "MTX"
+    NICK_PREFIX = "MTX"
 
 
 # Regional IP pools for authentic MajorLogin registration
@@ -233,7 +235,7 @@ def create_proto(fields: Dict[Any, Any]) -> bytes:
     return bytes(buf)
 
 _FIELD_102_BYTES = create_proto({8: 3602980918476556118})
-DEVICES_FILE = os.path.join(CURRENT_DIR, "devices.json")
+DEVICES_FILE = os.path.join(DATA_DIR, "devices.json")
 _FILE_LOCK = threading.Lock()
 
 def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: Optional[Tuple[str, str, str, str]] = None) -> None:
@@ -260,15 +262,31 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: 
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(devs, f, indent=2)
             os.replace(tmp, DEVICES_FILE)
+            try:
+                from persistent_store import sync_json_file
+                sync_json_file(DEVICES_FILE)
+            except Exception:
+                pass
         except Exception:
             pass
 
 
-def generate_random_name(prefix: str = "JXE") -> str:
-    clean_pfx = (prefix or "JXE").strip().rstrip("_")
-    chars = string.ascii_uppercase + string.digits
-    suffix = "".join(random.choices(chars, k=5))
-    return f"{clean_pfx}_{suffix}"
+_SMALL_CAPS = {
+    "a": "ᴀ", "b": "ʙ", "c": "ᴄ", "d": "ᴅ", "e": "ᴇ", "f": "ꜰ",
+    "g": "ɢ", "h": "ʜ", "i": "ɪ", "j": "ᴊ", "k": "ᴋ", "l": "ʟ",
+    "m": "ᴍ", "n": "ɴ", "o": "ᴏ", "p": "ᴘ", "q": "ǫ", "r": "ʀ",
+    "s": "ꜱ", "t": "ᴛ", "u": "ᴜ", "v": "ᴠ", "w": "ᴡ", "x": "x",
+    "y": "ʏ", "z": "ᴢ",
+}
+_SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+def generate_random_name(prefix: str = "MTX") -> str:
+    """Create a compact, styled guest nickname using the configured prefix."""
+    clean_pfx = re.sub(r"[^A-Za-z0-9]", "", str(prefix or "MTX")).upper()[:6] or "MTX"
+    styled_prefix = clean_pfx[0] + "".join(_SMALL_CAPS.get(ch.lower(), ch) for ch in clean_pfx[1:])
+    suffix = "".join(random.choices(string.digits, k=6)).translate(_SUPERSCRIPT_DIGITS)
+    return f"{styled_prefix}{suffix}"
 
 
 def generate_password() -> str:
@@ -529,13 +547,14 @@ class GarenaClient:
             time.sleep(0.3 * (att + 1))
         return None
 
-    def major_register(self, release_v: str, access_token: str, open_id: str, name: str, game_version: str, login_url: str, lang: str = "en", prefix: str = "JXE") -> Optional[str]:
+    def major_register(self, release_v: str, access_token: str, open_id: str, name: str, game_version: str, login_url: str, lang: str = "en", prefix: str = "MTX") -> Optional[str]:
         base = login_url.rstrip("/")
         url = f"{base}/MajorRegister"
         host_hdr = base.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
         field14 = bytes(ord(c) ^ KEYSTREAM[i % 32] for i, c in enumerate(open_id))
-        tag = (prefix or "JXE").strip().rstrip("_")
-        candidates = [name, f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}", f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
+        # Retry using the same owner-configured styled prefix if the first
+        # nickname is rejected; never silently fall back to an unrelated tag.
+        candidates = [name, generate_random_name(prefix), generate_random_name(prefix)]
         for cand in candidates:
             fields = {
                 1: cand,
@@ -732,6 +751,11 @@ def _save_account_record(data: Dict[str, Any], output_filename: Optional[str] = 
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(existing, f, indent=2)
             os.replace(tmp, filename)
+            try:
+                from persistent_store import sync_json_file
+                sync_json_file(filename)
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -741,7 +765,7 @@ class AccountGenerator:
     def create_one(
         cls,
         region: str = "BD",
-        prefix: str = "JXE",
+        prefix: str = "MTX",
         session: Optional[requests.Session] = None,
         custom_password: Optional[str] = None,
         output_filename: Optional[str] = None,
@@ -992,12 +1016,12 @@ class AccountGenerator:
         cls,
         count: int = 4,
         region: str = "BD",
-        prefix: str = "JXE",
+        prefix: str = "MTX",
         active_mode: bool = True,
         callback=None,
     ) -> List[Dict[str, Any]]:
         """
-        Generate multiple accounts concurrently (Default: 4 accounts, JXE prefix, Active mode).
+        Generate multiple accounts concurrently (Default: 4 accounts, MTX prefix, Active mode).
         """
         results: List[Dict[str, Any]] = []
         cb_lock = threading.Lock()
@@ -1008,7 +1032,7 @@ class AccountGenerator:
                     callback(msg)
 
         mode_label = "Active" if active_mode else "Non-Active"
-        _emit(f"Initializing JXE {mode_label} Guest Generation ({count} accounts, Region: {region})...")
+        _emit(f"Initializing {prefix} {mode_label} Guest Generation ({count} accounts, Region: {region})...")
 
         def _worker(idx: int) -> Optional[Dict[str, Any]]:
             _emit(f"[Account {idx}/{count}] Generating guest credentials ({prefix}_)...")
@@ -1034,17 +1058,17 @@ class AccountGenerator:
                 except Exception:
                     pass
 
-        _emit(f"Generated {len(results)}/{count} JXE accounts successfully.")
+        _emit(f"Generated {len(results)}/{count} {prefix} accounts successfully.")
         return results
 
 
 if __name__ == "__main__":
     print("=" * 60)
-    print("  JXE BR RANK GLORY — GUEST ACCOUNT GENERATOR")
+    print("  MTX BR RANK GLORY — GUEST ACCOUNT GENERATOR")
     print("=" * 60)
     def _print_cb(msg):
         print(f"[*] {msg}")
-    res = AccountGenerator.generate_batch(count=4, region="BD", prefix="JXE", callback=_print_cb)
+    res = AccountGenerator.generate_batch(count=4, region="BD", prefix="MTX", callback=_print_cb)
     print(f"\nCompleted! Generated {len(res)} accounts.")
     for r in res:
         print(f"UID: {r['uid']} | Password: {r['password']} | Name: {r['name']}")
